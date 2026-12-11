@@ -109,7 +109,12 @@ func (s *Service) newAccount(spec accountSpec) *account {
 	case "kiro":
 		a.info.Label = "Kiro"
 		a.src = newKiroSource(spec.dir)
-		a.note = "Kiro keeps no record of the credit allowance on this machine"
+		if bin, err := lookPath("kiro-cli", s.opt.Home); err == nil {
+			log := s.opt.Logger
+			a.fetch = func(ctx context.Context) *Quota { return fetchKiroQuota(ctx, bin, now, log) }
+		} else {
+			a.note = "kiro-cli not found"
+		}
 	case "antigravity":
 		a.info.Label = "Antigravity"
 		if bin, err := lookPath("agy", s.opt.Home); err == nil {
@@ -337,8 +342,13 @@ func (s *Service) rebuildLocked() {
 		case acc.Quota == nil && a.note != "":
 			acc.Quota = &Quota{Note: a.note}
 		}
-		if acc.Quota != nil && acc.Quota.Plan != "" && a.spec.agent == "codex" {
-			acc.Label = "Codex · " + titleCase(acc.Quota.Plan)
+		if acc.Quota != nil && acc.Quota.Plan != "" {
+			switch a.spec.agent {
+			case "codex":
+				acc.Label = "Codex · " + titleCase(acc.Quota.Plan)
+			case "kiro":
+				acc.Label = "Kiro · " + kiroPlanName(acc.Quota.Plan)
+			}
 		}
 		r.Accounts = append(r.Accounts, acc)
 	}

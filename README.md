@@ -21,8 +21,8 @@ browser ──https──▶ HAProxy ─┬─ /login              sign-in page 
 - **`/desktop`** is the desktop frame: a top bar (usage, connection, full screen, log out)
   above the dashboard in a same-origin iframe. desktop-server serves it. If desktop-server is
   down, HAProxy sends `/desktop` to the plain dashboard instead. Each account's usage pill shows
-  its most-used weekly limit (green under 70%, yellow to 90%, red above); 5-hour session limits
-  are in the usage panel.
+  its most-used weekly limit (green under 70%, yellow to 90%, red above), or for Kiro its
+  monthly credits; 5-hour session limits are in the usage panel.
 - **desktop-server** is the platform: one Go binary on loopback, standard library only. Each
   feature is a module that registers its own handlers; API calls live under `/desk-api/`.
 
@@ -117,7 +117,7 @@ own account.
 | --- | --- | --- |
 | Claude Code | `<config dir>/projects/**/*.jsonl`, each API message counted once per account by its id | `claude -p /usage`, run per account with no user settings and no session kept |
 | Codex | `$CODEX_HOME/sessions/**/rollout-*.jsonl` `token_count` events | the newest `rate_limits` snapshot in those logs |
-| Kiro | `~/.kiro/sessions/cli/*.json` per-turn metered credits | none recorded locally |
+| Kiro | `~/.kiro/sessions/cli/*.json` per-turn metered credits | `kiro-cli chat --no-interactive /usage`: the plan's credits for the month (no model is called); the empty session Kiro saves for the run is deleted with `kiro-cli chat --delete-session` |
 | Antigravity | none recorded locally | `agy usage --json` |
 
 Logs are read incrementally (every minute by default) and kept as hourly buckets for 30

@@ -13,11 +13,28 @@ import (
 // fresh private working directory: nothing in a shared directory such as /tmp (project
 // settings, hooks, files) can affect the run.
 func runCLI(ctx context.Context, bin string, args []string, extraEnv ...string) ([]byte, error) {
+	var out []byte
+	err := inTempDir(func(dir string) error {
+		var rerr error
+		out, rerr = runIn(ctx, dir, bin, args, extraEnv...)
+		return rerr
+	})
+	return out, err
+}
+
+// inTempDir calls fn with a fresh private directory, removed afterwards, for CLI runs that
+// belong together.
+func inTempDir(fn func(dir string) error) error {
 	dir, err := os.MkdirTemp("", "desktop-server-")
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer os.RemoveAll(dir)
+	return fn(dir)
+}
+
+// runIn runs an agent CLI in dir with a clean environment plus extraEnv.
+func runIn(ctx context.Context, dir, bin string, args []string, extraEnv ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir = dir
 	cmd.Env = append(cleanEnv(), extraEnv...)
