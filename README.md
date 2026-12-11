@@ -221,18 +221,22 @@ While the menu is open it reads the list again every 30 seconds, so the hour mov
 keeps the sessions you opened open. The session open in the dashboard is opened to start with.
 A session opens to its worktrees. Each row shows what the root is (a branch icon for a Git
 worktree, a commit icon for one with a detached HEAD, a folder for a directory without Git;
-screen readers hear it as text), its name, its branch (or "detached at" its commit) and its full
-path on this machine, wrapped rather than cut off. The root's id is only in the link. One
-worktree can be listed under several sessions.
+screen readers hear it as text), its name, its branch (or "detached at" its commit; a branch
+named exactly like the folder is not repeated) and its full path on this machine, wrapped rather
+than cut off. The root's id is only in the link. One worktree can be listed under several
+sessions.
 
 **Recent**, at the top, is the code viewed in this browser, by worktree: each worktree once,
 the one viewed last first, with the files viewed in it under it, newest first, each at the line
 last shown and marked "Viewed 23 min ago". A worktree opened but with no file viewed yet is
-listed on its own. Opening a file again moves it up rather than adding it twice; the list keeps
-at most 5 files per worktree and 30 in all. Recent shows only the worktrees of the listed
-sessions, with their name, branch and path as the sessions list them now, also for entries kept
-by older versions of the pages. The list in the browser holds ids, names, branches, files and
-lines, no paths.
+listed on its own. Each worktree's heading names the AoE sessions it belongs to by title
+("AoE session: ai-agent-observability"), each listed session once, so two checkouts of one
+session both name it and a checkout two sessions share names both. Opening a file again moves
+it up rather than adding it twice; the list keeps at most 5 files per worktree and 30 in all.
+Recent shows only the worktrees of the listed sessions, with their name, branch, path and
+sessions as the session list and root lists read now give them, so a renamed session or one
+that left the hour shows as such, also for entries kept by older versions of the pages. The
+list in the browser holds ids, names, branches, files and lines, no paths and no sessions.
 
 **The code panel.** A plain click on a worktree or file link in File Workspaces, or on a code
 view link of this site in the dashboard, such as an agent's link in a conversation, opens the
