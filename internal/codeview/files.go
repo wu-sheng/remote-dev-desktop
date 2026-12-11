@@ -282,7 +282,15 @@ func readFile(r *os.Root, rootPath, rel string) (*fileView, error) {
 	if err != nil {
 		return nil, err
 	}
-	v := &fileView{Path: rel, Size: st.Size()}
+	return buildFileView(rel, st.Size(), b), nil
+}
+
+// buildFileView renders raw bytes (at most maxFileBytes+1 read) as a file view: it bounds the
+// shown text by bytes and lines, detects a binary file by a NUL in the first bytes, and colors
+// the text when the type is known and small enough. size is the file's real size on disk, or
+// the blob's size for content read from Git.
+func buildFileView(rel string, size int64, b []byte) *fileView {
+	v := &fileView{Path: rel, Size: size}
 	if len(b) > maxFileBytes {
 		b, v.Truncated = b[:maxFileBytes], true
 		if i := bytes.LastIndexByte(b, '\n'); i >= 0 {
@@ -291,7 +299,7 @@ func readFile(r *os.Root, rootPath, rel string) (*fileView, error) {
 	}
 	if bytes.IndexByte(b[:min(len(b), binarySniffBytes)], 0) >= 0 {
 		v.Binary = true
-		return v, nil
+		return v
 	}
 	// Rendering creates one DOM row per line. Bound both bytes and rows.
 	offset := 0
@@ -317,7 +325,7 @@ func readFile(r *os.Root, rootPath, rel string) (*fileView, error) {
 	default:
 		v.Tokens, v.Kinds = highlight(lang, v.Text), kindClass
 	}
-	return v, nil
+	return v
 }
 
 func countLines(s string) int {

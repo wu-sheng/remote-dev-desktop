@@ -66,6 +66,9 @@ All calls need a signed-in session (HAProxy returns 401 otherwise).
 | `GET /desk-api/code-view/roots/{id}` | a root's `{"id", "name", "branch", "detached", "git", "href"}`, without its path |
 | `GET /desk-api/code-view/roots/{id}/tree?path=<dir>` | one directory: `{"path", "entries": [{"name", "type", "size", "target"}], "truncated"}` |
 | `GET /desk-api/code-view/roots/{id}/file?path=<file>` | a file: `{"path", "size", "lang", "text", "lines", "tokens", "kinds", "truncated", "binary"}` |
+| `GET /desk-api/code-view/roots/{id}/find?q=<text>&scope=all\|changes&changes=worktree\|main` | file names matching `q`, ranked: across the tree (`all`) or within a Changes scope (`changes`): `{"query", "scope", "results": [{"path", "name", "dir"}], "total", "truncated", "git"}` |
+| `GET /desk-api/code-view/roots/{id}/changes?scope=worktree\|main` | the working tree's changes, or the commits compared with `main`: `{"scope", "changes": [{"path", "orig", "status", "short", "staged", "unstaged", "untracked"}], "state", "branch", "base", "ahead", "truncated"}` |
+| `GET /desk-api/code-view/roots/{id}/diff?scope=worktree\|main&path=<file>&side=staged\|unstaged` | one change's read-only diff: `{"scope", "path", "orig", "side", "status", "state", "left", "right", "diff": {"hunks": […], "added", "removed", "truncated"}}` |
 
 The code view calls are read-only (GET only). A root that is gone answers `410` with
 `"state": "gone"`, one whose directory was replaced `410` with `"state": "replaced"`.
@@ -74,6 +77,21 @@ In a root, `git` marks a Git working tree, `branch` is its checked-out branch, a
 `detached` it is the short commit id of a detached HEAD instead; a directory without Git has
 neither. `path` is the root's absolute directory. Only a session's root list carries it, for
 File Workspaces to show; links and the code view page name a root by `id` alone.
+
+Changes and filename search read the working tree through the installed `git`, never by
+reimplementing Git. Every call is read-only and sterile: git runs against a throwaway Git
+directory whose HEAD is pinned to the real one, with the checkout's index, objects and work
+tree supplied through the environment, so the checkout's own config, hooks and clean/smudge
+filters never run; the system and global config go to `/dev/null`, every network protocol and
+lazy fetch are off, and `--no-optional-locks` with an untouched index means nothing is written.
+Refs are resolved against the real Git directory with plumbing that runs no helpers. Output is
+bounded (blob and diff sizes, change-list length, a timeout). A root without Git, or a machine
+without git, answers with `"state": "no-git"`; a filename search still works, over every file.
+`changes` reports `"state"`: `clean` (nothing to show), `unborn` (no commit yet), `no-main` (no
+local `main` and no `origin/main`), `no-base` (no common history), or `same-tree` (commits ahead
+of main whose files match it). `diff` reports `"state"`: `binary`, `identical`, `renamed`,
+`added`, `deleted`, or empty when it has hunks; a pure rename carries no hunks, an edited rename
+does. Diffs come from `git diff` itself, so a one-line change in a large file is one small hunk.
 
 `GET /desk-api/usage` returns `{"generated_at": …, "watch": {"models": […], "efforts": […]},
 "schedule": {"logs_seconds": 60, "limits_seconds": 1200}, "accounts": [Account…]}`. Each account:
@@ -183,6 +201,16 @@ Dart, Protocol Buffers, Groovy, HCL, Makefiles, Dockerfiles, JSON, YAML, TOML, I
 config files, HTML/XML/SVG, Markdown, CSS/SCSS, diffs; by file name, extension or `#!` line)
 marks ranges of the text. The page, its script and its style sheet are embedded in the binary
 and served from it; the page puts the text in the document as text and colors the ranges.
+
+**Files, Changes and search.** The page has two tabs. **Files** is the directory tree, or, while
+a name is typed in the search box, the file names that match it, ranked, across the whole tree
+(for a plain directory too). **Changes** has two scopes: **Working tree** lists the staged,
+unstaged and untracked changes, with renames and deletions; **Compared with main** lists the
+files this branch changed since it left `main` (or `origin/main`). The search box filters the
+changed files in place. Clicking a change shows its read-only diff beside the tree: the staged
+or the working-tree edit, or the committed change against main, as git's own hunks; a pure
+rename says so, an edited rename shows its hunks. From a diff the file's current contents are one
+click away. The tabs, search and scopes live in the files panel, which is a drawer on phones.
 
 ### On the desktop
 
@@ -402,6 +430,11 @@ session; it still proxies to the real aoe and desktop-server.
 - The code view page runs only its own script and style sheet (`script-src 'self'`, no inline
   code), shows file contents as text, and may be framed by this site only. File and API
   responses are JSON with `X-Content-Type-Options: nosniff`.
+- Changes and filename search run the installed `git` read-only and sterile: against a throwaway
+  Git directory with the checkout's index, objects and work tree, so the checkout's own config,
+  hooks and clean/smudge filters never run, no helper it configures is executed, no network is
+  reached, and the index is not written. A diff shows only paths inside the root; blob and diff
+  sizes, the change-list length and a timeout bound every call.
 - desktop-server trusts whoever reaches its loopback port, as before: on a machine shared with
   other users, they could read code view roots by id (ids are 80 random bits) or by aoe session
   id.

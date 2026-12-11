@@ -33,11 +33,33 @@
   </button>
 </header>
 <main>
-  <nav id="side" aria-label="Files"><ul id="tree" class="tree"></ul></nav>
+  <nav id="side" aria-label="Files and changes">
+    <div class="sidetabs" role="tablist" aria-label="Files or changes">
+      <button class="sidetab" id="tabFiles" role="tab" aria-selected="true" aria-controls="filesPane">Files</button>
+      <button class="sidetab" id="tabChanges" role="tab" aria-selected="false" aria-controls="changesPane">Changes</button>
+    </div>
+    <div class="search">
+      <svg width="13" height="13" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="M21 21l-4.3-4.3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      <input id="search" type="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Search files by name" aria-label="Search files by name">
+      <button id="searchClear" type="button" title="Clear search" aria-label="Clear search" hidden>×</button>
+    </div>
+    <div class="scopes" id="scopes" role="tablist" aria-label="Changes scope" hidden>
+      <button class="scopetab" id="scopeWork" role="tab" aria-selected="true">Working tree</button>
+      <button class="scopetab" id="scopeMain" role="tab" aria-selected="false">Compared with main</button>
+    </div>
+    <div id="filesPane" role="tabpanel" aria-labelledby="tabFiles">
+      <ul id="tree" class="tree"></ul>
+      <div id="results" class="results" hidden></div>
+    </div>
+    <div id="changesPane" role="tabpanel" aria-labelledby="tabChanges" hidden>
+      <div id="changes" class="changes"></div>
+    </div>
+  </nav>
   <section id="view">
     <div id="fileHead" class="filehead"></div>
     <div id="msg" class="msg" role="status"></div>
     <div id="scroller" class="scroller"><table id="code" class="code"></table></div>
+    <div id="diff" class="diffview" hidden></div>
   </section>
 </main>
 </body>
