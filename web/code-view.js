@@ -226,6 +226,7 @@
 
   function openFile(path, line) {
     var mine = ++seq;
+    showFileView();
     cur = path; sel = line || 0;
     crumbs(path); setTitle(); markCurrent();
     if (narrow.matches) document.body.classList.toggle("files", !path); // the files drawer, on small screens
@@ -381,6 +382,281 @@
   }
 
   addEventListener("popstate", function () { var w = wanted(); if (w.file !== cur) openFile(w.file, w.line); else select(w.line, true); });
+
+  // ---- Files / Changes, filename search, and the diff view -------------------------------
+  // The side panel has two tabs: Files (the tree, or search results) and Changes (the working
+  // tree's changes, or the commits compared with main). The search box filters file names:
+  // across the whole tree in Files, within the changed files in Changes. Clicking a change
+  // opens its read-only diff in the main pane; the file's current contents stay one click away.
+  var sTabFiles = $("tabFiles"), sTabChanges = $("tabChanges"), sSearch = $("search"),
+    sSearchClear = $("searchClear"), sScopes = $("scopes"), sScopeWork = $("scopeWork"),
+    sScopeMain = $("scopeMain"), sFilesPane = $("filesPane"), sChangesPane = $("changesPane"),
+    sResults = $("results"), sChanges = $("changes"), sDiff = $("diff");
+  var mode = "files", scope = "worktree", searchTimer = 0, findSeq = 0, diffSeq = 0, changesSeq = 0;
+  var changesCache = { worktree: null, main: null }, curChange = "";
+
+  function showFileView() { document.body.classList.remove("diffing"); sDiff.hidden = true; }
+  function showDiffView() { document.body.classList.add("diffing"); sDiff.hidden = false; }
+
+  function setMode(m) {
+    mode = m;
+    var files = m === "files";
+    sTabFiles.setAttribute("aria-selected", String(files));
+    sTabChanges.setAttribute("aria-selected", String(!files));
+    sFilesPane.hidden = !files;
+    sChangesPane.hidden = files;
+    sScopes.hidden = files;
+    sSearch.setAttribute("placeholder", files ? "Search files by name" : "Filter changed files");
+    if (sSearch.value) { sSearch.value = ""; sSearchClear.hidden = true; }
+    if (files) { applySearch(); } else { loadChanges(scope, true); }
+  }
+
+  sTabFiles.addEventListener("click", function () { if (mode !== "files") setMode("files"); });
+  sTabChanges.addEventListener("click", function () { if (mode !== "changes") setMode("changes"); });
+  tabKeys(sTabFiles, sTabChanges);
+  tabKeys(sScopeWork, sScopeMain);
+  function tabKeys(a, b) {
+    [a, b].forEach(function (t) {
+      t.addEventListener("keydown", function (e) {
+        if (e.key === "ArrowRight" || e.key === "ArrowLeft") { e.preventDefault(); (t === a ? b : a).focus(); (t === a ? b : a).click(); }
+      });
+    });
+  }
+
+  function setScope(s) {
+    if (scope === s && mode === "changes") return;
+    scope = s;
+    sScopeWork.setAttribute("aria-selected", String(s === "worktree"));
+    sScopeMain.setAttribute("aria-selected", String(s === "main"));
+    loadChanges(scope, true);
+  }
+  sScopeWork.addEventListener("click", function () { setScope("worktree"); });
+  sScopeMain.addEventListener("click", function () { setScope("main"); });
+
+  sSearch.addEventListener("input", function () {
+    sSearchClear.hidden = !sSearch.value;
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(applySearch, 130);
+  });
+  sSearch.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && sSearch.value) { e.stopPropagation(); sSearch.value = ""; sSearchClear.hidden = true; applySearch(); return; }
+    if (e.key === "Enter") { e.preventDefault(); var first = (mode === "files" ? sResults : sChanges).querySelector("a,button"); if (first) first.click(); }
+  });
+  sSearchClear.addEventListener("click", function () { sSearch.value = ""; sSearchClear.hidden = true; applySearch(); sSearch.focus(); });
+
+  function applySearch() {
+    var q = (sSearch.value || "").trim();
+    if (mode === "files") {
+      if (!q) { sResults.hidden = true; tree.hidden = false; sResults.textContent = ""; return; }
+      runFind(q);
+    } else {
+      renderChanges(changesCache[scope], q);
+    }
+  }
+
+  // Files search: the server ranks file names across the whole tree (Git-tracked and untracked
+  // when the root is a Git tree, every file otherwise). Results replace the tree until cleared.
+  function runFind(q) {
+    var mine = ++findSeq;
+    tree.hidden = true;
+    sResults.hidden = false;
+    sResults.textContent = "";
+    sResults.appendChild(el("div", "more", "Searching…"));
+    get(api + "/find?scope=all&q=" + encodeURIComponent(q)).then(function (v) {
+      if (mine !== findSeq) return;
+      renderResults(v);
+    }, function () {
+      if (mine !== findSeq) return;
+      sResults.textContent = "";
+      sResults.appendChild(el("div", "more", "Search failed."));
+    });
+  }
+  function renderResults(v) {
+    sResults.textContent = "";
+    if (!v.results.length) { sResults.appendChild(el("div", "more", "No files match.")); return; }
+    v.results.forEach(function (x) {
+      var a = el("a", "rfile");
+      a.href = href(x.path, 0);
+      a.setAttribute("data-path", x.path);
+      a.appendChild(el("b", null, x.name));
+      if (x.dir) a.appendChild(el("small", null, x.dir));
+      a.addEventListener("click", function (ev) {
+        if (!plainClick(ev)) return;
+        ev.preventDefault();
+        go(href(x.path, 0));
+        openFile(x.path, 0);
+      });
+      sResults.appendChild(a);
+    });
+    if (v.truncated || v.total > v.results.length) sResults.appendChild(el("div", "more", "Showing the first " + v.results.length + "."));
+  }
+
+  // Changes: fetch a scope's list (agents edit the worktree while it stays open, so entering
+  // the tab or switching scope refetches), then filter it in place as the user types.
+  function loadChanges(sc, force) {
+    var mine = ++changesSeq;
+    if (!force && changesCache[sc]) { renderChanges(changesCache[sc], (sSearch.value || "").trim()); return; }
+    sChanges.textContent = "";
+    sChanges.appendChild(el("div", "cstate", "Loading changes…"));
+    get(api + "/changes?scope=" + sc).then(function (v) {
+      if (mine !== changesSeq) return;
+      changesCache[sc] = v;
+      renderChanges(v, (sSearch.value || "").trim());
+    }, function () {
+      if (mine !== changesSeq) return;
+      sChanges.textContent = "";
+      sChanges.appendChild(el("div", "cstate", "Could not load changes."));
+    });
+  }
+
+  function changeStateText(v) {
+    switch (v.state) {
+      case "no-git": return "This root is not a Git working tree.";
+      case "clean": return v.scope === "main" ? "No commits ahead of main." : "No uncommitted changes.";
+      case "same-tree": return (v.ahead ? v.ahead + " commit" + (v.ahead === 1 ? "" : "s") + " ahead of main, but no file differences." : "No file differences from main.");
+      case "unborn": return "This branch has no commits yet.";
+      case "no-main": return "No local main branch to compare with (looked for main, then origin/main).";
+      case "no-base": return "No common history with main to compare.";
+    }
+    return "";
+  }
+
+  function renderChanges(v, q) {
+    sChanges.textContent = "";
+    curChange = "";
+    if (!v) return;
+    var st = changeStateText(v);
+    if (st) { sChanges.appendChild(el("div", "cstate", st)); return; }
+    ql = (q || "").toLowerCase();
+    var list = v.changes.filter(function (c) {
+      return !ql || c.path.toLowerCase().indexOf(ql) >= 0 || (c.orig && c.orig.toLowerCase().indexOf(ql) >= 0);
+    });
+    if (v.scope === "main" && v.base) {
+      var h = el("div", "cgrouphead", "vs " + v.base + (v.ahead ? " · " + v.ahead + " commit" + (v.ahead === 1 ? "" : "s") + " ahead" : ""));
+      sChanges.appendChild(h);
+    }
+    if (!list.length) { sChanges.appendChild(el("div", "cstate", v.changes.length ? "No changed files match." : "No changes.")); return; }
+    if (v.scope === "worktree") {
+      group("Staged", list.filter(function (c) { return c.staged; }), "staged");
+      group("Unstaged", list.filter(function (c) { return c.unstaged && !c.untracked; }), "unstaged");
+      group("Untracked", list.filter(function (c) { return c.untracked; }), "unstaged");
+    } else {
+      list.forEach(function (c) { sChanges.appendChild(changeEntry(c, "")); });
+    }
+    if (v.truncated) sChanges.appendChild(el("div", "cstate", "Some changed files are not listed (too many)."));
+    function group(title, items, side) {
+      if (!items.length) return;
+      sChanges.appendChild(el("div", "cgrouphead", title));
+      items.forEach(function (c) { sChanges.appendChild(changeEntry(c, side)); });
+    }
+  }
+  var ql = "";
+
+  function badgeClass(short) {
+    var c = (short || "M")[0];
+    return "cb-" + ("MADRCUT".indexOf(c) >= 0 ? c : "x");
+  }
+  function changeEntry(c, side) {
+    var key = scope + "\n" + side + "\n" + c.path;
+    var b = el("button", "centry");
+    b.type = "button";
+    b.appendChild(el("span", "cbadge " + badgeClass(c.short), c.short || "M"));
+    var p = el("span", "cpath");
+    if (c.orig) {
+      p.appendChild(el("span", "cren", c.orig + " → "));
+    }
+    var dir = parent(c.path);
+    if (dir) p.appendChild(el("span", "cdir", dir + "/"));
+    p.appendChild(document.createTextNode(base(c.path)));
+    b.appendChild(p);
+    b.title = (c.status || "") + ": " + c.path + (c.orig ? " (from " + c.orig + ")" : "");
+    b.addEventListener("click", function () {
+      Array.prototype.forEach.call(sChanges.querySelectorAll(".centry.cur"), function (e) { e.classList.remove("cur"); });
+      b.classList.add("cur");
+      curChange = key;
+      if (narrow.matches) document.body.classList.remove("files");
+      openDiff(scope, c, side);
+    });
+    return b;
+  }
+
+  // openDiff fetches and shows one change's read-only diff in the main pane.
+  function openDiff(sc, c, side) {
+    var mine = ++diffSeq;
+    showDiffView();
+    sDiff.textContent = "";
+    sDiff.appendChild(el("div", "dnote", "Loading diff…"));
+    var url = api + "/diff?scope=" + sc + "&path=" + encodeURIComponent(c.path);
+    if (side) url += "&side=" + side;
+    get(url).then(function (v) {
+      if (mine !== diffSeq) return;
+      renderDiff(v, c);
+    }, function (err) {
+      if (mine !== diffSeq) return;
+      sDiff.textContent = "";
+      sDiff.appendChild(el("div", "dnote", err.message || "Could not load the diff."));
+    });
+  }
+
+  function diffStateNote(v) {
+    switch (v.state) {
+      case "binary": return "Binary file — not shown.";
+      case "identical": return "No textual changes.";
+      case "renamed": return "Renamed — no content change.";
+      case "copied": return "Copied — no content change.";
+      case "empty": return "Empty file.";
+      case "no-git": return "This root is not a Git working tree.";
+      case "no-main": return "No local main branch to compare with.";
+      case "no-base": return "No common history with main.";
+      case "unborn": return "This branch has no commits yet.";
+    }
+    return "";
+  }
+  function renderDiff(v, c) {
+    sDiff.textContent = "";
+    var head = el("div", "dhead");
+    var title = el("b");
+    if (v.orig) title.appendChild(el("span", "cren", v.orig + " → "));
+    title.appendChild(document.createTextNode(v.path));
+    head.appendChild(title);
+    if (v.status) head.appendChild(el("span", "dstat", v.status));
+    if (v.left && v.right) head.appendChild(el("span", "dsides", v.left.label + " → " + v.right.label));
+    sDiff.appendChild(head);
+    // A way back to the file's current contents, when there is a file to show.
+    if (v.state !== "deleted" && !(v.right && v.right.empty)) {
+      var open = el("button", "btn");
+      open.type = "button";
+      open.textContent = "Open file";
+      open.style.margin = "8px 16px";
+      open.addEventListener("click", function () { setMode("files"); go(href(v.path, 0)); openFile(v.path, 0); });
+      head.appendChild(open);
+    }
+    var note = diffStateNote(v);
+    if (note) { sDiff.appendChild(el("div", "dnote", note)); }
+    if (!v.diff || !v.diff.hunks || !v.diff.hunks.length) {
+      if (!note) sDiff.appendChild(el("div", "dnote", "No changes to show."));
+      return;
+    }
+    if ((v.left && v.left.truncated) || (v.right && v.right.truncated) || v.diff.truncated) {
+      sDiff.appendChild(el("div", "dnote", "The file is large; only part of it is shown."));
+    }
+    v.diff.hunks.forEach(function (h) {
+      var box = el("div", "dhunk");
+      box.appendChild(el("div", "dhunk-head", "@@ -" + h.oldStart + "," + h.oldLines + " +" + h.newStart + "," + h.newLines + " @@"));
+      h.lines.forEach(function (ln) {
+        var row = el("div", "drow" + (ln.op === "+" ? " add" : ln.op === "-" ? " del" : ""));
+        row.appendChild(el("span", "dn", ln.old ? String(ln.old) : ""));
+        row.appendChild(el("span", "dn", ln.new ? String(ln.new) : ""));
+        row.appendChild(el("span", "dsign", ln.op === " " ? "" : ln.op));
+        var t = el("span", "dtext");
+        t.appendChild(document.createTextNode(ln.text));
+        if (ln.noNL) t.appendChild(el("span", "dnonl", " ↵ no newline"));
+        row.appendChild(t);
+        box.appendChild(row);
+      });
+      sDiff.appendChild(box);
+    });
+  }
 
   // ---- start -----------------------------------------------------------------------------
   get(api).then(function (r) {

@@ -16,6 +16,20 @@ const API = {
   ["/desk-api/code-view/roots/" + ROOT]: { id: ROOT, name: "api", branch: "feat/x", href: "/code-view/" + ROOT },
   ["/desk-api/code-view/roots/" + ROOT + "/tree?path="]: { path: "", entries: [{ name: "pkg", type: "dir" }, { name: "main.go", type: "file", size: 24 }] },
   ["/desk-api/code-view/roots/" + ROOT + "/file?path=main.go"]: { path: "main.go", size: 24, lang: "Go", text: "package main\n\nfunc main() {}\n", lines: 3, tokens: [0, 7, 0], kinds: ["k"] },
+  ["/desk-api/code-view/roots/" + ROOT + "/find?scope=all&q=main"]: { query: "main", scope: "all", git: true, total: 1, results: [{ path: "src/main.go", name: "main.go", dir: "src" }] },
+  ["/desk-api/code-view/roots/" + ROOT + "/changes?scope=worktree"]: { scope: "worktree", branch: "feat", changes: [
+    { path: "a.txt", status: "modified", short: "MM", staged: true, unstaged: true },
+    { path: "b.txt", orig: "old.txt", status: "renamed", short: "R", staged: true },
+    { path: "new.txt", status: "untracked", short: "??", unstaged: true, untracked: true },
+  ] },
+  ["/desk-api/code-view/roots/" + ROOT + "/changes?scope=main"]: { scope: "main", base: "main", ahead: 1, changes: [{ path: "a.txt", status: "modified", short: "M" }] },
+  ["/desk-api/code-view/roots/" + ROOT + "/diff?scope=worktree&path=a.txt&side=unstaged"]: { scope: "worktree", path: "a.txt", side: "unstaged", status: "modified", lang: "Plain text",
+    left: { label: "index" }, right: { label: "working tree" },
+    diff: { added: 1, removed: 1, hunks: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: [{ op: "-", old: 1, text: "one" }, { op: "+", new: 1, text: "ONE" }] }] } },
+  ["/desk-api/code-view/roots/" + ROOT + "/diff?scope=worktree&path=b.txt&side=staged"]: { scope: "worktree", path: "b.txt", orig: "old.txt", side: "staged", status: "renamed", state: "renamed",
+    left: { label: "HEAD", path: "old.txt" }, right: { label: "index (staged)", path: "b.txt" } },
+  ["/desk-api/code-view/roots/" + ROOT + "/diff?scope=main&path=a.txt"]: { scope: "main", path: "a.txt", status: "modified", left: { label: "main" }, right: { label: "this branch" },
+    diff: { added: 1, removed: 0, hunks: [{ oldStart: 1, oldLines: 0, newStart: 1, newLines: 1, lines: [{ op: "+", new: 1, text: "added on branch" }] }] } },
 };
 
 // The code view page's markup (code-view.html), built on the fake DOM.
@@ -38,11 +52,31 @@ function page(win) {
   add(header, "button", "wrapBtn");
   add(add(header, "button", "copyBtn"), "span", null, { class: "wide" });
   const main = add(doc.body, "main");
-  add(add(main, "nav", "side"), "ul", "tree");
+  const side = add(main, "nav", "side");
+  const tabs = add(side, "div", null, { class: "sidetabs" });
+  add(tabs, "button", "tabFiles");
+  add(tabs, "button", "tabChanges");
+  const search = add(side, "div", null, { class: "search" });
+  add(search, "input", "search");
+  const clear = add(search, "button", "searchClear");
+  clear.hidden = true;
+  const scopes = add(side, "div", "scopes");
+  scopes.hidden = true;
+  add(scopes, "button", "scopeWork");
+  add(scopes, "button", "scopeMain");
+  const fp = add(side, "div", "filesPane");
+  add(fp, "ul", "tree");
+  const results = add(fp, "div", "results");
+  results.hidden = true;
+  const cp = add(side, "div", "changesPane");
+  cp.hidden = true;
+  add(cp, "div", "changes");
   const view = add(main, "section", "view");
   add(view, "div", "fileHead");
   add(view, "div", "msg");
   add(add(view, "div", "scroller"), "table", "code");
+  const diff = add(view, "div", "diff");
+  diff.hidden = true;
 }
 
 // Runs code-view.js in win, which shows /code-view/ROOT (at search), with this browser's
@@ -229,4 +263,116 @@ test("the code view keeps recent code by the desktop's rules, from older lists t
   before = got;
   $(win, "rootName").click();
   assert.deepEqual(read(), before);
+});
+
+// ---- Files / Changes, filename search and diffs --------------------------------------------
+
+function standalone() {
+  const win = run(new Window({ origin: ORIGIN }));
+  return win;
+}
+const all = (win, sel) => $(win, sel ? sel : "changes");
+
+test("the Files and Changes tabs switch the side panel", async () => {
+  const win = standalone();
+  await tick();
+  assert.equal($(win, "filesPane").hidden, false);
+  assert.equal($(win, "changesPane").hidden, true);
+  assert.equal($(win, "scopes").hidden, true);
+  $(win, "tabChanges").click();
+  await tick(5);
+  assert.equal($(win, "tabChanges").getAttribute("aria-selected"), "true");
+  assert.equal($(win, "filesPane").hidden, true);
+  assert.equal($(win, "changesPane").hidden, false);
+  assert.equal($(win, "scopes").hidden, false, "the scope tabs show in Changes");
+  $(win, "tabFiles").click();
+  await tick(5);
+  assert.equal($(win, "filesPane").hidden, false);
+});
+
+test("Changes lists staged, unstaged and untracked groups, with renames", async () => {
+  const win = standalone();
+  await tick();
+  $(win, "tabChanges").click();
+  await tick(5);
+  const box = $(win, "changes");
+  const heads = box.querySelectorAll(".cgrouphead").map((h) => h.textContent);
+  assert.deepEqual(heads, ["Staged", "Unstaged", "Untracked"]);
+  const entries = box.querySelectorAll(".centry");
+  // a.txt (staged + unstaged), b.txt (staged rename), new.txt (untracked)
+  assert.equal(entries.length, 4);
+  assert.ok(entries.some((e) => e.textContent.includes("old.txt → b.txt")), "a rename shows both names");
+  assert.ok(box.textContent.includes("new.txt"));
+});
+
+test("clicking a changed file shows its diff hunks, with line numbers", async () => {
+  const win = standalone();
+  await tick();
+  $(win, "tabChanges").click();
+  await tick(5);
+  const entries = $(win, "changes").querySelectorAll(".centry");
+  entries[2].click(); // the unstaged a.txt
+  await tick(5);
+  assert.ok(win.document.body.className.includes("diffing"), "the main pane shows the diff");
+  const diff = $(win, "diff");
+  const adds = diff.querySelectorAll(".drow.add"), dels = diff.querySelectorAll(".drow.del");
+  assert.equal(adds.length, 1);
+  assert.equal(dels.length, 1);
+  assert.ok(adds[0].textContent.includes("ONE"));
+  assert.ok(dels[0].textContent.includes("one"));
+  assert.ok(diff.textContent.includes("index → working tree"), "the two sides are labeled");
+  // The current file's contents stay reachable.
+  assert.ok(diff.querySelectorAll("button").some((b) => b.textContent === "Open file"));
+});
+
+test("a pure rename says no content change and shows no hunks", async () => {
+  const win = standalone();
+  await tick();
+  $(win, "tabChanges").click();
+  await tick(5);
+  const entries = $(win, "changes").querySelectorAll(".centry");
+  entries[1].click(); // b.txt, the staged rename with no edit
+  await tick(5);
+  const diff = $(win, "diff");
+  assert.ok(diff.textContent.includes("Renamed"), "it is labeled a rename");
+  assert.equal(diff.querySelectorAll(".drow").length, 0, "no diff rows for a pure rename");
+});
+
+test("filename search lists matches that link to the file", async () => {
+  const win = standalone();
+  await tick();
+  $(win, "search").value = "main";
+  $(win, "search").dispatchEvent(makeEvent("input"));
+  await new Promise((r) => setTimeout(r, 170)); // past the input debounce
+  const res = $(win, "results");
+  assert.equal(res.hidden, false);
+  const rows = res.querySelectorAll(".rfile");
+  assert.equal(rows.length, 1);
+  assert.ok(rows[0].textContent.includes("main.go"));
+  assert.equal(rows[0].getAttribute("href"), "/code-view/" + ROOT + "?file=src/main.go");
+});
+
+test("the main scope shows commits ahead, and re-entering Changes refetches", async () => {
+  const win = standalone();
+  await tick();
+  const worktreeFetches = () => win.fetched.filter((u) => u.endsWith("/changes?scope=worktree")).length;
+  $(win, "tabChanges").click();
+  await tick(5);
+  assert.equal(worktreeFetches(), 1);
+
+  $(win, "scopeMain").click();
+  await tick(5);
+  const box = $(win, "changes");
+  assert.ok(box.textContent.includes("vs main"));
+  assert.ok(box.textContent.includes("1 commit ahead"));
+  assert.ok(box.querySelectorAll(".centry").some((e) => e.textContent.includes("a.txt")));
+
+  // Returning to the Files tab and back refetches the current scope (agents edit meanwhile).
+  const before = win.fetched.filter((u) => u.indexOf("/changes?scope=") >= 0).length;
+  $(win, "tabFiles").click();
+  await tick(5);
+  $(win, "tabChanges").click();
+  await tick(5);
+  const after = win.fetched.filter((u) => u.indexOf("/changes?scope=") >= 0).length;
+  assert.ok(after > before, "Changes refetched on re-entry");
 });
