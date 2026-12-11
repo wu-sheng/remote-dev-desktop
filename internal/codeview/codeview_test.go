@@ -188,8 +188,8 @@ func TestSessionRootsComeFromAoERecords(t *testing.T) {
 		t.Errorf("home session = %+v", v)
 	}
 	s.get(t, "/desk-api/code-view/sessions/cccccccccccccccc", &v)
-	if len(v.Roots) != 1 || v.Roots[0].Git {
-		t.Errorf("non-Git session in another profile = %+v", v)
+	if len(v.Roots) != 1 || v.Roots[0].Git || v.Roots[0].Branch != "" || v.Roots[0].Detached {
+		t.Fatalf("non-Git session in another profile = %+v", v)
 	}
 	var e struct{ Error string }
 	for _, id := range []string{"bbbbbbbbbbbbbbbb", "ffffffffffffffff", "..%2F..", "x%20y"} {
@@ -197,7 +197,57 @@ func TestSessionRootsComeFromAoERecords(t *testing.T) {
 			t.Errorf("session %s = %d", id, r.StatusCode)
 		}
 	}
-	if strings.Contains(mustJSON(t, v), s.base) {
-		t.Error("session roots show local paths")
+	// A session's root list shows each root's directory, for the File Workspaces menu; the
+	// root call the code view page makes, and the links, carry the id only.
+	if v.Roots[0].Path != other {
+		t.Errorf("session root path = %q, want %q", v.Roots[0].Path, other)
+	}
+	var info map[string]any
+	s.get(t, "/desk-api/code-view/roots/"+v.Roots[0].ID, &info)
+	if _, ok := info["path"]; ok || strings.Contains(mustJSON(t, info), s.base) || strings.Contains(v.Roots[0].Href, s.base) {
+		t.Errorf("root info or link shows the local path: %v, %q", info, v.Roots[0].Href)
+	}
+}
+
+// Each session root says what it is: a Git working tree on a branch, one with a detached
+// HEAD (its branch is then the short commit id), or a plain directory.
+func TestSessionRootsTellGitDetachedAndPlainDirectories(t *testing.T) {
+	s := newServer(t)
+	main := gitRepo(t, filepath.Join(s.home, "work", "svc"), "main")
+	det := worktree(t, main, filepath.Join(s.home, "work", "svc-pinned"), "svc-pinned", "x")
+	write(t, filepath.Join(main, ".git", "worktrees", "svc-pinned"), "HEAD", strings.Repeat("ab", 20)+"\n")
+	plain := filepath.Join(s.base, "notes")
+	must(t, os.MkdirAll(plain, 0o755))
+	s.sessions("main", fakeSession{ID: "0123456789abcdef", Title: "Svc", Path: main})
+	s.register(det, "0123456789abcdef")
+	s.register(plain, "0123456789abcdef")
+
+	var v sessionView
+	s.get(t, "/desk-api/code-view/sessions/0123456789abcdef", &v)
+	type row struct {
+		Name, Path, Branch     string
+		Git, Detached, Primary bool
+	}
+	var got []row
+	for _, r := range v.Roots {
+		got = append(got, row{r.Name, r.Path, r.Branch, r.Git, r.Detached, r.Primary})
+	}
+	want := []row{
+		{"svc", main, "main", true, false, true},
+		{"svc-pinned", det, "abababa", true, true, false},
+		{"notes", plain, "", false, false, false},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("roots = %+v", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("root %d = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+	var info map[string]any
+	s.get(t, "/desk-api/code-view/roots/"+v.Roots[1].ID, &info)
+	if info["detached"] != true || info["branch"] != "abababa" || info["path"] != nil {
+		t.Errorf("detached root info = %v", info)
 	}
 }

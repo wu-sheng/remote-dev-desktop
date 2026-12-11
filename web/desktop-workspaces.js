@@ -28,14 +28,17 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 // File Workspaces on the desktop page. desktop.html carries this script inline (the page's
-// policy runs inline script only); the tests in testdata/ run it under Node. It has three parts:
+// policy runs inline script only); the tests in testdata/ run it under Node. Its parts:
 //
 //   - The workspace list: aoe's live session list (GET /api/sessions?state=untrashed), grouped
 //     and ordered as aoe's sidebar groups it, keeping the sessions active in the last hour. The
 //     grouping is a port of aoe v1.27.0's web/src/hooks/useWorkspaces.ts, hooks/useRepoGroups.ts,
 //     lib/sidebarGroups.ts, lib/sidebarSort.ts and lib/groupOrder.ts, without what the desktop
 //     has no use for (plugin sorts, collapse state, registered projects).
-//   - The File Workspaces menu that shows the list: each session opens to its worktrees.
+//   - The worktree rows: a session's roots as the code view lists them, the recently viewed
+//     code this browser keeps, and the row that shows a root with its kind and path.
+//   - The File Workspaces menu that shows the list, and where it opens: each session opens to
+//     its worktrees.
 //   - The code panel: a code view link opens in a same-origin iframe over the dashboard.
 (function (root, factory) {
   var api = factory();
@@ -356,6 +359,194 @@ SOFTWARE.
     return (state ? state + " · " : "") + (m < 1 ? "just now" : m + " min ago");
   }
 
+  // ---- worktree rows -----------------------------------------------------------------------
+  var ROOT_ID = /^[a-z2-7]{16}$/;
+  var RECENT_KEY = "desk.codeRecent", RECENT_MAX = 30, RECENT_PER_ROOT = 5;
+
+  function makeEl(doc, tag, cls, text) {
+    var e = doc.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  }
+
+  // A session's roots as the code view's API lists them (GET /desk-api/code-view/sessions/{id}),
+  // checked: id, name, branch, whether it is a Git working tree and its HEAD detached (the branch
+  // is then a short commit id), whether it is the session's own directory, and its absolute
+  // path. Only this call carries paths, and only File Workspaces shows them.
+  function cleanRoots(j) {
+    return (j && Array.isArray(j.roots) ? j.roots : []).filter(function (x) {
+      return x && typeof x.id === "string" && ROOT_ID.test(x.id) && typeof x.name === "string";
+    }).map(function (x) {
+      var git = x.git === true;
+      return { id: x.id, name: x.name, branch: typeof x.branch === "string" ? x.branch : "", git: git,
+        detached: git && x.detached === true, primary: !!x.primary,
+        path: typeof x.path === "string" && x.path.charAt(0) === "/" ? x.path : "" };
+    });
+  }
+
+  // The code view's address for a root, at a file and line: ids and paths inside the root only.
+  function codeHref(id, file, line) {
+    var q = [];
+    if (file) q.push("file=" + file.split("/").map(encodeURIComponent).join("/"));
+    if (file && line) q.push("line=" + line);
+    return "/code-view/" + id + (q.length ? "?" + q.join("&") : "");
+  }
+
+  // The recently viewed code this browser keeps (localStorage), which the code view page
+  // (code-view.js) writes by the same rules: one entry per root and file (file "" for a root
+  // opened at no file yet), each with the root's id, the name and branch it had then, the line
+  // last shown and when. It holds no paths: File Workspaces shows a root's path from the
+  // session's root list only. Pages from before kept one entry per root, and other pages on
+  // this site can write the same storage, so whatever is stored is checked and put in order:
+  // newest first, one entry per root and file, no root-only entry for a root that has files,
+  // at most RECENT_PER_ROOT entries per root and RECENT_MAX in all.
+  function recentEntry(x) {
+    if (!x || typeof x !== "object" || typeof x.id !== "string" || !ROOT_ID.test(x.id)) return null;
+    var file = typeof x.file === "string" ? x.file.replace(/^\/+|\/+$/g, "") : "", at = +x.at;
+    if (file.length > 4096) return null;
+    return { id: x.id, name: typeof x.name === "string" && x.name ? x.name : x.id,
+      branch: typeof x.branch === "string" ? x.branch : "", file: file,
+      line: file && x.line > 0 ? Math.floor(x.line) : 0, at: at > 0 && at < 8.64e15 ? at : 0 }; // a time a Date can hold
+  }
+  function cleanRecent(list) {
+    if (!Array.isArray(list)) return [];
+    var all = [], hasFiles = new Set(), seen = new Set(), per = new Map(), out = [];
+    list.forEach(function (x, i) {
+      var e = recentEntry(x);
+      if (e) all.push({ e: e, i: i });
+    });
+    all.sort(function (a, b) { return b.e.at - a.e.at || a.i - b.i; });
+    all.forEach(function (p) { if (p.e.file) hasFiles.add(p.e.id); });
+    all.forEach(function (p) {
+      var e = p.e, key = e.id + "\n" + e.file, n = per.get(e.id) || 0;
+      if (seen.has(key) || (!e.file && hasFiles.has(e.id)) || n >= RECENT_PER_ROOT || out.length >= RECENT_MAX) return;
+      seen.add(key);
+      per.set(e.id, n + 1);
+      out.push(e);
+    });
+    return out;
+  }
+  function readRecent(storage) {
+    try { return cleanRecent(JSON.parse((storage && storage.getItem(RECENT_KEY)) || "[]")); } catch (e) { return []; }
+  }
+  // The list with what was just viewed on top: x is a root, at a file and line or at none.
+  // The same file again replaces its entry; a root opened at no file adds nothing once the
+  // root has files.
+  function addRecent(list, x, now) {
+    var e = recentEntry({ id: x.id, name: x.name, branch: x.branch, file: x.file, line: x.line, at: now });
+    if (!e) return cleanRecent(list);
+    return cleanRecent([e].concat((list || []).filter(function (y) { return !(y && y.id === e.id && (y.file || "") === e.file); })));
+  }
+  function rememberRecent(storage, x, now) {
+    try { storage.setItem(RECENT_KEY, JSON.stringify(addRecent(readRecent(storage), x, now))); } catch (e) {}
+  }
+  // A Recent entry as File Workspaces shows it: the root as its session lists it now (name,
+  // branch, kind, path), at the file and line last viewed. The current list is the authority,
+  // also for entries older pages kept with no more than an id, a name and a branch.
+  function joinRecent(x, root) {
+    return { id: x.id, name: root.name, branch: root.branch, git: root.git, detached: root.detached, path: root.path,
+      file: x.file, line: x.line, at: x.at };
+  }
+  // Recent as File Workspaces shows it: the entries of the listed worktrees (roots, a Map by
+  // id, as their sessions list them now), by worktree, the one viewed last first. Each group is
+  // its root, shown once, and its files, newest first; a root viewed at no file yet carries the
+  // time it was opened instead.
+  function recentGroups(entries, roots) {
+    var groups = [], byID = new Map();
+    cleanRecent(entries).forEach(function (x) {
+      var root = roots.get(x.id);
+      if (!root) return;
+      var g = byID.get(x.id);
+      if (!g) {
+        g = { root: joinRecent({ id: x.id, file: "", line: 0, at: 0 }, root), files: [] };
+        byID.set(x.id, g);
+        groups.push(g);
+      }
+      if (x.file) g.files.push(joinRecent(x, root));
+      else g.root.at = x.at;
+    });
+    return groups;
+  }
+
+  // What a root is, in words: the accessible name of its icon.
+  function rootKind(x) { return !x.git ? "Directory, not Git" : x.detached ? "Git worktree, detached HEAD" : "Git worktree"; }
+  var SVG_NS = "http://www.w3.org/2000/svg";
+  var ICONS = {
+    git: "M6 3v12M15 6a3 3 0 1 0 6 0a3 3 0 1 0-6 0M3 18a3 3 0 1 0 6 0a3 3 0 1 0-6 0M18 9a9 9 0 0 1-9 9", // a branch
+    detached: "M8 12a4 4 0 1 0 8 0a4 4 0 1 0-8 0M2 12h6M16 12h6", // a commit
+    dir: "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" // a folder
+  };
+  // The icon that tells a Git worktree (a branch; a commit when HEAD is detached) from a plain
+  // directory (a folder), named for screen readers and on hover.
+  function rootIcon(doc, x, size) {
+    var shape = !x.git ? "dir" : x.detached ? "detached" : "git", kind = rootKind(x);
+    var svg = doc.createElementNS(SVG_NS, "svg"), title = doc.createElementNS(SVG_NS, "title"), path = doc.createElementNS(SVG_NS, "path");
+    [["class", "ricon " + shape], ["width", String(size)], ["height", String(size)], ["viewBox", "0 0 24 24"],
+      ["role", "img"], ["aria-label", kind], ["focusable", "false"]].forEach(function (a) { svg.setAttribute(a[0], a[1]); });
+    title.textContent = kind;
+    [["d", ICONS[shape]], ["fill", "none"], ["stroke", "currentColor"], ["stroke-width", "2"],
+      ["stroke-linecap", "round"], ["stroke-linejoin", "round"]].forEach(function (a) { path.setAttribute(a[0], a[1]); });
+    svg.appendChild(title);
+    svg.appendChild(path);
+    return svg;
+  }
+  // A path as text that may break after each slash when it wraps; copied, it is the path as is.
+  function pathText(doc, cls, p) {
+    var e = makeEl(doc, "span", cls), parts = p.split("/");
+    parts.forEach(function (part, i) {
+      var last = i === parts.length - 1, text = last ? part : part + "/";
+      if (text) e.appendChild(doc.createTextNode(text));
+      if (!last && i > 0) e.appendChild(doc.createElement("wbr"));
+    });
+    return e;
+  }
+  // Fills a worktree link of File Workspaces: the root's kind (icon), its name, its branch or
+  // detached commit, and its full path on this machine; for a Recent root viewed at no file,
+  // when. The root's id is in the link only.
+  function rootRow(doc, a, x, when) {
+    a.appendChild(rootIcon(doc, x, 14));
+    var main = makeEl(doc, "span", "cmain"), head = makeEl(doc, "span", "chead");
+    head.appendChild(makeEl(doc, "span", "cname", x.name));
+    if (x.branch) {
+      var br = makeEl(doc, "span", "br", x.detached ? "detached at " + x.branch : x.branch);
+      br.title = x.detached ? "Detached HEAD at commit " + x.branch : "Branch " + x.branch;
+      head.appendChild(br);
+    }
+    main.appendChild(head);
+    if (x.path) main.appendChild(pathText(doc, "cpath", x.path));
+    a.appendChild(main);
+    if (when) a.appendChild(makeEl(doc, "span", "when", when));
+    return a;
+  }
+  // Fills a Recent file link, under its worktree: the file's directory in the root, its name,
+  // the line last shown, and when.
+  function fileRow(doc, a, x, when) {
+    var f = makeEl(doc, "span", "cfile"), cut = x.file.lastIndexOf("/");
+    if (cut >= 0) f.appendChild(pathText(doc, "fdir", x.file.slice(0, cut + 1)));
+    f.appendChild(makeEl(doc, "span", "fbase", x.file.slice(cut + 1)));
+    if (x.line) f.appendChild(makeEl(doc, "span", "fline", ":" + x.line));
+    a.appendChild(f);
+    if (when) a.appendChild(makeEl(doc, "span", "when", when));
+    return a;
+  }
+
+  // ---- where the menu opens ----------------------------------------------------------------
+  // File Workspaces opens under the control that opened it (anchor: its client rect), with its
+  // left edge on the control's when it fits, else moved left until it does; as wide as maxWidth
+  // within the viewport less a margin and the safe-area insets, so nothing scrolls sideways; and
+  // as tall as the viewport leaves under the control. view is {width, height, insets}.
+  function placeMenu(anchor, view, opt) {
+    opt = opt || {};
+    var ins = view.insets || {}, margin = opt.margin != null ? opt.margin : 8, gap = opt.gap != null ? opt.gap : 6;
+    var minLeft = Math.ceil(margin + (ins.left || 0)), maxRight = Math.floor(view.width - margin - (ins.right || 0));
+    var width = Math.max(0, Math.min(opt.maxWidth || 840, maxRight - minLeft));
+    var left = Math.max(minLeft, Math.min(Math.round(anchor.left), maxRight - width));
+    var top = Math.round(Math.max(anchor.bottom + gap, margin + (ins.top || 0)));
+    var maxHeight = Math.max(0, Math.floor(view.height - (ins.bottom || 0) - margin - top));
+    return { left: left, top: top, width: width, maxHeight: maxHeight };
+  }
+
   // ---- code view links ---------------------------------------------------------------------
   var CODE_PATH = /^\/code-view\/[a-z2-7]{16}$/;
   // A code view page on this site, as the path to load in the panel; null for anything else.
@@ -485,11 +676,13 @@ SOFTWARE.
   }
 
   // ---- the File Workspaces menu ------------------------------------------------------------
-  // Shows the workspace list in o.container: a Recent section with the recently viewed code of
-  // the listed sessions' worktrees, then each group with its sessions. A session opens to its
-  // worktrees (GET /desk-api/code-view/sessions/{id}); every listed session's worktrees are
-  // fetched when it is first listed, so Recent shows only those. refresh() reads the list again,
-  // keeps open sessions open and rereads their worktrees, keeping what is shown until then.
+  // Shows the workspace list in o.container: on top a Recent section, the recently viewed code
+  // of the listed sessions' worktrees by worktree, then each group with its sessions. A session
+  // opens to its worktrees (GET /desk-api/code-view/sessions/{id}); every listed session's
+  // worktrees are fetched when it is first listed, so Recent shows only those, as the sessions
+  // list them now. refresh() reads the list again, keeps open sessions open and rereads their
+  // worktrees, keeping what is shown until then. o.item(x) makes a row's link: a root, or with
+  // x.file a Recent file in it.
   //
   // Every worktree read, first reads and rereads alike, goes through one scheduler: at most
   // MAX_READS in flight, counting the reads a closed menu left running, and one at a time per
@@ -507,19 +700,7 @@ SOFTWARE.
     // still hold their connections.
     var queue = [], waiting = new Map(), inflight = new Map();
 
-    function el(tag, cls, text) {
-      var e = doc.createElement(tag);
-      if (cls) e.className = cls;
-      if (text != null) e.textContent = text;
-      return e;
-    }
-    function cleanRoots(j) {
-      return (j && Array.isArray(j.roots) ? j.roots : []).filter(function (x) {
-        return x && typeof x.id === "string" && /^[a-z2-7]{16}$/.test(x.id) && typeof x.name === "string";
-      }).map(function (x) {
-        return { id: x.id, name: x.name, branch: typeof x.branch === "string" ? x.branch : "", primary: !!x.primary };
-      });
-    }
+    function el(tag, cls, text) { return makeEl(doc, tag, cls, text); }
 
     // Asks for a read of a session's worktrees, at the front of the queue when first. A quiet
     // read rereads what is shown and keeps it until the result is in. A session this
@@ -592,7 +773,7 @@ SOFTWARE.
         focused.focus({ preventScroll: true });
       }
     }
-    function rowKey(x) { return JSON.stringify([x.id, x.name, x.branch, x.primary]); }
+    function rowKey(x) { return JSON.stringify([x.id, x.name, x.branch, x.git, x.detached, x.path, x.primary]); }
     function fill(id) {
       var n = nodes.get(id), r = roots.get(id);
       if (!n || !n.d.open || !r || n.shown === r) return;
@@ -674,31 +855,46 @@ SOFTWARE.
       return listed;
     }
 
-    // The worktrees of the listed sessions, the only ones Recent may show.
+    // The worktrees of the listed sessions, the only ones Recent may show, by id, as their
+    // sessions list them now.
     function eligibleRoots() {
-      var ids = new Set();
+      var byID = new Map();
       nodes.forEach(function (_, id) {
         var r = roots.get(id);
-        if (r && r.state === "ok") r.roots.forEach(function (x) { ids.add(x.id); });
+        if (r && r.state === "ok") r.roots.forEach(function (x) { if (!byID.has(x.id)) byID.set(x.id, x); });
       });
-      return ids;
+      return byID;
     }
     function showRecent() {
       if (!recentBox) return;
-      var ok = eligibleRoots(), items = o.recent().filter(function (x) { return ok.has(x.id); });
-      // The rows are made anew (their times move on); the focus stays on its root's row.
+      var groups = recentGroups(o.recent(), eligibleRoots());
+      // The rows are made anew (their times move on); the focus stays on its row.
       var focused = doc.activeElement, again = focused && recentBox.contains(focused) ? recentKeys.get(focused) : undefined;
       recentKeys = new Map();
       recentBox.replaceChildren();
-      recentBox.hidden = !items.length;
-      if (!items.length) return;
+      recentBox.hidden = !groups.length;
+      if (!groups.length) return;
       recentBox.appendChild(el("h3", null, "Recent"));
-      items.forEach(function (x) {
+      var refocus = null;
+      function add(parent, x, key) {
         var e = o.item(x);
-        recentKeys.set(e, x.id);
-        recentBox.appendChild(e);
-        if (again !== undefined && x.id === again) e.focus({ preventScroll: true });
+        recentKeys.set(e, key);
+        parent.appendChild(e);
+        if (again === key) refocus = e;
+      }
+      groups.forEach(function (g) {
+        var box = el("div", "rgroup");
+        box.setAttribute("role", "group");
+        box.setAttribute("aria-label", "Recent in " + g.root.name);
+        add(box, g.root, g.root.id);
+        if (g.files.length) {
+          var files = el("div", "rfiles");
+          g.files.forEach(function (x) { add(files, x, x.id + "\n" + x.file); });
+          box.appendChild(files);
+        }
+        recentBox.appendChild(box);
       });
+      if (refocus) refocus.focus({ preventScroll: true }); // once in the document: a detached row takes no focus
     }
 
     function refresh() {
@@ -754,6 +950,22 @@ SOFTWARE.
     groupPathComparator: groupPathComparator,
     mergeGroupOrder: mergeGroupOrder,
     menuGroups: menuGroups,
+    RECENT_KEY: RECENT_KEY,
+    RECENT_MAX: RECENT_MAX,
+    RECENT_PER_ROOT: RECENT_PER_ROOT,
+    cleanRoots: cleanRoots,
+    codeHref: codeHref,
+    cleanRecent: cleanRecent,
+    readRecent: readRecent,
+    addRecent: addRecent,
+    rememberRecent: rememberRecent,
+    joinRecent: joinRecent,
+    recentGroups: recentGroups,
+    rootKind: rootKind,
+    rootIcon: rootIcon,
+    rootRow: rootRow,
+    fileRow: fileRow,
+    placeMenu: placeMenu,
     codeTarget: codeTarget,
     plainClick: plainClick,
     interceptCodeLinks: interceptCodeLinks,

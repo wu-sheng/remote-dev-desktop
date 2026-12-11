@@ -172,44 +172,52 @@ func gitDir(root string) (string, bool) {
 // branch names the checked-out branch of the working tree at root ("" if not Git), or the
 // short commit id when HEAD is detached.
 func branch(root string) string {
+	name, _ := gitHead(root)
+	return name
+}
+
+// gitHead reads the HEAD of the working tree at root: the checked-out branch, or with
+// detached set the short commit id HEAD points at. Both are empty when root is not Git or
+// HEAD cannot be read.
+func gitHead(root string) (name string, detached bool) {
 	gd, ok := gitDir(root)
 	if !ok {
-		return ""
+		return "", false
 	}
 	gitRoot, err := os.OpenRoot(gd)
 	if err != nil {
-		return ""
+		return "", false
 	}
 	defer gitRoot.Close()
 	f, err := gitRoot.OpenFile("HEAD", openFileFlags, 0)
 	if err != nil {
-		return ""
+		return "", false
 	}
 	defer f.Close()
 	fi, err := f.Stat()
 	if err != nil || !fi.Mode().IsRegular() || fi.Size() > 512 {
-		return ""
+		return "", false
 	}
 	b, err := io.ReadAll(io.LimitReader(f, 513))
 	if err != nil {
-		return ""
+		return "", false
 	}
 	head := strings.TrimSpace(string(b))
-	if name, ok := strings.CutPrefix(head, "ref: refs/heads/"); ok {
-		head = name
+	if ref, ok := strings.CutPrefix(head, "ref: refs/heads/"); ok {
+		head = ref
 	} else {
 		if len(head) != 40 && len(head) != 64 {
-			return ""
+			return "", false
 		}
 		if _, err := hex.DecodeString(head); err != nil {
-			return ""
+			return "", false
 		}
-		head = head[:7]
+		head, detached = head[:7], true
 	}
 	if len(head) > 200 || strings.ContainsFunc(head, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
-		return ""
+		return "", false
 	}
-	return head
+	return head, detached
 }
 
 // readSmall reads up to max bytes of a regular file without waiting on a FIFO or device.

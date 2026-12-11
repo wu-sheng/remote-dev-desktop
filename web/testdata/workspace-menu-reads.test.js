@@ -211,14 +211,53 @@ test("a reread keeps the rows and the focus on them", async () => {
 
 test("the focus stays on a Recent row as the list is redrawn", async () => {
   const t = setup();
-  t.recentList = [{ id: rid("a"), name: "wt-a", branch: "", file: "x.go", line: 3, at: 1 }];
+  t.recentList = [{ id: rid("a"), name: "wt-a", branch: "", file: "x.go", line: 3, at: 2 },
+    { id: rid("a"), name: "wt-a", branch: "", file: "y.go", line: 0, at: 1 }];
   t.menu.open();
   await flush();
   t.pendingFor("s0")[0].resolve(rootsOf("a"));
   await flush();
   const recent = t.box.childNodes[0];
   assert.equal(recent.hidden, false);
-  recent.childNodes[1].focus();
+  const group = recent.childNodes[1], files = group.childNodes[1];
+  assert.equal(group.childNodes[0].tagName, "A", "the worktree, once");
+  assert.equal(files.childNodes.length, 2, "and its two files");
+  files.childNodes[1].focus();
   t.menu.showRecent();
-  assert.ok(recent.contains(t.doc.activeElement) && t.doc.activeElement.tagName === "A");
+  const now = t.doc.activeElement;
+  assert.ok(recent.contains(now) && now.tagName === "A");
+  assert.equal(now.parentNode.childNodes.indexOf(now), 1, "the same file's row");
+  recent.childNodes[1].childNodes[0].focus(); // the worktree's row, as drawn now
+  t.menu.showRecent();
+  assert.equal(t.doc.activeElement, recent.childNodes[1].childNodes[0], "the worktree's row");
+});
+
+// The current session opens to "Loading worktrees…" and that resolves to its worktrees, also
+// when the 30-second reread comes while the read is out; a session with none on record, or
+// whose read fails, says so instead.
+test("Loading worktrees resolves", async () => {
+  const t = setup();
+  t.menu.open();
+  await flush();
+  assert.match(t.body("s0").textContent, /Loading worktrees/);
+  t.menu.refresh();
+  await flush();
+  assert.match(t.body("s0").textContent, /Loading worktrees/);
+  assert.equal(t.pendingFor("s0").length, 1, "read once");
+  t.pendingFor("s0")[0].resolve({ roots: [{ id: rid("a"), name: "wt-a", branch: "main", git: true, primary: true, path: "/p/r0" }] });
+  await flush();
+  assert.doesNotMatch(t.body("s0").textContent, /Loading/);
+  assert.ok(t.link(rid("a")));
+
+  const open = (id) => { t.box.find((e) => e.getAttribute("data-session") === id).open = true; };
+  open("s1");
+  open("s2");
+  await flush();
+  t.pendingFor("s1")[0].reject(Object.assign(new Error("HTTP 404"), { status: 404 }));
+  t.pendingFor("s2")[0].reject(Object.assign(new Error("HTTP 502"), { status: 502 }));
+  await flush();
+  assert.match(t.body("s1").textContent, /no worktrees on record/);
+  assert.match(t.body("s2").textContent, /Could not load worktrees/);
+  while (t.pending().length) { t.pending()[0].resolve(rootsOf("c")); await flush(); }
+  for (const id of ["s0", "s1", "s2"]) assert.doesNotMatch(t.body(id).textContent, /Loading/, id);
 });
