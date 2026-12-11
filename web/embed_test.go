@@ -7,7 +7,7 @@ import (
 )
 
 func TestRenderNamesTheOwner(t *testing.T) {
-	for _, page := range [][]byte{Desktop, Login} {
+	for _, page := range [][]byte{Desktop, Login, CodeView} {
 		if !bytes.Contains(page, []byte(ownerMark)) {
 			t.Fatal("a page has no place for the owner's name")
 		}

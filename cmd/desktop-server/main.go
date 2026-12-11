@@ -1,12 +1,17 @@
 // Command desktop-server is the backend of the remote development desktop: the platform
-// the desktop's top bar talks to. Its modules today: desktop (the /desktop page itself) and
-// usage (token, credit and quota usage of every agent account aoe has registered here).
+// the desktop's top bar talks to. Its modules today: desktop (the /desktop page itself),
+// usage (token, credit and quota usage of every agent account aoe has registered here) and
+// codeview (the read-only code view at /code-view/{id}).
+//
+// `desktop-server mcp https://<site>` runs the code_view_link MCP tool on stdio instead, for
+// the agents aoe starts (see the README).
 package main
 
 import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -15,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/wu-sheng/remote-dev-desktop/internal/codeview"
 	"github.com/wu-sheng/remote-dev-desktop/internal/desktop"
 	"github.com/wu-sheng/remote-dev-desktop/internal/platform"
 	"github.com/wu-sheng/remote-dev-desktop/internal/usage"
@@ -34,14 +40,35 @@ func main() {
 	watchModels := flag.String("watch-models", "*fable-5*", "comma-separated model patterns to use only on demand; sessions using them are flagged")
 	watchEfforts := flag.String("watch-efforts", "ultra", "comma-separated effort levels to use only on demand; sessions using them are flagged")
 	owner := flag.String("owner", "", "whose desktop it is: the pages are titled \"<owner>'s Remote Development Desktop\"")
+	stateDir := flag.String("state-dir", codeview.DefaultStateDir(home), "private directory for desktop-server's own state (the code view's roots)")
 	printLogin := flag.Bool("print-login-page", false, "write the sign-in page, titled for --owner, to stdout and exit (HAProxy serves it)")
 	debug := flag.Bool("debug", false, "log debug messages")
+	flag.Usage = func() {
+		out := flag.CommandLine.Output()
+		fmt.Fprintf(out, "Usage:\n  desktop-server [flags]                 serve the desktop platform\n"+
+			"  desktop-server [flags] mcp <site-url>  serve the code_view_link MCP tool on stdio, links under <site-url>\n\nFlags:\n")
+		flag.PrintDefaults()
+	}
 	flag.Parse()
 	if *printLogin {
 		if _, err := os.Stdout.Write(web.Render(web.Login, *owner)); err != nil {
 			os.Exit(1)
 		}
 		return
+	}
+	switch {
+	case flag.NArg() == 2 && flag.Arg(0) == "mcp":
+		// The launcher can terminate an idle stdio server while it waits for input.
+		err := codeview.ServeMCP(context.Background(), os.Stdin, os.Stdout, codeview.MCPOptions{
+			Home: home, AOEConfig: *aoeConfig, StateDir: *stateDir, PublicURL: flag.Arg(1), Version: "1"})
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "desktop-server mcp:", err)
+			os.Exit(1)
+		}
+		return
+	case flag.NArg() > 0:
+		flag.Usage()
+		os.Exit(2)
 	}
 	if *scanEvery <= 0 || *quotaEvery <= 0 {
 		slog.Error("--scan-every and --quota-every must be positive")
@@ -61,6 +88,7 @@ func main() {
 		desktop.New(*owner),
 		usage.New(usage.Options{Home: home, AOEConfig: *aoeConfig, ScanEvery: *scanEvery, QuotaEvery: *quotaEvery,
 			Watch: usage.Watch{Models: list(*watchModels), Efforts: list(*watchEfforts)}, Logger: log}),
+		codeview.New(codeview.Options{Home: home, AOEConfig: *aoeConfig, StateDir: *stateDir, Owner: *owner, Logger: log}),
 	)
 	ran := make(chan struct{})
 	go func() {

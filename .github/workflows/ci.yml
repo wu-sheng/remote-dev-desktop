@@ -23,5 +23,5 @@ jobs:
         run: make test
       - name: Build
         run: make build
-      - name: Check the HAProxy config builder compiles
-        run: python3 -m py_compile haproxy/build-configs.py
+      - name: Test the HAProxy config builder
+        run: python3 -m unittest discover -s haproxy -p 'test_*.py'

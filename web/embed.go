@@ -1,5 +1,6 @@
-// Package web holds the desktop pages. The desktop page is embedded in desktop-server;
-// the login page is served by HAProxy, so signing in works even when the server is down.
+// Package web holds the desktop pages. The desktop and code view pages are embedded in
+// desktop-server; the login page is served by HAProxy, so signing in works even when the
+// server is down.
 package web
 
 import (
@@ -18,6 +19,22 @@ var Desktop []byte
 //
 //go:embed login.html
 var Login []byte
+
+// CodeView is the code view page (/code-view/{id}); its script and style sheet are served
+// beside it, from this server only, so the page runs no inline code.
+//
+//go:embed code-view.html
+var CodeView []byte
+
+// CodeViewJS is the code view page's script.
+//
+//go:embed code-view.js
+var CodeViewJS []byte
+
+// CodeViewCSS is the code view page's style sheet.
+//
+//go:embed code-view.css
+var CodeViewCSS []byte
 
 // ownerMark is where a page names its owner: "<!--owner-->Remote Development Desktop".
 const ownerMark = "<!--owner-->"

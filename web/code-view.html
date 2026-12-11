@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#0b0d12">
+<title>Code · <!--owner-->Remote Development Desktop</title>
+<link rel="icon" href="/favicon.ico">
+<link rel="stylesheet" href="/code-view/-/code-view.css">
+<script src="/code-view/-/code-view.js" defer></script>
+</head>
+<body>
+<header>
+  <a class="home" href="/desktop" target="_top" title="Open the desktop">
+    <svg width="22" height="22" viewBox="0 0 34 34" aria-hidden="true"><rect x="1" y="1" width="32" height="32" rx="9" fill="#151922" stroke="#2c3340"/><path d="M9.5 12.5l5 4.5-5 4.5" fill="none" stroke="#e3a447" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M17 22h7.5" stroke="#e8eaef" stroke-width="2.4" stroke-linecap="round"/><circle cx="25.5" cy="10" r="2.6" fill="#3fbfa9"/></svg>
+  </a>
+  <button class="btn" id="filesBtn" type="button" aria-controls="side" aria-expanded="true" title="Show or hide the files">
+    <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+    <span class="wide">Files</span>
+  </button>
+  <div class="where">
+    <a id="rootName" class="root" href="#">Code view</a>
+    <span id="branch" class="branch"></span>
+    <span id="crumbs" class="crumbs"></span>
+  </div>
+  <div class="spacer"></div>
+  <button class="btn" id="wrapBtn" type="button" aria-pressed="false" title="Wrap long lines">Wrap</button>
+  <button class="btn" id="copyBtn" type="button" title="Copy a link to this file and line">
+    <svg width="13" height="13" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a5 5 0 007 0l3-3a5 5 0 00-7-7l-1 1M14 10a5 5 0 00-7 0l-3 3a5 5 0 007 7l1-1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+    <span class="wide">Copy link</span>
+  </button>
+</header>
+<main>
+  <nav id="side" aria-label="Files"><ul id="tree" class="tree"></ul></nav>
+  <section id="view">
+    <div id="fileHead" class="filehead"></div>
+    <div id="msg" class="msg" role="status"></div>
+    <div id="scroller" class="scroller"><table id="code" class="code"></table></div>
+  </section>
+</main>
+</body>
+</html>

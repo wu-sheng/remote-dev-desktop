@@ -18,9 +18,10 @@
 html,body{height:100%;margin:0;background:var(--bg);color:var(--text);font:14px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",sans-serif;-webkit-font-smoothing:antialiased}
 body{display:flex;flex-direction:column;height:100vh;height:100dvh;overflow:hidden}
 header{position:relative;z-index:2;flex:none;display:flex;align-items:center;gap:12px;height:calc(44px + env(safe-area-inset-top));padding:env(safe-area-inset-top) max(14px,env(safe-area-inset-right)) 0 max(14px,env(safe-area-inset-left));border-bottom:1px solid var(--line);background:linear-gradient(180deg,#10131a,#0d1016)}
-.brand{display:flex;align-items:center;gap:10px;min-width:0;flex:none}
-.brand b{font-weight:650;font-size:14px;white-space:nowrap}
-.brand .short{display:none}
+.brand{display:flex;align-items:center;gap:10px;min-width:0;flex:0 1 auto}
+.brand svg{flex:none}
+.brand b{font-weight:650;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.brand .short,.btn .label-short{display:none}
 .tag{font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--accent);border:1px solid rgba(227,164,71,.32);background:rgba(227,164,71,.07);padding:2px 8px;border-radius:999px;white-space:nowrap}
 .spacer{flex:1;min-width:8px}
 .usage{display:flex;align-items:center;gap:6px;min-width:0;overflow:hidden;border:0;background:none;color:inherit;font:inherit;cursor:pointer;padding:0}
@@ -31,9 +32,30 @@ header{position:relative;z-index:2;flex:none;display:flex;align-items:center;gap
 .pill i,.dot{width:7px;height:7px;border-radius:50%;background:var(--muted);flex:none}
 .pill b{font-weight:600;font-variant-numeric:tabular-nums;color:var(--text)}
 .lv-ok{background:var(--ok)!important}.lv-warn{background:var(--warn)!important}.lv-bad{background:var(--bad)!important}
-.pill.all{display:none;gap:5px}
+.pill.all{gap:5px}
 .pill.all b{margin-right:4px}.pill.all b:last-child{margin-right:0}
 .pill.all .zero{opacity:.35}
+.pill.all .lbl{color:#c9cdd6;margin-right:3px}
+.pill.all .pend{color:var(--muted)}
+/* code view: the session's roots, then the Recent code menu */
+.codes{display:flex;flex:none;align-items:center;gap:6px;padding:4px 14px;overflow-x:auto}.codes:empty{display:none}
+.chip{display:inline-flex;align-items:center;gap:6px;height:26px;max-width:240px;padding:0 9px;border-radius:7px;border:1px solid var(--line);background:#121620;color:#c9cdd6;font-size:12px;text-decoration:none;white-space:nowrap;flex:0 1 auto;min-width:0}
+.chip:hover{border-color:#343b48;color:var(--text)}
+.chip span{overflow:hidden;text-overflow:ellipsis}
+.chip small{color:var(--ok);font-size:11px;overflow:hidden;text-overflow:ellipsis}
+.chip svg,.codeitem svg{flex:none;color:var(--accent)}
+#codepanel{position:absolute;z-index:3;top:calc(48px + env(safe-area-inset-top));right:max(14px,env(safe-area-inset-right));width:min(400px,calc(100vw - 28px));max-height:calc(100dvh - 64px - env(safe-area-inset-top));overflow:auto;background:var(--panel);border:1px solid #262c37;border-radius:12px;box-shadow:0 24px 60px rgba(0,0,0,.5);padding:6px 0;display:none}
+#codepanel.open{display:block}
+.csec{padding:8px 0;border-bottom:1px solid #1b2029}
+.csec:last-child{border-bottom:0}
+.csec h3{margin:0;padding:2px 16px 4px;font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.codeitem{display:flex;align-items:baseline;gap:8px;padding:5px 16px;color:var(--text);text-decoration:none;font-size:12.5px}
+.codeitem:hover{background:#171b24}
+.codeitem .cname{overflow-wrap:anywhere}.codeitem .uid{color:var(--muted);font:11px ui-monospace,monospace;white-space:nowrap}
+.codeitem small{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);font:11.5px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.codeitem .br{color:var(--ok);font-family:inherit}
+.codeitem .when{margin-left:auto;flex:none;color:var(--muted);font-size:11px}
+.cnote{padding:4px 16px;color:var(--muted);font-size:12px}
 .host{display:flex;align-items:center;gap:7px;color:var(--muted);font-size:12.5px;white-space:nowrap}
 .host i{width:7px;height:7px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 3px rgba(63,191,169,.16)}
 .host.off i{background:var(--bad);box-shadow:0 0 0 3px rgba(240,122,128,.16)}
@@ -86,8 +108,20 @@ a.sname:hover{color:var(--accent)}
 @media (max-width:1600px){.tag{display:none}}
 @media (max-width:1250px){.host span{display:none}}
 @media (max-width:1100px){.upd{display:none}}
-@media (max-width:900px){.brand .full,.btn .label-wide{display:none}.brand .short{display:inline}.usage{flex:none}.usage .pill:not(.all){display:none}.pill.all{display:inline-flex}}
-@media (max-width:520px){.host,#unframe{display:none}header{gap:8px}}
+@media (max-width:1100px){.chip small{display:none}}
+@media (max-width:900px){.brand .full,.btn .label-wide{display:none}.brand .short,.btn .label-short{display:inline}.usage{flex:none}.chip{max-width:150px}}
+#features{display:flex;align-items:center;gap:10px}
+#menuToggle{display:none}
+.csec summary{cursor:pointer;padding:6px 16px;color:var(--text);font-weight:600}
+.csec details[open]{padding-bottom:6px}.csec details .codeitem{padding-left:28px;flex-wrap:wrap}
+@media (max-width:700px){
+ #menuToggle{display:inline-flex}
+ #features{display:none;position:absolute;top:100%;right:12px;padding:6px;background:var(--panel);border:1px solid var(--line);border-radius:8px;min-width:180px;align-items:stretch;box-shadow:0 8px 24px #0008}
+ #features.open{display:flex;flex-direction:column;gap:4px}
+ #features button{justify-content:flex-start;min-height:40px}
+ .codes{max-height:44px}.chip{flex-shrink:0}
+}
+@media (max-width:520px){.host,#unframe,.btn.logout span{display:none}header{gap:8px}}
 </style>
 </head>
 <body>
@@ -98,7 +132,11 @@ a.sname:hover{color:var(--accent)}
     <span class="tag">AI agent workstation</span>
   </div>
   <div class="spacer"></div>
-  <button class="usage" id="usage" type="button" title="Agent usage" aria-expanded="false" aria-controls="panel"><span class="pill"><i></i>Usage…</span></button>
+  <button id="menuToggle" class="btn" type="button" aria-controls="features" aria-expanded="false">Menu ▾</button>
+  <nav id="features" aria-label="Desktop tools">
+    <button class="usage" id="usage" type="button" title="Agent usage" aria-expanded="false" aria-controls="panel"><span class="pill all"><span class="lbl">Usage</span></span></button>
+    <button class="btn" id="codeBtn" type="button" aria-expanded="false" aria-controls="codepanel">File Workspaces</button>
+  </nav>
   <span class="upd" id="upd"></span>
   <div class="host" id="host" title="Connection"><i></i><span id="hostname"></span></div>
   <a class="btn" id="unframe" href="/" target="_top" title="Open the dashboard without this frame">
@@ -110,7 +148,9 @@ a.sname:hover{color:var(--accent)}
     <span>Log out</span>
   </a>
 </header>
+<nav class="codes" id="codes" aria-label="Current session worktrees"></nav>
 <div id="panel" role="dialog" aria-label="Agent usage"></div>
+<div id="codepanel" role="dialog" aria-label="File Workspaces"></div>
 <iframe id="app" title="Agent of Empires dashboard" allow="clipboard-read; clipboard-write; fullscreen; microphone"></iframe>
 <script>
 (function () {
@@ -135,7 +175,7 @@ a.sname:hover{color:var(--accent)}
   // HAProxy sends a browser that opens the site's root to this page. The installed app (home
   // screen) keeps the plain dashboard: remember that in a cookie HAProxy reads, then go there.
   // If the cookie does not stick, stay here rather than bounce between the two pages.
-  if (navigator.standalone === true || matchMedia("(display-mode: standalone)").matches) {
+  if (location.hash === "#/" && (navigator.standalone === true || matchMedia("(display-mode: standalone)").matches)) {
     document.cookie = "desk_plain=1; Path=/; Max-Age=31536000; Secure; SameSite=Lax";
     if (/(^|;\s*)desk_plain=1(;|$)/.test(document.cookie)) { location.replace(start); return; }
   }
@@ -158,6 +198,7 @@ a.sname:hover{color:var(--accent)}
       if (p !== last && l.href !== "about:blank") {
         last = p; unframe.href = bare(safe(l.href));
         history.replaceState(null, "", "/desktop#" + enc(p));
+        followSession(sessionOf(p));
       }
       var t = frame.contentDocument && frame.contentDocument.title;
       document.title = t && t !== "Agent of Empires" ? t + " · " + base : base;
@@ -226,38 +267,41 @@ a.sname:hover{color:var(--accent)}
   }
   function tokens(t) { return t.input + t.output + t.cache_read + t.cache_write; }
 
+  // One compact pill sums up every account at all widths: how many are under 70% of their
+  // headline limit (green), at 70–90% (yellow) and at 90% or more (red). Each account's own
+  // numbers are in its tooltip and in the panel.
   function renderPills() {
     usageBtn.textContent = "";
     if (!report) return;
-    var counts = { "lv-ok": 0, "lv-warn": 0, "lv-bad": 0 };
+    var counts = { "lv-ok": 0, "lv-warn": 0, "lv-bad": 0 }, pending = 0, lines = [];
     report.accounts.forEach(function (a) {
-      var w = headline(a), pill = el("span", "pill"), dot = el("i", level(w));
-      pill.appendChild(dot);
-      pill.appendChild(document.createTextNode(short(a) + " "));
-      if (w != null) { pill.appendChild(el("b", null, pct(w))); counts[level(w)]++; }
-      else if (a.quota && a.quota.source === "pending") pill.appendChild(el("b", null, "…"));
-      else if (a.usage && a.usage.unit === "credits") pill.appendChild(el("b", null, a.usage.windows["7d"].credits.toFixed(1) + " cr"));
-      else pill.appendChild(el("b", null, "—"));
+      var w = headline(a), value;
+      if (w != null) { counts[level(w)]++; value = pct(w); }
+      else if (a.quota && a.quota.source === "pending") { pending++; value = "…"; }
+      else if (a.usage && a.usage.unit === "credits") value = a.usage.windows["7d"].credits.toFixed(1) + " cr / 7d";
+      else value = "—";
       var limits = ((a.quota && a.quota.windows) || []).filter(function (x) { return x.used_percent != null; })
         .map(function (x) { return x.name + " " + pct(x.used_percent); });
-      pill.title = a.label + (a.detail ? " · " + a.detail : "") + (limits.length ? "\n" + limits.join(" · ") : "") +
-        (a.active ? "\n" + a.active.sessions.filter(function (x) { return x.id; }).length + " session(s) in the last " + a.active.window : "");
-      usageBtn.appendChild(pill);
+      var n = a.active ? a.active.sessions.filter(function (x) { return x.id; }).length : 0;
+      lines.push(a.label + (a.detail ? " · " + a.detail : "") + ": " + value + (limits.length > 1 ? " (" + limits.join(" · ") + ")" : "") +
+        (n ? " · " + n + " session" + (n === 1 ? "" : "s") + " in the last " + a.active.window : ""));
     });
-    // On narrow screens one pill sums up the accounts with limits: how many are green, yellow, red.
     var all = el("span", "pill all");
+    all.appendChild(el("span", "lbl", "Usage"));
     [["lv-ok", "under 70%"], ["lv-warn", "70–90%"], ["lv-bad", "90% or more"]].forEach(function (c) {
       var n = counts[c[0]], dot = el("i", c[0]), b = el("b", null, String(n));
       if (!n) { dot.className += " zero"; b.className = "zero"; }
       all.appendChild(dot); all.appendChild(b);
     });
-    all.title = "Accounts by their weekly limit (Kiro: monthly credits): " + counts["lv-ok"] + " under 70%, " + counts["lv-warn"] +
-      " at 70–90%, " + counts["lv-bad"] + " at 90% or more";
+    if (pending) all.appendChild(el("span", "pend", "…"));
     usageBtn.appendChild(all);
     // An orange ring while any session uses a model or effort meant only for specific demand.
     var hot = watchedSessions().length;
     usageBtn.classList.toggle("alert", hot > 0);
-    usageBtn.title = hot ? hot + " session(s) using a watched model or effort" : "Agent usage";
+    usageBtn.title = (hot ? hot + " session(s) using a watched model or effort\n\n" : "") +
+      "Accounts by their weekly limit (Kiro: monthly credits): " + counts["lv-ok"] + " under 70%, " + counts["lv-warn"] +
+      " at 70–90%, " + counts["lv-bad"] + " at 90% or more" + (pending ? ", " + pending + " still checking" : "") +
+      "\n" + lines.join("\n");
     renderUpdated();
   }
 
@@ -474,20 +518,217 @@ a.sname:hover{color:var(--accent)}
   usageBtn.addEventListener("click", function (e) {
     e.stopPropagation();
     var open = !panel.classList.contains("open");
+    closeMenu(); closeCode();
     panel.classList.toggle("open", open);
     usageBtn.setAttribute("aria-expanded", String(open));
     if (open) { renderPanel(); if (Date.now() - loadedAt > 30000) load(); }
   });
+  var menuToggle = document.getElementById("menuToggle"), features = document.getElementById("features");
+  function closeMenu() {
+    features.classList.remove("open");
+    menuToggle.setAttribute("aria-expanded", "false");
+  }
+  menuToggle.addEventListener("click", function (e) {
+    e.stopPropagation();
+    closePanel(); closeCode();
+    menuToggle.setAttribute("aria-expanded", String(features.classList.toggle("open")));
+  });
   function closePanel() { panel.classList.remove("open"); usageBtn.setAttribute("aria-expanded", "false"); }
-  document.addEventListener("click", function (e) { if (!panel.contains(e.target)) closePanel(); });
-  document.addEventListener("keydown", function (e) { if (e.key === "Escape") closePanel(); });
-  // Clicks inside the dashboard do not reach this document; close the panel on focus loss too.
-  window.addEventListener("blur", closePanel);
+  document.addEventListener("click", function (e) {
+    if (!features.contains(e.target)) closeMenu();
+    if (!panel.contains(e.target)) closePanel();
+    if (!codePanel.contains(e.target)) closeCode();
+  });
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape") { closePanel(); closeCode(); closeMenu(); } });
+  // Clicks inside the dashboard do not reach this document; close the panels on focus loss too.
+  window.addEventListener("blur", function () { closePanel(); closeCode(); closeMenu(); });
+
+  // ---- code view (desktop platform: GET /desk-api/code-view/sessions/{id}) -------------
+  // The session open in the frame gets links to its code: its own directory first, then the
+  // other worktrees agents linked for it. "Recent code" lists the roots opened in this
+  // browser, the most recently opened first, each once; the code view page keeps the list.
+  var codes = document.getElementById("codes"), codeBtn = document.getElementById("codeBtn"),
+    codePanel = document.getElementById("codepanel");
+  var RECENT = "desk.codeRecent", rootID = /^[a-z2-7]{16}$/;
+  var session = null, sessionRoots = [], sessionSeq = 0;
+
+  function sessionOf(path) {
+    var m = /^\/session\/([^\/?#]+)/.exec(path || "");
+    if (!m) return null;
+    try { return decodeURIComponent(m[1]); } catch (e) { return null; }
+  }
+  function codeHref(id, file, line) {
+    var q = [];
+    if (file) q.push("file=" + file.split("/").map(encodeURIComponent).join("/"));
+    if (file && line) q.push("line=" + line);
+    return "/code-view/" + id + (q.length ? "?" + q.join("&") : "");
+  }
+  function codeSvg() {
+    var ns = "http://www.w3.org/2000/svg", svg = document.createElementNS(ns, "svg"), path = document.createElementNS(ns, "path");
+    [["width", "12"], ["height", "12"], ["viewBox", "0 0 24 24"], ["aria-hidden", "true"]].forEach(function (a) { svg.setAttribute(a[0], a[1]); });
+    [["d", "M8 7l-5 5 5 5M16 7l5 5-5 5"], ["fill", "none"], ["stroke", "currentColor"], ["stroke-width", "2.4"],
+      ["stroke-linecap", "round"], ["stroke-linejoin", "round"]].forEach(function (a) { path.setAttribute(a[0], a[1]); });
+    svg.appendChild(path);
+    return svg;
+  }
+  // The recent list as stored, checked: other pages on this site can write the same storage.
+  function recentCode() {
+    var list;
+    try { list = JSON.parse(localStorage.getItem(RECENT) || "[]"); } catch (e) { list = []; }
+    if (!Array.isArray(list)) return [];
+    var seen = {};
+    return list.filter(function (x) {
+      if (!x || typeof x.id !== "string" || !rootID.test(x.id) || seen[x.id]) return false;
+      seen[x.id] = true;
+      return true;
+    }).map(function (x) {
+      return { id: x.id, name: String(x.name || x.id), branch: typeof x.branch === "string" ? x.branch : "",
+        file: typeof x.file === "string" ? x.file : "", line: x.line > 0 ? Math.floor(x.line) : 0, at: +x.at || 0 };
+    }).slice(0, 12);
+  }
+  function rememberCode(x) {
+    try {
+      var list = recentCode().filter(function (y) { return y.id !== x.id; });
+      list.unshift({ id: x.id, name: x.name, branch: x.branch || "", file: x.file || "", line: x.line || 0, at: Date.now() });
+      localStorage.setItem(RECENT, JSON.stringify(list.slice(0, 12)));
+    } catch (e) {}
+  }
+  // A link that opens a root (at a file and line) in the code view, in a new tab.
+  function codeAnchor(cls, x) {
+    var a = el("a", cls);
+    a.href = codeHref(x.id, x.file, x.line);
+    a.target = "_blank";
+    a.rel = "noopener";
+    a.addEventListener("click", function () { rememberCode(x); closeCode(); });
+    return a;
+  }
+
+  function renderCodes() {
+    codes.textContent = "";
+    sessionRoots.forEach(function (r) {
+      var a = codeAnchor("chip", r);
+      a.appendChild(codeSvg());
+      a.appendChild(el("span", null, r.name));
+      if (r.branch) a.appendChild(el("small", null, r.branch));
+      a.title = "Open " + r.name + (r.branch ? " (" + r.branch + ")" : "") + " in the code view · " +
+        (r.primary ? "this session's directory" : "another worktree of this session");
+      codes.appendChild(a);
+    });
+  }
+
+  // Follow the session shown in the frame.
+  function followSession(id) {
+    if (id === session) return;
+    session = id; sessionRoots = [];
+    renderCodes();
+    if (codePanel.classList.contains("open")) renderCodePanel();
+    loadSessionCode();
+  }
+  function loadSessionCode() {
+    var id = session, mine = ++sessionSeq;
+    if (!id) return;
+    fetch("/desk-api/code-view/sessions/" + encodeURIComponent(id), { cache: "no-store", credentials: "same-origin" })
+      .then(function (r) {
+        if (r.status === 401) { signedOut(); return null; }
+        if (r.status === 404) return { roots: [] };
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        return r.json();
+      })
+      .then(function (j) {
+        if (!j || mine !== sessionSeq) return;
+        sessionRoots = (j.roots || []).filter(function (x) { return x && rootID.test(x.id) && typeof x.name === "string"; })
+          .map(function (x) { return { id: x.id, name: x.name, branch: typeof x.branch === "string" ? x.branch : "", primary: !!x.primary }; });
+        renderCodes();
+      })
+      .catch(function () {});
+  }
+
+  function codeItem(x) {
+    var a = codeAnchor("codeitem", x), sub = el("small");
+    a.appendChild(codeSvg());
+    a.appendChild(el("span", "cname", x.name));
+    a.appendChild(el("code", "uid", "{" + x.id + "}"));
+    if (x.branch) sub.appendChild(el("span", "br", x.branch + (x.file ? " " : "")));
+    if (x.file) sub.appendChild(document.createTextNode(x.file + (x.line ? ":" + x.line : "")));
+    a.appendChild(sub);
+    if (x.at) a.appendChild(el("span", "when", ago(new Date(x.at).toISOString())));
+    a.title = location.origin + codeHref(x.id, x.file, x.line);
+    return a;
+  }
+  var recentSection, panelRequest = 0;
+  function showRecent() {
+    if (!recentSection) return;
+    recentSection.replaceChildren();
+    var list = recentCode();
+    if (!list.length) return;
+    recentSection.appendChild(el("h3", null, "Recent"));
+    list.forEach(function (x) { recentSection.appendChild(codeItem(x)); });
+  }
+
+  function workspaceJSON(url) {
+    return fetch(url, {cache:"no-store", credentials:"same-origin"}).then(function (r) {
+      if (r.status === 401) signedOut();
+      if (!r.ok) throw new Error("Workspace list unavailable");
+      return r.json();
+    });
+  }
+
+  function sessionGroup(s) {
+    var group = el("details"), body = el("div");
+    group.appendChild(el("summary", null, s.title || s.id));
+    group.appendChild(body);
+    var loaded = false;
+    group.addEventListener("toggle", function () {
+      if (!group.open || loaded) return;
+      loaded = true;
+      body.replaceChildren(el("div", "cnote", "Loading worktrees…"));
+      workspaceJSON("/desk-api/code-view/sessions/" + encodeURIComponent(s.id)).then(function (data) {
+        body.replaceChildren();
+        data.roots.forEach(function (root) { body.appendChild(codeItem(root)); });
+        if (!data.roots.length || data.note) body.appendChild(el("div", "cnote", data.note || "No worktrees available."));
+      }).catch(function () {
+        loaded = false;
+        body.replaceChildren(el("div", "cnote", "Could not load worktrees. Reopen this session to retry."));
+      });
+    });
+    group.open = s.id === session;
+    return group;
+  }
+
+  function renderCodePanel() {
+    var request = ++panelRequest, sessions = el("div","csec");
+    recentSection = el("div","csec");
+    codePanel.replaceChildren(recentSection,sessions);
+    showRecent();
+    sessions.appendChild(el("div","cnote","Loading sessions…"));
+    workspaceJSON("/desk-api/code-view/sessions").then(function (items) {
+      if (request !== panelRequest) return;
+      sessions.replaceChildren();
+      items.sort(function (a,b) { return Number(b.id === session) - Number(a.id === session); });
+      items.forEach(function (s) { sessions.appendChild(sessionGroup(s)); });
+      if (!items.length) sessions.appendChild(el("div","cnote","No sessions available."));
+    }).catch(function () {
+      if (request === panelRequest) sessions.replaceChildren(el("div","cnote","Could not load sessions. Reopen File Workspaces to retry."));
+    });
+  }
+
+  codeBtn.addEventListener("click", function (e) {
+    e.stopPropagation();
+    var open = !codePanel.classList.contains("open");
+    closeMenu(); closePanel();
+    codePanel.classList.toggle("open", open);
+    codeBtn.setAttribute("aria-expanded", String(open));
+    if (open) renderCodePanel();
+  });
+  function closeCode() { codePanel.classList.remove("open"); codeBtn.setAttribute("aria-expanded", "false"); }
+  // The code view, in another tab, updates the recent list.
+  addEventListener("storage", function (e) { if (e.key === RECENT && codePanel.classList.contains("open")) showRecent(); });
 
   load();
+  followSession(sessionOf(last));
   setInterval(renderUpdated, 30000);
   // The usage call doubles as the login check: a 401 means the login expired.
-  setInterval(function () { load(); }, 60000);
+  setInterval(function () { load(); loadSessionCode(); }, 60000);
   addEventListener("online", load);
 })();
 </script>

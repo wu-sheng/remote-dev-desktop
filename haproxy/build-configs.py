@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Build the HAProxy configs for the login page, the desktop frame and the platform.
+"""Build the HAProxy configs for the login page, the desktop frame, the code view and the platform.
 
 Usage: sudo cat /etc/haproxy/haproxy.cfg | python3 -I build-configs.py <out-dir> <test-password-hash>
 
 Reads the live config on stdin and writes to <out-dir> (created private, files mode 600:
 they hold the password hash and session secrets):
-  haproxy.cfg.candidate  the live config with the desktop and platform rules added
+  haproxy.cfg.candidate  the live config with the desktop, code view and platform rules added
                          (idempotent: running it on its own output changes nothing)
   haproxy.cfg.test       the same frontend on 127.0.0.1:18443 only, with a throwaway
                          password, its own session cookie and secret (test-*.map), the
@@ -103,7 +103,7 @@ def verify(text):
     sec = sections(text)
     fe, aoe, desk = sec.get("frontend aoe_https"), sec.get("backend aoe_dashboard"), sec.get("backend desk_platform")
     check(fe is not None and aoe is not None and desk is not None, "frontend aoe_https or a backend is missing")
-    for rule in ("acl desk_path path /desktop", "acl desk_path path_beg /desk-api/",
+    for rule in ("acl desk_path path /desktop", "acl desk_path path_beg /desk-api/", "acl desk_path path_beg /code-view/",
                  "use_backend desk_platform if desk_path", "default_backend aoe_dashboard"):
         check(fe.count(rule) == 1, f"frontend needs exactly one '{rule}'")
     uses = [l for l in fe if l.startswith("use_backend ")]
@@ -161,11 +161,15 @@ s = s.replace(framing, "")  # an earlier build put it in the frontend
 anchor = "\nbackend aoe_dashboard\n"
 s = once(s, anchor, anchor + framing)
 
-# The desktop platform (desktop-server on 127.0.0.1:8090) serves /desktop and /desk-api/ to
-# signed-in users. use_backend is evaluated after every http-request rule, so the login
-# checks above apply first. The backend drops the aoe token HAProxy injects for the dashboard.
+# The desktop platform (desktop-server on 127.0.0.1:8090) serves /desktop, the code view
+# (/code-view/) and /desk-api/ to signed-in users. use_backend is evaluated after every
+# http-request rule, so the login checks above apply first. The backend drops the aoe token
+# HAProxy injects for the dashboard. The code view's line comes on its own, after the others:
+# a config built before the code view existed has those already.
 anchor = "    acl wants_html req.hdr(accept) -m sub text/html\n"
 s = once(s, anchor, anchor + "    acl desk_path path /desktop\n    acl desk_path path_beg /desk-api/\n")
+anchor = "    acl desk_path path_beg /desk-api/\n"
+s = once(s, anchor, anchor + "    acl desk_path path_beg /code-view/\n")
 anchor = "    default_backend aoe_dashboard\n"
 s = once(s, anchor, "    use_backend desk_platform if desk_path\n" + anchor)
 if "\nbackend desk_platform\n" not in s:

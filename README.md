@@ -3,15 +3,15 @@
 A small web desktop for an AI agent workstation: a remote VM that runs coding agents
 (Claude Code, Codex, Kiro, Antigravity) under [Agent of Empires](https://github.com/agent-of-empires/agent-of-empires)
 (aoe). It puts a sign-in page in front of the aoe web dashboard, wraps the dashboard in a
-desktop frame, and gives that frame a top bar fed by a platform server. The platform's first
-feature is usage: the token, credit and plan-limit usage of every agent account aoe has
-registered on the machine, in one call.
+desktop frame, and gives that frame a top bar fed by a platform server. The platform's
+features are usage (the token, credit and plan-limit usage of every agent account aoe has
+registered on the machine, in one call) and a read-only code view of the agents' worktrees.
 
 ```
-browser ──https──▶ HAProxy ─┬─ /login              sign-in page (static, served by HAProxy)
-                   (login,  ├─ /desktop, /desk-api/ ─▶ desktop-server  127.0.0.1:8090
-                   session  └─ everything else      ─▶ aoe dashboard   127.0.0.1:8080
-                   cookie)
+browser ──https──▶ HAProxy ─┬─ /login                    sign-in page (static, served by HAProxy)
+                   (login,  ├─ /desktop, /code-view/,     ─▶ desktop-server  127.0.0.1:8090
+                   session  │  /desk-api/
+                   cookie)  └─ everything else            ─▶ aoe dashboard   127.0.0.1:8080
 ```
 
 - **HAProxy** does all the authentication: one user in a userlist, a session cookie after
@@ -24,9 +24,12 @@ browser ──https──▶ HAProxy ─┬─ /login              sign-in page 
   site's root (`/`) itself is sent to `/desktop`; the dashboard in the frame, the "Full screen"
   button (`/?plain`) and the installed home-screen app (which the desktop page marks with a
   `desk_plain` cookie) get the plain dashboard. The desktop page links the dashboard's web app
-  manifest, so the app can be installed from it too. Each account's usage pill shows
-  its most-used weekly limit (green under 70%, yellow to 90%, red above), or for Kiro its
-  monthly credits; 5-hour session limits are in the usage panel.
+  manifest, so the app can be installed from it too. One usage pill sums up all accounts at
+  every screen width: how many are under 70% of their most-used weekly limit (Kiro: monthly
+  credits), at 70–90% and at 90% or more; its tooltip and the usage panel give each account's
+  numbers, and 5-hour session limits are in the panel. While the frame shows an aoe session,
+  the top bar links to that session's code (see [Code view](#code-view)), and the "Recent
+  code" menu lists the code opened in this browser.
 - **desktop-server** is the platform: one Go binary on loopback, standard library only. Each
   feature is a module that registers its own handlers; API calls live under `/desk-api/`.
 
@@ -37,9 +40,12 @@ cmd/desktop-server/     the platform server (flags, wiring, graceful shutdown)
 internal/platform/      Module interface, /desk-api/healthz, JSON helpers
 internal/desktop/       module: serves the /desktop page
 internal/usage/         module: agent account discovery, log readers, quota CLIs, /desk-api/usage
-web/                    desktop.html and login.html, embedded in the binary; login.html is rendered
-                        for HAProxy at install
-haproxy/                build-configs.py: adds the desktop and platform rules to the live config
+internal/codeview/      module: the code view (/code-view/{id}, /desk-api/code-view/), its root
+                        registry, syntax highlighting, and the code_view_link MCP server
+web/                    desktop.html, code-view.{html,js,css} and login.html, embedded in the binary;
+                        login.html is rendered for HAProxy at install
+haproxy/                build-configs.py: adds the desktop, code view and platform rules to the live
+                        config; test_build_configs.py checks it on a made-up config
 deploy/                 systemd user unit for desktop-server
 ```
 
@@ -49,9 +55,17 @@ All calls need a signed-in session (HAProxy returns 401 otherwise).
 
 | Call | What it does |
 | --- | --- |
-| `GET /desk-api/healthz` | `{"ok":true,"modules":["desktop","usage"]}` |
+| `GET /desk-api/healthz` | `{"ok":true,"modules":["codeview","desktop","usage"]}` |
 | `GET /desk-api/usage` | the latest usage report for every account (below) |
 | `POST /desk-api/usage/refresh` | asks for fresh plan limits now, except those fetched under a minute ago; `202 {"refreshing":["claude", …]}` |
+| `GET /code-view/{id}` | the code view page for a root (`?file=<path>&line=<n>` opens a file at a line) |
+| `GET /desk-api/code-view/sessions/{session}` | an aoe session's roots, its own directory first: `{"session", "title", "roots": [{"id", "name", "branch", "git", "primary", "href"}], "note"}` |
+| `GET /desk-api/code-view/roots/{id}` | a root's `{"id", "name", "branch", "git", "href"}` |
+| `GET /desk-api/code-view/roots/{id}/tree?path=<dir>` | one directory: `{"path", "entries": [{"name", "type", "size", "target"}], "truncated"}` |
+| `GET /desk-api/code-view/roots/{id}/file?path=<file>` | a file: `{"path", "size", "lang", "text", "lines", "tokens", "kinds", "truncated", "binary"}` |
+
+The code view calls are read-only (GET only). A root that is gone answers `410` with
+`"state": "gone"`, one whose directory was replaced `410` with `"state": "replaced"`.
 
 `GET /desk-api/usage` returns `{"generated_at": …, "watch": {"models": […], "efforts": […]},
 "schedule": {"logs_seconds": 60, "limits_seconds": 1200}, "accounts": [Account…]}`. Each account:
@@ -111,6 +125,85 @@ with `.` and `-` alike (default `*fable-5*`: Fable 5, 5.1 and 5.2), and `--watch
 effort levels (default `ultra`). Claude Code records the effort on each transcript line and Codex
 in each turn's context; Kiro records none.
 
+## Code view
+
+`/code-view/{id}` shows one directory on this machine, a *root*: a Git worktree or any project
+directory. It reads the files as they are on disk, so uncommitted and new files show. The page
+has a directory tree that loads one directory at a time, colored source with line numbers, and
+links: `?file=src/main.go&line=42` opens a file at a line, clicking a line number puts that line
+in the address bar, and "Copy link" copies it. Query parameters, not a `#fragment`, carry the
+file and line, so a link still lands on its line after the sign-in page.
+
+**Roots and their ids.** A root is known by an opaque id, 16 random base32 characters, kept in
+`~/.local/state/desktop-server/code-view-roots.json` (mode 600; `--state-dir` moves it). The id
+says nothing about the path and stays the same across sessions and restarts. One id names one
+directory: two worktrees of a repository are two roots, and a directory without Git is a root
+too. With the id, the registry records the directory's identity (device, inode and, when available on Linux, birth
+time; for a Git working tree also its Git directory's). A checkout removed and made again at
+the same path is a different directory: its old id answers "replaced" (`410`) instead of
+showing the new checkout, and the next registration of the path gets a new id.
+
+**Where roots come from.** Local agent processes and desktop-server register roots. The browser sends a root ID and
+paths relative to that root.
+
+- An aoe session's own directory: desktop-server reads aoe's session records
+  (`profiles/*/sessions.json` next to aoe's `config.toml`) when the desktop asks for a
+  session's roots. A multi-repo workspace session lists each repository's worktree, the first
+  as its primary root. Trashed sessions are left out.
+- Other worktrees: an agent calls the `code_view_link` MCP tool (below) with a directory. If
+  that directory is not the session's own, it is listed with the session as a secondary root.
+  The registry keeps the latest 32 additional roots per session.
+
+Never a root: `/`, the home directory or a directory above it, `/etc`, `/proc`, `/sys`, `/dev`,
+`/run`, `/boot`, the home directory's configuration and credential directories (`~/.ssh`,
+`~/.config`, `~/.local`, `~/.aws`, `~/.claude`, `~/.codex`, `~/.kiro` and the like) and
+desktop-server's own state. A session whose directory is the home directory gets no code link.
+
+**What the page can read.** Every call opens the root, works through Go's `os.Root` (no path,
+symlinks included, can lead outside the root), on Linux checks where the kernel actually opened
+the file, and closes everything before it returns: nothing stays open, cached or watched, and no
+process runs per view. A symlink leading outside the root is listed but not opened. `.git` is
+never listed or read, not even through a symlink. FIFOs, sockets and devices are listed as
+special files and never opened for reading; opens use `O_NONBLOCK`, so none can wait. Reads are
+bounded: up to 1 MiB and 10,000 lines per file, coloring for displayed text up to 256 KiB, 2000 entries per
+directory, and at most 8 calls at a time. A file with a NUL byte in its first 8000 bytes is
+shown as binary.
+
+**Highlighting** runs in desktop-server: a small lexer per file type (Go, JavaScript and
+TypeScript, Python, Rust, Java, Kotlin, C and C++, C#, Swift, Ruby, PHP, shell, SQL, Lua, Scala,
+Dart, Protocol Buffers, Groovy, HCL, Makefiles, Dockerfiles, JSON, YAML, TOML, INI and other
+config files, HTML/XML/SVG, Markdown, CSS/SCSS, diffs; by file name, extension or `#!` line)
+marks ranges of the text. The page, its script and its style sheet are embedded in the binary
+and served from it; the page puts the text in the document as text and colors the ranges.
+
+**On the desktop.** The toolbar has **Usage** and **File Workspaces**. On phones, **Menu**
+opens these controls. Usage shows green, yellow and red account counts in one button.
+File Workspaces lists AoE session names. Expand one to see links labeled with the worktree
+name and its stable `{id}`. Recent links reopen the last file and line viewed in this
+browser. The current session also has direct worktree links below the toolbar.
+
+### The `code_view_link` MCP tool
+
+`desktop-server mcp https://remotedev.ws` is an MCP server on stdio with one tool,
+`code_view_link(root, file?, line?)`. It returns a complete link such as
+`https://remotedev.ws/code-view/k3jx…?file=src/main.go&line=42` that an agent can post in its
+session.
+
+- `root`: a directory, absolute or relative to the agent's working directory, or a root id from
+  an earlier link. A directory inside a worktree resolves to the worktree (the nearest directory
+  holding `.git`, or an already registered root), so each worktree keeps one link.
+- `file`: a file or directory in the root, relative to `root` or absolute.
+- `line`: a 1-based line number in `file`.
+
+The tool checks what it links: the file must be in the root (symlinks included) and the line
+within the file; failures come back as tool errors the agent can read. It finds the aoe session
+it works for from `AOE_INSTANCE_ID` (terminal sessions) or the name of `AOE_ARTIFACT_DIR`
+(structured view), in its own environment or, on Linux, its ancestors' (Codex starts MCP
+servers with a trimmed environment), and checks it against aoe's session records.
+
+Use the repository's [registration script](#agent-registration-and-vm-startup) to register
+and verify the tool. To remove its AoE registration, run `aoe mcp remove desktop-code-view`.
+
 ## Where the numbers come from
 
 Accounts are each installed agent's default login plus every aoe tool with its own config
@@ -138,6 +231,7 @@ Needs Go (see `go.mod`); no other dependencies.
 
 ```sh
 make            # vet, gofmt check, tests with -race, build bin/desktop-server
+python3 -m unittest discover -s haproxy -p 'test_*.py'   # the HAProxy config builder
 ```
 
 ## Deploy
@@ -161,7 +255,32 @@ run (`make install install-web OWNER=Sheng`); it may not contain `" \ % $ |` or 
 desktop-server restarts whenever it exits and starts at boot. While it is down, HAProxy sends
 `/desktop` to the plain dashboard.
 
-To add the desktop and platform rules to the live HAProxy config, build a candidate and a
+### Agent registration and VM startup
+
+After installing the feature binary, register its MCP tool from the same checkout:
+
+```sh
+scripts/register-code-view-mcp.py
+scripts/register-code-view-mcp.py --check kiro
+scripts/register-code-view-mcp.py --check codex
+scripts/check-boot.sh
+```
+
+The registration script verifies the installed binary advertises `code_view_link` and can be run again.
+It defaults to the installed `desktop-server` and `https://remotedev.ws`; see `--help` for overrides.
+AoE forwards the global stdio registration to supported structured-view agents at session startup.
+For terminal sessions, configure the agent's native MCP client with the same executable and
+the two arguments `mcp` and `https://remotedev.ws`. The agent process needs access to the binary,
+the worktree and the same per-user registry as the desktop service.
+
+On the remotedev.ws VM, HAProxy runs as a system service. AoE and desktop-server run as
+enabled systemd user services with lingering enabled. The web viewer is embedded in
+desktop-server. Each agent launches the stdio MCP tool on demand and its registration
+persists across boots. The token-sync path unit and certificate-renewal timer are also
+enabled. Run the boot check as the workstation user to verify all five units and lingering.
+
+To add the desktop, code view and platform rules to the live HAProxy config (`/desktop`,
+`/code-view/` and `/desk-api/` go to desktop-server, after the sign-in checks), build a candidate and a
 throwaway test instance, try the test instance, then check and install the candidate. The
 build directory is private: its files hold the password hash and session secrets.
 
@@ -194,6 +313,17 @@ session; it still proxies to the real aoe and desktop-server.
   own headers are relaxed to same-origin framing only, so the desktop can embed it and other
   sites still cannot.
 - The page builds all content with `textContent`; nothing from the API is parsed as HTML.
+- The code view is read-only: its API takes GET only, and names roots by opaque id and files by
+  paths inside them. Roots are registered on this machine only, by desktop-server from aoe's
+  session records and by the MCP tool agents run, in a registry only the user can read or
+  write. A browser can make desktop-server register a session's own directory (by asking for
+  the session's roots), never a path of its choosing.
+- The code view page runs only its own script and style sheet (`script-src 'self'`, no inline
+  code), shows file contents as text, and may be framed by this site only. File and API
+  responses are JSON with `X-Content-Type-Options: nosniff`.
+- desktop-server trusts whoever reaches its loopback port, as before: on a machine shared with
+  other users, they could read code view roots by id (ids are 80 random bits) or by aoe session
+  id.
 
 ## License
 
