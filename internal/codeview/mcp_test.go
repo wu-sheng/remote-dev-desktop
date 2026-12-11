@@ -78,6 +78,15 @@ func TestMCPProtocol(t *testing.T) {
 		t.Errorf("initialize = %v", init)
 	}
 	tools := r[1]["result"].(map[string]any)["tools"].([]any)
+	// The desktop finds a structured-view session's worktrees without the agent: the text says
+	// so, and no longer tells the agent to link every checkout it works in.
+	desc, _ := tools[0].(map[string]any)["description"].(string)
+	for _, text := range []string{init["instructions"].(string), desc} {
+		if strings.Contains(text, "only the launch directory") || strings.Contains(text, "without waiting to be asked") ||
+			!strings.Contains(text, "structured view") {
+			t.Errorf("outdated MCP text: %s", text)
+		}
+	}
 	tool := tools[0].(map[string]any)
 	schema := tool["inputSchema"].(map[string]any)
 	if r[1]["id"] != "two" || len(tools) != 1 || tool["name"] != "code_view_link" ||
@@ -193,7 +202,7 @@ func TestMCPRegistersSecondaryWorktreesForTheSession(t *testing.T) {
 			t.Fatal(got)
 		}
 	}
-	v, err := e.svc.sessionRoots("0123456789abcdef")
+	v, err := e.svc.sessionRoots(context.Background(), "0123456789abcdef")
 	must(t, err)
 	var got []string
 	for _, r := range v.Roots {

@@ -61,7 +61,7 @@ All calls need a signed-in session (HAProxy returns 401 otherwise).
 | `GET /desk-api/usage` | the latest usage report for every account (below) |
 | `POST /desk-api/usage/refresh` | asks for fresh plan limits now, except those fetched under a minute ago; `202 {"refreshing":["claude", …]}` |
 | `GET /code-view/{id}` | the code view page for a root (`?file=<path>&line=<n>` opens a file at a line) |
-| `GET /desk-api/code-view/sessions/{session}` | an aoe session's roots, its own directory first: `{"session", "title", "roots": [{"id", "name", "path", "branch", "detached", "git", "primary", "href"}], "note"}` |
+| `GET /desk-api/code-view/sessions/{session}` | the checkouts an aoe session works in, the main one first (see [Where roots come from](#code-view)): `{"session", "title", "roots": [{"id", "name", "path", "branch", "detached", "git", "primary", "href"}], "note"}` |
 | `GET /desk-api/code-view/sessions` | every untrashed aoe session as `[{"id", "title"}]`, by title; the desktop no longer reads it (File Workspaces reads aoe's own list), it stays for pages opened before |
 | `GET /desk-api/code-view/roots/{id}` | a root's `{"id", "name", "branch", "detached", "git", "href"}`, without its path |
 | `GET /desk-api/code-view/roots/{id}/tree?path=<dir>` | one directory: `{"path", "entries": [{"name", "type", "size", "target"}], "truncated"}` |
@@ -170,15 +170,51 @@ the same path is a different directory: its old id answers "replaced" (`410`) in
 showing the new checkout, and the next registration of the path gets a new id.
 
 **Where roots come from.** Local agent processes and desktop-server register roots. The browser sends a root ID and
-paths relative to that root.
+paths relative to that root. When the desktop asks for a session's roots, desktop-server lists, in this order:
 
-- An aoe session's own directory: desktop-server reads aoe's session records
-  (`profiles/*/sessions.json` next to aoe's `config.toml`) when the desktop asks for a
-  session's roots. A multi-repo workspace session lists each repository's worktree, the first
-  as its primary root. Trashed sessions are left out.
-- Other worktrees: an agent calls the `code_view_link` MCP tool (below) with a directory. If
-  that directory is not the session's own, it is listed with the session as a secondary root.
-  The registry keeps the latest 32 additional roots per session.
+1. A multi-repo workspace session's worktrees, from aoe's session records (`profiles/*/sessions.json`
+   next to aoe's `config.toml`), in aoe's order. Trashed sessions are left out.
+2. The Git worktrees the session's tool calls worked in, the most recently used first, found
+   without the agent's help (below).
+3. The session's launch directory (`project_path`), unless the session has workspace worktrees or
+   its whole history shows it working elsewhere only. A launch directory the session used is
+   listed in 2; with no history to go by (a terminal session, or one that has not used a tool
+   yet), or when the history cannot be read, it is listed here as the fallback.
+4. The directories an agent linked for the session with the `code_view_link` MCP tool (below),
+   those still in place. The registry keeps the latest 32 per session.
+
+The first of 1 to 3 is the session's primary root. Every root keeps its id however it is found.
+
+**Worktrees found from tool calls.** aoe keeps a structured-view session's events in
+`acp_events.db` next to its `config.toml`. desktop-server reads it read-only with a small Python
+helper embedded in the binary (`internal/codeview/acp_paths.py`, run as `python3 -I -S` with the
+standard library's `sqlite3`), since Go's standard library has no SQLite. The helper selects
+only tool call events, and of them only the tool call ids, kinds, error flags and the path
+fields: the arguments' `file_path`, `filePath`, `path`, `cwd`, `working_dir`, `working_directory`,
+`workdir` (Codex) and `operations[].path`, the edit `diffs[].path`, and the `filePath` of the file
+a tool's metadata names (Claude Code's `toolResponse.file`, and `bashEditDiff.files[]` for the
+files a shell command edited). A Write whose argument preview was cut short still gives its
+file, as the preview's first key. Messages, prompts, commands, titles, tool output, diff text and file
+contents are never selected. A path counts when its tool call (a read, edit, delete, move,
+search or command) completed without an error, and while it still exists: a file of a worktree
+removed since says nothing about the checkout around it. desktop-server then takes the Git working tree
+holding the path: the nearest directory with a `.git` entry, allowed as a root, whose
+repository (its common Git directory) is one of the session's own, from its launch directory,
+workspace worktrees and linked roots (a linked root only while it is still the directory
+registered). Only a repository's main working tree (a `.git` directory of its own) and a linked
+worktree its repository records back count; a `.git` file pointing straight at a Git directory
+does not. A session with no repository of its own, such as one launched in a scratch directory,
+has its history left unread. So a session finds every worktree of its repository it works in, inside the main
+checkout (`.worktree/eval-pages`) or anywhere else, and never another repository's checkout or
+Git's own data. Two sessions in one repository each list the worktrees they used.
+
+Each session's history is read once, in windows of 100,000 events, and after that only from
+the last event read, when the store's files changed; a history aoe replaced (a new store, or a
+rewritten one) is read again from the start. Per session the last 512 paths are kept in
+memory, for at most 256 sessions. On a 199,000-event session the first read takes about a
+second and later ones a few milliseconds. A read gets 8 seconds per request, and the next
+request goes on where it stopped. Without `python3`, or when the store cannot be read, a session
+keeps what was read before and lists its launch directory too.
 
 Never a root: `/`, the home directory or a directory above it, `/etc`, `/proc`, `/sys`, `/dev`,
 `/run`, `/boot`, the home directory's configuration and credential directories (`~/.ssh`,
@@ -247,7 +283,9 @@ hour only decides which sessions are listed. The grouping is a port of aoe v1.27
 dashboard (`useWorkspaces`, `useRepoGroups`, `sidebarGroups`, `sidebarSort`, `groupOrder`).
 While the menu is open it reads the list again every 30 seconds, so the hour moves on, and
 keeps the sessions you opened open. The session open in the dashboard is opened to start with.
-A session opens to its worktrees. Each row shows what the root is (a branch icon for a Git
+A session opens to the worktrees it works in, as found from its tool calls (see
+[Code view](#code-view)), the one it worked in last first; opening it again reads them anew,
+and the open sessions' worktrees are read again every 30 seconds. Each row shows what the root is (a branch icon for a Git
 worktree, a commit icon for one with a detached HEAD, a folder for a directory without Git;
 screen readers hear it as text), its name, its branch (or "detached at" its commit; a branch
 named exactly like the folder is not repeated) and its full path on this machine, wrapped rather
@@ -299,6 +337,11 @@ it works for from `AOE_INSTANCE_ID` (terminal sessions) or the name of `AOE_ARTI
 (structured view), in its own environment or, on Linux, its ancestors' (Codex starts MCP
 servers with a trimmed environment), and checks it against aoe's session records.
 
+Agents do not need it for File Workspaces to list the worktrees of a structured-view session's
+repository: those are found from the session's tool calls. The tool's description tells agents
+to link a checkout themselves only when the desktop cannot see it that way (a clone of another
+repository, or a terminal session's checkout), and otherwise to use it for links they post.
+
 Use the repository's [registration script](#agent-registration-and-vm-startup) to register
 and verify the tool. To remove its AoE registration, run `aoe mcp remove desktop-code-view`.
 
@@ -325,7 +368,8 @@ are never decoded, kept or sent.
 
 ## Build and test
 
-Needs Go (see `go.mod`); no other dependencies. With Node.js installed (18 or later), `make`
+Needs Go (see `go.mod`); no other dependencies. The AoE history tests need `python3` (they are
+skipped without it, except in CI). With Node.js installed (18 or later), `make`
 also runs the page scripts' tests in `web/testdata/` (the last-hour filter, the grouping, the
 File Workspaces menu, the code panel and what the pages do across windows) on fixtures and a
 small fake DOM, with nothing fetched; without Node they are skipped, except in CI.
@@ -421,8 +465,14 @@ session; it still proxies to the real aoe and desktop-server.
 - The code view is read-only: its API takes GET only, and names roots by opaque id and files by
   paths inside them. Roots are registered on this machine only, by desktop-server from aoe's
   session records and by the MCP tool agents run, in a registry only the user can read or
-  write. A browser can make desktop-server register a session's own directory (by asking for
-  the session's roots), never a path of its choosing.
+  write. A browser can make desktop-server register a session's own directories and the Git
+  worktrees of its repositories that its tool calls used (by asking for the session's roots),
+  never a path of its choosing.
+- aoe's event store is opened read-only (`mode=ro`, `query_only`) by the embedded helper, run
+  with a clean environment, `python3 -I -S`, a timeout and a bounded output. It is given only a
+  session id, numbers and the store's path, and it hands back only tool call ids, kinds, error
+  flags and paths; no message, prompt, command, tool output or file content leaves SQLite.
+  Errors are logged by kind, without data from the store.
 - A root's absolute path is sent only in a session's root list, to the signed-in desktop,
   which shows it in File Workspaces and keeps it out of its storage. Links, the code view page
   and its root call carry the opaque id only, so a shared link says nothing about the machine's

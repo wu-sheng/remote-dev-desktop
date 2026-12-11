@@ -40,26 +40,23 @@ const toolName = "code_view_link"
 var toolDescription = "Get a link to read code in the remote development desktop's code view: a complete https URL " +
 	"for a worktree or project directory, optionally at a file and line. The view is read-only and shows the files as " +
 	"they are on disk now, uncommitted and new files included. Each worktree has its own stable link; a directory " +
-	"inside a worktree resolves to the worktree. " +
-	"Call it without waiting to be asked whenever you begin work in, switch to, or report progress on a checkout other " +
-	"than the directory this session was launched in, such as a Git worktree you created or another clone. Set root to " +
-	"the root of the working tree you are actually using: for a linked Git worktree, the worktree's own directory (what " +
-	"`git rev-parse --show-toplevel` prints inside it), not the main repository's top level or the launch directory. " +
-	"The call lists that checkout with this session in the desktop's File Workspaces menu, which otherwise shows only " +
-	"the launch directory. Link only checkouts you work in; do not search for others. When you report on the checkout, " +
-	"include the URL this call returned. Calling again for the same checkout returns the same link. When the user asks " +
-	"for a link to code, post the URL in your reply."
+	"inside a worktree resolves to the worktree. Set root to the working tree you mean: for a linked Git worktree, the " +
+	"worktree's own directory (what `git rev-parse --show-toplevel` prints inside it). " +
+	"In AoE's structured view, the desktop's File Workspaces menu finds the Git worktrees of this session's repository " +
+	"that your tool calls read, edit or run in by itself; you do not need to call this to list them. A checkout it " +
+	"cannot see that way, such as a clone of another repository or any checkout of a terminal session, is listed with " +
+	"this session once you link it. " +
+	"Use it when the user asks for a link to code, or when a link helps your report, and post the URL it returns. " +
+	"Calling again for the same checkout returns the same link."
 
 // mcpInstructions is what initialize tells the agent about the server as a whole.
 var mcpInstructions = "This server links code on this machine to the remote development desktop's code view. " +
-	"Whenever you begin work in, switch to, or report progress on a checkout other than the directory this session " +
-	"was launched in (such as a Git worktree you created, or another clone), call " + toolName + " with root set to " +
-	"that checkout's root, without waiting to be asked. Use the working tree you are actually using: for a linked Git " +
-	"worktree, the worktree's own directory (what `git rev-parse --show-toplevel` prints inside it), not the main " +
-	"repository's top level or the launch directory. Until you do, the desktop lists only the launch directory for this " +
-	"session. Link only checkouts you work in; do not search for others. When you report on the checkout, include the " +
-	"URL the call returned. Also use " + toolName + " to give the user a link to code (a worktree, a file, a line) " +
-	"and post the link it returns."
+	"Use " + toolName + " to give the user a link to code (a worktree, a file, a line) and post the link it returns. " +
+	"In AoE's structured view the desktop lists the Git worktrees of this session's repository that your tool calls " +
+	"work in without your help; link a checkout yourself only when it is outside them, such as a clone of another " +
+	"repository, or in a terminal session when you begin work in a checkout other than the launch directory. For a linked Git " +
+	"worktree, set root to the worktree's own directory (what `git rev-parse --show-toplevel` prints inside it). " +
+	"Do not search for checkouts to link."
 
 var toolSchema = map[string]any{
 	"type": "object",

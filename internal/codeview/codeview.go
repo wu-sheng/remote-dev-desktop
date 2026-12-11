@@ -4,9 +4,10 @@
 // line numbers, and links to a file and line.
 //
 // Roots are registered only on this machine, never by a browser: desktop-server registers an
-// aoe session's own directory, read from aoe's session records, and agents register other
-// worktrees through the code_view_link MCP tool (see mcp.go). The browser names roots by
-// their opaque ids and files by paths inside them.
+// aoe session's own directories, read from aoe's session records, and the Git worktrees of its
+// repositories that its tool calls used, read from aoe's event store (see acp.go); agents can
+// register other checkouts through the code_view_link MCP tool (see mcp.go). The browser names
+// roots by their opaque ids and files by paths inside them.
 package codeview
 
 import (
@@ -71,6 +72,9 @@ func New(opt Options) *Module {
 		page:   web.Render(web.CodeView, opt.Owner),
 		assets: map[string]asset{},
 		sem:    make(chan struct{}, maxConcurrent),
+	}
+	if m.svc.acp != nil {
+		m.svc.acp.warn = opt.Logger.Warn
 	}
 	for name, a := range map[string]asset{
 		"code-view.js":  {body: web.CodeViewJS, typ: "text/javascript; charset=utf-8"},
@@ -271,7 +275,7 @@ func (m *Module) file(r *http.Request) (any, error) {
 	return readFile(root, e.Path, rel)
 }
 
-// GET /desk-api/code-view/sessions/{session}: an aoe session's roots, its own directory first.
+// GET /desk-api/code-view/sessions/{session}: the checkouts an aoe session works in, the main one first.
 func (m *Module) session(r *http.Request) (any, error) {
-	return m.svc.sessionRoots(r.PathValue("session"))
+	return m.svc.sessionRoots(r.Context(), r.PathValue("session"))
 }

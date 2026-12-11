@@ -528,8 +528,11 @@ test("a refresh follows aoe's list and keeps open sessions open", async () => {
   await m.menu.open();
   await tick(5);
   const cur = details(m.box, "a1a1a1a1a1a1a1a1"), web = details(m.box, "b5b5b5b5b5b5b5b5");
+  const opened = m.calls.length;
   web.open = true;
   web.dispatchEvent(makeEvent("toggle", { bubbles: false }));
+  await tick(5);
+  assert.deepEqual(m.calls.slice(opened), ["/desk-api/code-view/sessions/b5b5b5b5b5b5b5b5"], "opening a session rereads it");
   m.box.scrollTop = 120;
   const env = fixture();
   env.sessions.push({ id: "n2n2n2n2n2n2n2n2", title: "New one", group_path: "work", project_path: "/home/u/src/new",

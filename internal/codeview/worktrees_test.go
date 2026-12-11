@@ -1,6 +1,7 @@
 package codeview
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -46,7 +47,7 @@ func TestAoEWorkspaceLinksIdentifyPhysicalWorktrees(t *testing.T) {
 	}
 	config := filepath.Join(base, "config.toml")
 	server := newService(filepath.Join(base, "home"), config, filepath.Join(base, "state"), nil)
-	multi, err := server.sessionRoots("multi")
+	multi, err := server.sessionRoots(context.Background(), "multi")
 	if err != nil || len(multi.Roots) != 2 {
 		t.Fatalf("multi-repo session: %+v, %v", multi, err)
 	}
@@ -63,7 +64,7 @@ func TestAoEWorkspaceLinksIdentifyPhysicalWorktrees(t *testing.T) {
 	}
 	// A different session and a fresh service (e.g. another MCP process) agree.
 	other := newService(filepath.Join(base, "home"), config, filepath.Join(base, "state"), nil)
-	shared, err := other.sessionRoots("shared")
+	shared, err := other.sessionRoots(context.Background(), "shared")
 	if err != nil || len(shared.Roots) != 1 || shared.Roots[0].ID != secondary.ID {
 		t.Fatalf("shared checkout: %+v, %v", shared, err)
 	}

@@ -702,8 +702,8 @@ SOFTWARE.
   // opens to its worktrees (GET /desk-api/code-view/sessions/{id}); every listed session's
   // worktrees are fetched when it is first listed, so Recent shows only those, as the sessions
   // list them now. refresh() reads the list again, keeps open sessions open and rereads their
-  // worktrees, keeping what is shown until then. o.item(x) makes a row's link: a root, or with
-  // x.file a Recent file in it.
+  // worktrees, keeping what is shown until then; reopening a session rereads its worktrees the
+  // same way. o.item(x) makes a row's link: a root, or with x.file a Recent file in it.
   //
   // Every worktree read, first reads and rereads alike, goes through one scheduler: at most
   // MAX_READS in flight, counting the reads a closed menu left running, and one at a time per
@@ -835,8 +835,14 @@ SOFTWARE.
         nodes.set(id, n);
         d.open = expanded.has(id);
         d.addEventListener("toggle", function () {
-          if (d.open) { expanded.add(id); want(id, true); fill(id); }
-          else expanded.delete(id);
+          if (!d.open) { expanded.delete(id); return; }
+          expanded.add(id);
+          // Reopening a session reads its worktrees again (the checkouts it works in change as
+          // it works), keeping the rows shown until the answer is in.
+          var r = roots.get(id);
+          if (r && r.state === "ok") schedule(id, true, true);
+          else want(id, true);
+          fill(id);
         });
       }
       n.sum.replaceChildren(el("span", "stitle", sessionTitle(s)), el("small", "sact", activityLabel(s, now)));

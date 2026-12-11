@@ -261,3 +261,26 @@ test("Loading worktrees resolves", async () => {
   while (t.pending().length) { t.pending()[0].resolve(rootsOf("c")); await flush(); }
   for (const id of ["s0", "s1", "s2"]) assert.doesNotMatch(t.body(id).textContent, /Loading/, id);
 });
+
+// The checkouts a session works in change as it works: closing and reopening its row reads its
+// worktrees again, showing the old rows until the new answer replaces them.
+test("reopening a session rereads its worktrees", async () => {
+  const t = setup();
+  t.menu.open();
+  await flush();
+  t.pendingFor("s0")[0].resolve(rootsOf("a"));
+  await flush();
+  while (t.pending().length) { t.pending()[0].resolve(rootsOf("c")); await flush(); }
+  const d = t.box.find((e) => e.getAttribute("data-session") === "s0");
+  d.open = false;
+  await flush();
+  d.open = true;
+  await flush();
+  assert.equal(t.pendingFor("s0").length, 1, "reopened, s0 is read again");
+  assert.ok(t.link(rid("a")), "the rows shown stay until the answer");
+  assert.doesNotMatch(t.body("s0").textContent, /Loading/);
+  t.pendingFor("s0")[0].resolve(rootsOf("b", "a"));
+  await flush();
+  assert.ok(t.link(rid("b")), "the new worktree shows");
+  assert.equal(t.reads.filter((r) => r.id === "s0").length, 2);
+});

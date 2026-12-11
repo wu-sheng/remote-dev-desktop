@@ -1,6 +1,7 @@
 package codeview
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/url"
@@ -17,6 +18,7 @@ import (
 type service struct {
 	reg *registry
 	aoe *aoeSessions
+	acp *acpHistory // nil without an aoe config
 	pol policy
 }
 
@@ -27,6 +29,7 @@ func newService(home, aoeConfig, stateDir string, now func() time.Time) *service
 	return &service{
 		reg: newRegistry(stateDir, now),
 		aoe: &aoeSessions{config: aoeConfig},
+		acp: newACPHistory(aoeConfig),
 		pol: policy{home: cleanAbs(home), state: cleanAbs(stateDir)},
 	}
 }
@@ -114,57 +117,106 @@ func unavailable(err error, several bool) string {
 	return which + " cannot be shown."
 }
 
-// sessionRoots lists an aoe session's roots: its own directory first (registered if new),
-// then the roots agents registered for it, those still in place only. Each comes with its
-// directory, which the desktop's File Workspaces menu shows.
-func (s *service) sessionRoots(id string) (*sessionView, error) {
+// sessionRoots lists the checkouts an aoe session works in, each with its directory, which the
+// desktop's File Workspaces menu shows:
+//
+//  1. the worktrees of an AoE multi-repo workspace, in AoE's order, the first primary;
+//  2. the Git working trees its tool calls read, edited or ran in (see acp.go), the most
+//     recently used first, those of the session's repositories only;
+//  3. its launch directory, unless the session has workspace worktrees, or the whole history
+//     was read and shows it working elsewhere only: a launch directory the session used is
+//     listed in 2, and one with no history to go by is the fallback;
+//  4. the roots linked for it with code_view_link, those still in place.
+//
+// The first of 1 to 3 is primary. Every root is registered if new, so its id stays the same.
+func (s *service) sessionRoots(ctx context.Context, id string) (*sessionView, error) {
 	sess, ok := s.aoe.find(id)
 	if !ok {
 		return nil, errNoSession
-	}
-	v := &sessionView{Session: sess.ID, Title: sess.Title, Roots: []rootInfo{}}
-	seen := map[string]bool{}
-	// AoE puts a multi-repo agent in a parent workspace directory. Its repo
-	// records name the actual checkouts, which can have different branches.
-	dirs := sess.Worktrees
-	if len(dirs) == 0 {
-		dirs = []string{sess.Path}
-	}
-	for index, path := range dirs {
-		dir, err := canonical(path, "")
-		var entry rootEntry
-		if err == nil {
-			entry, err = s.rootFor(dir, "")
-		}
-		if err != nil {
-			v.Note = unavailable(err, len(dirs) > 1)
-			continue
-		}
-		if seen[entry.ID] {
-			continue
-		}
-		info := sessionInfoOf(entry)
-		info.Primary = index == 0
-		v.Roots = append(v.Roots, info)
-		seen[entry.ID] = true
 	}
 	more, err := s.reg.secondary(sess.ID)
 	if err != nil {
 		return nil, err
 	}
-	for _, e := range more {
+	v := &sessionView{Session: sess.ID, Title: sess.Title, Roots: []rootInfo{}}
+	seen := map[string]bool{}
+	add := func(e rootEntry, own bool) {
 		if seen[e.ID] {
-			continue
+			return
 		}
-		r, err := openRoot(e)
-		if err != nil {
-			continue // removed or replaced since
-		}
-		r.Close()
 		seen[e.ID] = true
-		v.Roots = append(v.Roots, sessionInfoOf(e))
+		info := sessionInfoOf(e)
+		info.Primary = own && len(v.Roots) == 0
+		v.Roots = append(v.Roots, info)
+	}
+	// AoE puts a multi-repo agent in a parent workspace directory. Its repo records name the
+	// actual checkouts, which can have different branches.
+	for _, path := range sess.Worktrees {
+		if e, err := s.sessionDir(path); err != nil {
+			v.Note = unavailable(err, len(sess.Worktrees) > 1)
+		} else {
+			add(e, true)
+		}
+	}
+	uses, complete := []acpUse(nil), false
+	repos := s.sessionRepos(sess, more)
+	if len(repos) > 0 { // otherwise no checkout could count: the history is not read
+		uses, complete = s.acp.uses(ctx, sess.ID)
+	}
+	used := s.usedCheckouts(uses, repos)
+	for _, top := range used {
+		if e, err := s.rootFor(top, ""); err == nil {
+			add(e, true)
+		}
+	}
+	if len(sess.Worktrees) == 0 && (len(used) == 0 || !complete) {
+		if e, err := s.sessionDir(sess.Path); err != nil {
+			v.Note = unavailable(err, false)
+		} else {
+			add(e, true)
+		}
+	}
+	for _, e := range more {
+		if r, err := openRoot(e); err == nil { // not removed or replaced since
+			r.Close()
+			add(e, false)
+		}
 	}
 	return v, nil
+}
+
+// sessionDir registers (or finds) the root for a directory from an aoe session record.
+func (s *service) sessionDir(path string) (rootEntry, error) {
+	dir, err := canonical(path, "")
+	if err != nil {
+		return rootEntry{}, err
+	}
+	return s.rootFor(dir, "")
+}
+
+// sessionRepos are the repositories (common Git directories) of an aoe session's directories
+// and of the roots linked for it: the only ones whose working trees its tool calls can add. A
+// linked root counts only while it is still the directory that was registered.
+func (s *service) sessionRepos(sess aoeSession, more []rootEntry) map[string]bool {
+	repos := map[string]bool{}
+	var dirs []string
+	for _, p := range append([]string{sess.Path}, sess.Worktrees...) {
+		if dir, err := canonical(p, ""); err == nil {
+			dirs = append(dirs, dir)
+		}
+	}
+	for _, e := range more {
+		if r, err := openRoot(e); err == nil {
+			r.Close()
+			dirs = append(dirs, e.Path)
+		}
+	}
+	for _, dir := range dirs {
+		if c, ok := s.checkoutOf(dir); ok {
+			repos[c.common] = true
+		}
+	}
+	return repos
 }
 
 // linkTarget is what code_view_link resolved: a root, and a file or directory in it.
