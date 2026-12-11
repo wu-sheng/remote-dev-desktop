@@ -64,6 +64,15 @@ header{position:relative;z-index:2;flex:none;display:flex;align-items:center;gap
 .btn.logout:hover{border-color:rgba(240,122,128,.55);color:#ffb1b5}
 .btn svg{flex:none}
 iframe{flex:1;width:100%;border:0;display:block;background:var(--bg)}
+/* the code panel: the code view over the dashboard, which stays loaded underneath */
+#stage{position:relative;flex:1;min-height:0;display:flex}
+.shade{position:absolute;inset:0;z-index:1;background:rgba(5,7,10,.5)}
+.viewer{position:absolute;z-index:1;top:0;right:0;bottom:0;width:min(100%,max(720px,64%));display:flex;flex-direction:column;padding-bottom:env(safe-area-inset-bottom);background:var(--bg);border-left:1px solid #262c37;box-shadow:-24px 0 60px rgba(0,0,0,.45)}
+.viewer[hidden],.shade[hidden]{display:none}
+.vbar{flex:none;display:flex;align-items:center;gap:8px;height:40px;padding:0 max(10px,env(safe-area-inset-right)) 0 14px;border-bottom:1px solid var(--line);background:var(--panel)}
+.vbar b{flex:1;min-width:0;font-size:12.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.vbar .btn{height:26px}
+.viewer iframe{min-height:0}
 /* usage panel */
 #panel{position:absolute;z-index:3;top:calc(48px + env(safe-area-inset-top));right:max(14px,env(safe-area-inset-right));width:min(460px,calc(100vw - 28px));max-height:calc(100dvh - 64px - env(safe-area-inset-top));overflow:auto;background:var(--panel);border:1px solid #262c37;border-radius:12px;box-shadow:0 24px 60px rgba(0,0,0,.5);padding:6px 0;display:none}
 #panel.open{display:block}
@@ -109,17 +118,24 @@ a.sname:hover{color:var(--accent)}
 @media (max-width:1250px){.host span{display:none}}
 @media (max-width:1100px){.upd{display:none}}
 @media (max-width:1100px){.chip small{display:none}}
-@media (max-width:900px){.brand .full,.btn .label-wide{display:none}.brand .short,.btn .label-short{display:inline}.usage{flex:none}.chip{max-width:150px}}
+@media (max-width:900px){.brand .full,.btn .label-wide{display:none}.brand .short,.btn .label-short{display:inline}.usage{flex:none}.chip{max-width:150px}.viewer{width:100%;border-left:0}}
 #features{display:flex;align-items:center;gap:10px}
 #menuToggle{display:none}
 .csec summary{cursor:pointer;padding:6px 16px;color:var(--text);font-weight:600}
 .csec details[open]{padding-bottom:6px}.csec details .codeitem{padding-left:28px;flex-wrap:wrap}
+.csec[hidden]{display:none}
+.csec h3.cgroup{padding-top:10px;color:#aab1bf;overflow-wrap:anywhere}
+.csec h4{margin:0;padding:4px 16px 2px 22px;font-size:11.5px;font-weight:600;color:var(--muted);overflow-wrap:anywhere}
+.csec details.sub>summary{padding-left:22px}.csec details.sub .codeitem{padding-left:34px}
+.csec summary .sact{margin-left:8px;color:var(--muted);font-weight:400;font-size:11px}
+.csec details.cur>summary .stitle{color:var(--accent)}
 @media (max-width:700px){
  #menuToggle{display:inline-flex}
  #features{display:none;position:absolute;top:100%;right:12px;padding:6px;background:var(--panel);border:1px solid var(--line);border-radius:8px;min-width:180px;align-items:stretch;box-shadow:0 8px 24px #0008}
  #features.open{display:flex;flex-direction:column;gap:4px}
  #features button{justify-content:flex-start;min-height:40px}
  .codes{max-height:44px}.chip{flex-shrink:0}
+ .vbar{height:46px}.vbar .btn{height:34px}
 }
 @media (max-width:520px){.host,#unframe,.btn.logout span{display:none}header{gap:8px}}
 </style>
@@ -151,10 +167,25 @@ a.sname:hover{color:var(--accent)}
 <nav class="codes" id="codes" aria-label="Current session worktrees"></nav>
 <div id="panel" role="dialog" aria-label="Agent usage"></div>
 <div id="codepanel" role="dialog" aria-label="File Workspaces"></div>
-<iframe id="app" title="Agent of Empires dashboard" allow="clipboard-read; clipboard-write; fullscreen; microphone"></iframe>
+<div id="stage">
+  <iframe id="app" title="Agent of Empires dashboard" allow="clipboard-read; clipboard-write; fullscreen; microphone"></iframe>
+  <div class="shade" id="viewerShade" hidden></div>
+  <section class="viewer" id="viewer" role="dialog" aria-labelledby="viewerTitle" hidden>
+    <div class="vbar">
+      <b id="viewerTitle">Code view</b>
+      <a class="btn" id="viewerOpen" href="/desktop" target="_blank" rel="noopener" title="Open this code in a new tab; the link can be copied">
+        <svg width="12" height="12" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M19 14v5a1 1 0 01-1 1H5a1 1 0 01-1-1V6a1 1 0 011-1h5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span>New tab</span>
+      </a>
+      <button class="btn" id="viewerClose" type="button" title="Close the code view (Esc)">Close</button>
+    </div>
+  </section>
+</div>
+<script>/*desktop-workspaces.js*/</script>
 <script>
 (function () {
   var frame = document.getElementById("app"), unframe = document.getElementById("unframe");
+  var W = window.DeskWorkspaces;
   var base = document.title; // the page's own title, with its owner's name
   document.getElementById("hostname").textContent = location.host;
 
@@ -197,12 +228,14 @@ a.sname:hover{color:var(--accent)}
       var l = frame.contentWindow.location, p = l.pathname + l.search + l.hash;
       if (p !== last && l.href !== "about:blank") {
         last = p; unframe.href = bare(safe(l.href));
-        history.replaceState(null, "", "/desktop#" + enc(p));
+        history.replaceState(history.state, "", "/desktop#" + enc(p)); // the state marks an open code panel
         followSession(sessionOf(p));
       }
+      watchFrameLinks();
       var t = frame.contentDocument && frame.contentDocument.title;
       document.title = t && t !== "Agent of Empires" ? t + " · " + base : base;
     } catch (e) {}
+    viewer.sync();
   }, 500);
 
   var host = document.getElementById("host");
@@ -212,12 +245,15 @@ a.sname:hover{color:var(--accent)}
   function openSession(id) {
     var path = sessionPath(id);
     closePanel();
-    try {
-      var w = frame.contentWindow;
-      if (w.location.pathname === path) return;
-      w.history.pushState({}, "", path);
-      w.dispatchEvent(new w.PopStateEvent("popstate"));
-    } catch (e) { frame.src = path; }
+    // The code panel goes first, with its history entry, so the session's entry follows the page's.
+    viewer.close().then(function () {
+      try {
+        var w = frame.contentWindow;
+        if (w.location.pathname === path) return;
+        w.history.pushState({}, "", path);
+        w.dispatchEvent(new w.PopStateEvent("popstate"));
+      } catch (e) { frame.src = path; }
+    });
   }
   function signedOut() { location.replace("/login?next=" + encodeURIComponent("/desktop#" + enc(last))); }
 
@@ -539,18 +575,43 @@ a.sname:hover{color:var(--accent)}
     if (!panel.contains(e.target)) closePanel();
     if (!codePanel.contains(e.target)) closeCode();
   });
-  document.addEventListener("keydown", function (e) { if (e.key === "Escape") { closePanel(); closeCode(); closeMenu(); } });
+  // Escape closes the open menus; with none open, the code panel (which listens on the window).
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "Escape") return;
+    var any = panel.classList.contains("open") || codePanel.classList.contains("open") || features.classList.contains("open");
+    closePanel(); closeCode(); closeMenu();
+    if (any) e.preventDefault();
+  });
   // Clicks inside the dashboard do not reach this document; close the panels on focus loss too.
   window.addEventListener("blur", function () { closePanel(); closeCode(); closeMenu(); });
 
   // ---- code view (desktop platform: GET /desk-api/code-view/sessions/{id}) -------------
   // The session open in the frame gets links to its code: its own directory first, then the
-  // other worktrees agents linked for it. "Recent code" lists the roots opened in this
-  // browser, the most recently opened first, each once; the code view page keeps the list.
+  // other worktrees agents linked for it. File Workspaces lists the sessions aoe shows that
+  // were active in the last hour, grouped as aoe groups them, each with its worktrees, and the
+  // recently viewed code of those worktrees; the code view page keeps the recent list. A plain
+  // click on any of these links, or on a code view link in the dashboard, opens the code in the
+  // code panel over the dashboard; other clicks open a new tab or window, as links do.
   var codes = document.getElementById("codes"), codeBtn = document.getElementById("codeBtn"),
     codePanel = document.getElementById("codepanel");
   var RECENT = "desk.codeRecent", rootID = /^[a-z2-7]{16}$/;
   var session = null, sessionRoots = [], sessionSeq = 0;
+
+  var viewer = W.createCodePanel({
+    win: window, doc: document, inert: [frame],
+    sheet: document.getElementById("viewer"), body: document.getElementById("viewer"),
+    shade: document.getElementById("viewerShade"), title: document.getElementById("viewerTitle"),
+    link: document.getElementById("viewerOpen"), closeBtn: document.getElementById("viewerClose")
+  });
+  function showCode(href, from) {
+    closePanel(); closeCode(); closeMenu();
+    viewer.open(href, from);
+  }
+  // Code view links in the dashboard (an agent's link in a conversation) open in the panel too.
+  function watchFrameLinks() {
+    try { W.interceptCodeLinks(frame.contentDocument, location.origin, showCode); } catch (e) {}
+  }
+  frame.addEventListener("load", watchFrameLinks);
 
   function sessionOf(path) {
     var m = /^\/session\/([^\/?#]+)/.exec(path || "");
@@ -593,13 +654,23 @@ a.sname:hover{color:var(--accent)}
       localStorage.setItem(RECENT, JSON.stringify(list.slice(0, 12)));
     } catch (e) {}
   }
-  // A link that opens a root (at a file and line) in the code view, in a new tab.
+  function shown(e) { return e.getClientRects().length > 0; }
+  // A link to a root (at a file and line): a plain click opens it in the code panel, any other
+  // click in a new tab or window. The href is the code view's own address, to copy or share.
   function codeAnchor(cls, x) {
     var a = el("a", cls);
     a.href = codeHref(x.id, x.file, x.line);
     a.target = "_blank";
     a.rel = "noopener";
-    a.addEventListener("click", function () { rememberCode(x); closeCode(); });
+    a.addEventListener("click", function (e) {
+      rememberCode(x);
+      if (!W.plainClick(e)) { closeCode(); return; }
+      e.preventDefault();
+      var inMenu = codePanel.contains(a);
+      closeCode(); closeMenu();
+      // Focus comes back to what opened the menu: the button, or on phones the Menu button.
+      showCode(a.getAttribute("href"), inMenu ? (shown(codeBtn) ? codeBtn : menuToggle) : a);
+    });
     return a;
   }
 
@@ -621,7 +692,7 @@ a.sname:hover{color:var(--accent)}
     if (id === session) return;
     session = id; sessionRoots = [];
     renderCodes();
-    if (codePanel.classList.contains("open")) renderCodePanel();
+    if (codePanel.classList.contains("open")) workspaces.refresh();
     loadSessionCode();
   }
   function loadSessionCode() {
@@ -643,6 +714,8 @@ a.sname:hover{color:var(--accent)}
       .catch(function () {});
   }
 
+  // A worktree link in File Workspaces: its name and stable {id}, its branch, and for recent
+  // code the file and line last viewed.
   function codeItem(x) {
     var a = codeAnchor("codeitem", x), sub = el("small");
     a.appendChild(codeSvg());
@@ -655,62 +728,19 @@ a.sname:hover{color:var(--accent)}
     a.title = location.origin + codeHref(x.id, x.file, x.line);
     return a;
   }
-  var recentSection, panelRequest = 0;
-  function showRecent() {
-    if (!recentSection) return;
-    recentSection.replaceChildren();
-    var list = recentCode();
-    if (!list.length) return;
-    recentSection.appendChild(el("h3", null, "Recent"));
-    list.forEach(function (x) { recentSection.appendChild(codeItem(x)); });
-  }
 
-  function workspaceJSON(url) {
-    return fetch(url, {cache:"no-store", credentials:"same-origin"}).then(function (r) {
+  // GET a JSON document on this site: aoe's session list or the code view's API.
+  function getJSON(url) {
+    return fetch(url, { cache: "no-cache", credentials: "same-origin" }).then(function (r) {
       if (r.status === 401) signedOut();
-      if (!r.ok) throw new Error("Workspace list unavailable");
+      if (!r.ok) { var err = new Error("HTTP " + r.status); err.status = r.status; throw err; }
       return r.json();
     });
   }
-
-  function sessionGroup(s) {
-    var group = el("details"), body = el("div");
-    group.appendChild(el("summary", null, s.title || s.id));
-    group.appendChild(body);
-    var loaded = false;
-    group.addEventListener("toggle", function () {
-      if (!group.open || loaded) return;
-      loaded = true;
-      body.replaceChildren(el("div", "cnote", "Loading worktrees…"));
-      workspaceJSON("/desk-api/code-view/sessions/" + encodeURIComponent(s.id)).then(function (data) {
-        body.replaceChildren();
-        data.roots.forEach(function (root) { body.appendChild(codeItem(root)); });
-        if (!data.roots.length || data.note) body.appendChild(el("div", "cnote", data.note || "No worktrees available."));
-      }).catch(function () {
-        loaded = false;
-        body.replaceChildren(el("div", "cnote", "Could not load worktrees. Reopen this session to retry."));
-      });
-    });
-    group.open = s.id === session;
-    return group;
-  }
-
-  function renderCodePanel() {
-    var request = ++panelRequest, sessions = el("div","csec");
-    recentSection = el("div","csec");
-    codePanel.replaceChildren(recentSection,sessions);
-    showRecent();
-    sessions.appendChild(el("div","cnote","Loading sessions…"));
-    workspaceJSON("/desk-api/code-view/sessions").then(function (items) {
-      if (request !== panelRequest) return;
-      sessions.replaceChildren();
-      items.sort(function (a,b) { return Number(b.id === session) - Number(a.id === session); });
-      items.forEach(function (s) { sessions.appendChild(sessionGroup(s)); });
-      if (!items.length) sessions.appendChild(el("div","cnote","No sessions available."));
-    }).catch(function () {
-      if (request === panelRequest) sessions.replaceChildren(el("div","cnote","Could not load sessions. Reopen File Workspaces to retry."));
-    });
-  }
+  var workspaces = W.createWorkspaceMenu({
+    doc: document, container: codePanel, getJSON: getJSON, item: codeItem, recent: recentCode,
+    now: function () { return Date.now(); }, current: function () { return session; }
+  });
 
   codeBtn.addEventListener("click", function (e) {
     e.stopPropagation();
@@ -718,11 +748,17 @@ a.sname:hover{color:var(--accent)}
     closeMenu(); closePanel();
     codePanel.classList.toggle("open", open);
     codeBtn.setAttribute("aria-expanded", String(open));
-    if (open) renderCodePanel();
+    if (open) workspaces.open();
+    else workspaces.close();
   });
-  function closeCode() { codePanel.classList.remove("open"); codeBtn.setAttribute("aria-expanded", "false"); }
-  // The code view, in another tab, updates the recent list.
-  addEventListener("storage", function (e) { if (e.key === RECENT && codePanel.classList.contains("open")) showRecent(); });
+  function closeCode() {
+    if (codePanel.classList.contains("open")) workspaces.close();
+    codePanel.classList.remove("open"); codeBtn.setAttribute("aria-expanded", "false");
+  }
+  // The code view, in the panel or another tab, updates the recent list.
+  addEventListener("storage", function (e) { if (e.key === RECENT && codePanel.classList.contains("open")) workspaces.showRecent(); });
+  // An open File Workspaces menu follows aoe's list, and the last hour moves on.
+  setInterval(function () { if (codePanel.classList.contains("open")) workspaces.refresh(); }, 30000);
 
   load();
   followSession(sessionOf(last));

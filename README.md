@@ -28,8 +28,9 @@ browser ──https──▶ HAProxy ─┬─ /login                    sign-in
   every screen width: how many are under 70% of their most-used weekly limit (Kiro: monthly
   credits), at 70–90% and at 90% or more; its tooltip and the usage panel give each account's
   numbers, and 5-hour session limits are in the panel. While the frame shows an aoe session,
-  the top bar links to that session's code (see [Code view](#code-view)), and the "Recent
-  code" menu lists the code opened in this browser.
+  the top bar links to that session's code, and the File Workspaces menu lists the code of the
+  sessions active in the last hour; code opens in a panel over the dashboard (see
+  [On the desktop](#on-the-desktop)).
 - **desktop-server** is the platform: one Go binary on loopback, standard library only. Each
   feature is a module that registers its own handlers; API calls live under `/desk-api/`.
 
@@ -42,8 +43,9 @@ internal/desktop/       module: serves the /desktop page
 internal/usage/         module: agent account discovery, log readers, quota CLIs, /desk-api/usage
 internal/codeview/      module: the code view (/code-view/{id}, /desk-api/code-view/), its root
                         registry, syntax highlighting, and the code_view_link MCP server
-web/                    desktop.html, code-view.{html,js,css} and login.html, embedded in the binary;
-                        login.html is rendered for HAProxy at install
+web/                    desktop.html (with desktop-workspaces.js inline), code-view.{html,js,css} and
+                        login.html, embedded in the binary; login.html is rendered for HAProxy at
+                        install; testdata/ has the page scripts' tests (Node) and their fixtures
 haproxy/                build-configs.py: adds the desktop, code view and platform rules to the live
                         config; test_build_configs.py checks it on a made-up config
 deploy/                 systemd user unit for desktop-server
@@ -60,6 +62,7 @@ All calls need a signed-in session (HAProxy returns 401 otherwise).
 | `POST /desk-api/usage/refresh` | asks for fresh plan limits now, except those fetched under a minute ago; `202 {"refreshing":["claude", …]}` |
 | `GET /code-view/{id}` | the code view page for a root (`?file=<path>&line=<n>` opens a file at a line) |
 | `GET /desk-api/code-view/sessions/{session}` | an aoe session's roots, its own directory first: `{"session", "title", "roots": [{"id", "name", "branch", "git", "primary", "href"}], "note"}` |
+| `GET /desk-api/code-view/sessions` | every untrashed aoe session as `[{"id", "title"}]`, by title; the desktop no longer reads it (File Workspaces reads aoe's own list), it stays for pages opened before |
 | `GET /desk-api/code-view/roots/{id}` | a root's `{"id", "name", "branch", "git", "href"}` |
 | `GET /desk-api/code-view/roots/{id}/tree?path=<dir>` | one directory: `{"path", "entries": [{"name", "type", "size", "target"}], "truncated"}` |
 | `GET /desk-api/code-view/roots/{id}/file?path=<file>` | a file: `{"path", "size", "lang", "text", "lines", "tokens", "kinds", "truncated", "binary"}` |
@@ -176,11 +179,50 @@ config files, HTML/XML/SVG, Markdown, CSS/SCSS, diffs; by file name, extension o
 marks ranges of the text. The page, its script and its style sheet are embedded in the binary
 and served from it; the page puts the text in the document as text and colors the ranges.
 
-**On the desktop.** The toolbar has **Usage** and **File Workspaces**. On phones, **Menu**
-opens these controls. Usage shows green, yellow and red account counts in one button.
-File Workspaces lists AoE session names. Expand one to see links labeled with the worktree
-name and its stable `{id}`. Recent links reopen the last file and line viewed in this
-browser. The current session also has direct worktree links below the toolbar.
+### On the desktop
+
+The toolbar has **Usage** and **File Workspaces**. On phones, **Menu** opens these controls.
+Usage shows green, yellow and red account counts in one button. The session open in the
+dashboard has direct links to its worktrees below the toolbar.
+
+**File Workspaces** lists the aoe sessions active in the last hour: Running, Starting or Waiting
+now, or created, last accessed or gone idle at most an hour ago. It reads aoe's own live list,
+`GET /api/sessions?state=untrashed` on this site (the dashboard's API, signed in through
+HAProxy like the dashboard), and groups and orders the sessions as aoe's sidebar does, by the
+grouping and sort aoe shares with every client (`sidebar_view`):
+
+- **By group** (`group_by: "group"`): one header per Group, named by its full path
+  (`work / api`), Ungrouped first.
+- **By repository** (`group_by: "project"`): one header per repository, its sessions split
+  into their Groups. Ungrouped sessions, and a Group named after its repository, go straight
+  under the header. Sessions over several repositories are under Multi-repo, scratch sessions
+  under Scratch (never split into Groups); those two come last.
+- Under the Custom sort, headers and rows follow aoe's shared orders (`group_order`,
+  `repository_order`, `workspace_ordering`), with pinned rows first and archived or snoozed
+  ones last; Newest first and Name sort as aoe does. Sessions on one branch of a repository
+  stay together, as in aoe's rows.
+
+The grouping and order come from every session, so a session shows where aoe shows it; the
+hour only decides which sessions are listed. The grouping is a port of aoe v1.27.0's web
+dashboard (`useWorkspaces`, `useRepoGroups`, `sidebarGroups`, `sidebarSort`, `groupOrder`).
+While the menu is open it reads the list again every 30 seconds, so the hour moves on, and
+keeps the sessions you opened open. A session opens to its worktrees, each labeled with its
+name and stable `{id}`; one worktree can be listed under several sessions. **Recent** reopens
+the last file and line viewed in this browser, only for the worktrees of the listed sessions.
+
+**The code panel.** A plain click on a worktree link (in File Workspaces, Recent, or below the
+toolbar) or on a code view link of this site in the dashboard, such as an agent's link in a
+conversation, opens the code in a panel over the dashboard. The dashboard stays loaded under
+it, with its live session; the panel is the code view page in a same-origin iframe. The links
+keep their real addresses: right-click to copy one, and a click with a modifier key or the
+middle button opens a new tab or window as before; the panel's **New tab** button has the
+address of the file and line shown. The panel takes the width of narrow screens and most of
+wide ones. **Close**, Escape (in the panel too), the shaded dashboard beside it, or the
+browser's Back closes it; closing removes the iframe. Opening adds one history entry, and the
+code view in the panel moves between files in it, so Back closes the panel rather than walking
+through files. Focus moves to the panel and back to the link that opened it. In the panel, the
+code view's home button closes the panel instead of loading the desktop again over itself; in
+any other frame on this site it opens the desktop in a new tab.
 
 ### The `code_view_link` MCP tool
 
@@ -227,10 +269,14 @@ are never decoded, kept or sent.
 
 ## Build and test
 
-Needs Go (see `go.mod`); no other dependencies.
+Needs Go (see `go.mod`); no other dependencies. With Node.js installed (18 or later), `make`
+also runs the page scripts' tests in `web/testdata/` (the last-hour filter, the grouping, the
+File Workspaces menu, the code panel and what the pages do across windows) on fixtures and a
+small fake DOM, with nothing fetched; without Node they are skipped, except in CI.
 
 ```sh
 make            # vet, gofmt check, tests with -race, build bin/desktop-server
+node --test web/testdata/*.test.js                       # the page scripts' tests alone
 python3 -m unittest discover -s haproxy -p 'test_*.py'   # the HAProxy config builder
 ```
 
@@ -313,6 +359,9 @@ session; it still proxies to the real aoe and desktop-server.
   own headers are relaxed to same-origin framing only, so the desktop can embed it and other
   sites still cannot.
 - The page builds all content with `textContent`; nothing from the API is parsed as HTML.
+  The desktop page runs only its own inline script; File Workspaces reads aoe's session list
+  from this site with the browser's own sign-in. The code panel loads only `/code-view/{id}`
+  pages of this site, and closes on a message only from the code view in it, from this origin.
 - The code view is read-only: its API takes GET only, and names roots by opaque id and files by
   paths inside them. Roots are registered on this machine only, by desktop-server from aoe's
   session records and by the MCP tool agents run, in a registry only the user can read or

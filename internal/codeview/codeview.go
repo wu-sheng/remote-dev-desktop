@@ -98,6 +98,8 @@ func (m *Module) Register(mux *http.ServeMux) {
 	mux.HandleFunc(api+"roots/{id}", m.api(m.rootInfo))
 	mux.HandleFunc(api+"roots/{id}/tree", m.api(m.tree))
 	mux.HandleFunc(api+"roots/{id}/file", m.api(m.file))
+	// The session label list: the desktop's File Workspaces menu now reads aoe's live session
+	// list, but desktop pages opened before that change and other API callers still read this.
 	mux.HandleFunc(api+"sessions", m.api(func(*http.Request) (any, error) { return m.svc.aoe.list(), nil }))
 	mux.HandleFunc(api+"sessions/{session}", m.api(m.session))
 }

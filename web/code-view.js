@@ -40,6 +40,18 @@
   // A plain left click stays on this page; others (new tab, new window) keep the link's default.
   function plainClick(e) { return e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey; }
 
+  // In the desktop's code panel (an iframe the desktop marks data-code-panel) this page moves
+  // between files in its one history entry, so the browser's Back closes the panel.
+  var panelHost = null;
+  try {
+    var fe = window.frameElement;
+    if (fe && fe.hasAttribute("data-code-panel") && window.parent.location.pathname === "/desktop") panelHost = window.parent;
+  } catch (e) {}
+  function go(url) {
+    if (panelHost) history.replaceState(null, "", url);
+    else history.pushState(null, "", url);
+  }
+
   function get(url) {
     return fetch(url, { credentials: "same-origin", cache: "no-store" }).then(function (r) {
       if (r.status === 401) {
@@ -129,7 +141,7 @@
       a.addEventListener("click", function (ev) {
         if (!plainClick(ev)) return;
         ev.preventDefault();
-        history.pushState(null, "", href(path, 0));
+        go(href(path, 0));
         openFile(path, 0);
       });
     }
@@ -317,9 +329,29 @@
   $("rootName").addEventListener("click", function (e) {
     if (!plainClick(e)) return;
     e.preventDefault();
-    history.pushState(null, "", href("", 0));
+    go(href("", 0));
     openFile("", 0);
   });
+
+  // The home button opens the desktop. In the desktop's code panel it, and Escape, close the
+  // panel instead of loading a second desktop over the first; in any other frame on this site
+  // it opens the desktop in a new tab, so the page around this one stays.
+  var home = $("home");
+  function closePanel() { panelHost.postMessage({ type: "desk-code-panel-close" }, location.origin); }
+  if (panelHost) {
+    home.title = "Close the code view";
+    home.addEventListener("click", function (e) {
+      if (!plainClick(e)) return;
+      e.preventDefault();
+      closePanel();
+    });
+    addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && !e.defaultPrevented) closePanel();
+    });
+  } else if (window.top !== window) {
+    home.target = "_blank";
+    home.rel = "noopener";
+  }
 
   addEventListener("popstate", function () { var w = wanted(); if (w.file !== cur) openFile(w.file, w.line); else select(w.line, true); });
 

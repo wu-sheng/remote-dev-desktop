@@ -10,10 +10,21 @@ import (
 	"strings"
 )
 
-// Desktop is the desktop frame page: the top bar and the dashboard in an iframe.
-//
 //go:embed desktop.html
-var Desktop []byte
+var desktopPage []byte
+
+// DesktopScript is the desktop page's File Workspaces script: the workspace list grouped as
+// aoe groups its sessions, the File Workspaces menu and the code panel. The page carries it
+// inline, as its policy runs inline script only; testdata/ has its tests, which run under Node.
+//
+//go:embed desktop-workspaces.js
+var DesktopScript []byte
+
+// scriptMark is where the desktop page takes DesktopScript.
+const scriptMark = "/*desktop-workspaces.js*/"
+
+// Desktop is the desktop frame page: the top bar and the dashboard in an iframe.
+var Desktop = bytes.Replace(desktopPage, []byte(scriptMark), DesktopScript, 1)
 
 // Login is the sign-in page HAProxy serves.
 //
