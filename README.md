@@ -93,7 +93,8 @@ aoe did not start (a script, `codex exec review`) is named after its working dir
 
 The desktop's usage panel lists, per account, the aoe sessions that used it (count first), each
 with the models and effort levels it used, and opens one in the dashboard on click; runs outside
-aoe are summed up in one line.
+aoe are summed up in one line. On wide screens (1200 px and up) the panel opens centered under
+the top bar with the accounts in two columns; narrower, it drops down under the usage button.
 
 ### Watched models and efforts
 

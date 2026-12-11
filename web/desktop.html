@@ -72,6 +72,12 @@ a.sname:hover{color:var(--accent)}
 .watch .srow small{color:var(--muted);margin-left:6px}
 .smodels{margin-top:1px;color:var(--muted);font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .smodels .hot{color:var(--orange)}
+/* Wide screens: the panel opens centered under the top bar, account cards in two columns. */
+@media (min-width:1200px){
+#panel{right:auto;left:50%;transform:translateX(-50%);width:min(980px,calc(100vw - 48px))}
+#panel .accts{columns:2;column-gap:12px;padding:10px 12px 2px}
+#panel .acct{break-inside:avoid;border:1px solid #1f2530;border-radius:10px;margin-bottom:10px}
+}
 @media (max-width:1600px){.tag{display:none}}
 @media (max-width:1250px){.host span{display:none}}
 @media (max-width:1100px){.upd{display:none}}
@@ -342,6 +348,8 @@ a.sname:hover{color:var(--accent)}
       panel.appendChild(w);
     }
 
+    // The account cards: one column under the button, two in a centered panel on wide screens.
+    var list = el("div", "accts");
     report.accounts.forEach(function (a) {
       var box = el("div", "acct"), h = el("h3"), w = headline(a);
       h.appendChild(el("i", "dot " + level(w)));
@@ -415,8 +423,9 @@ a.sname:hover{color:var(--accent)}
       }
       if (q && q.note && !(q.windows && q.windows.length)) box.appendChild(el("div", "meta", q.note));
       if (q && q.error) box.appendChild(el("div", "err", q.error));
-      panel.appendChild(box);
+      list.appendChild(box);
     });
+    panel.appendChild(list);
   }
 
   function load() {
