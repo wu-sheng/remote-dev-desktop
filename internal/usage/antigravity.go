@@ -61,7 +61,7 @@ func antigravityWindows(u agyUsage) []Window {
 			if name == "" {
 				name = b.Name
 			}
-			w := Window{Name: g.Name + " · " + name, Weekly: name == "week", ResetsAt: b.ResetTime}
+			w := Window{Name: g.Name + " · " + name, Headline: name == "week", ResetsAt: b.ResetTime}
 			if b.RemainingFraction != nil {
 				used := (1 - *b.RemainingFraction) * 100
 				w.UsedPercent = &used

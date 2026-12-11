@@ -7,6 +7,11 @@
 <meta name="theme-color" content="#0b0d12">
 <title><!--owner-->Remote Development Desktop</title>
 <link rel="icon" href="/favicon.ico">
+<!-- The dashboard's web app manifest, so the app can be installed from this page too: it opens
+     the plain dashboard (see the standalone check below). -->
+<link rel="manifest" href="/manifest.json">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="apple-touch-icon" href="/icon-192.png">
 <style>
 :root{color-scheme:dark;--orange:#ff8a3d;--bg:#0b0d12;--line:#20252e;--text:#e8eaef;--muted:#8a91a0;--accent:#e3a447;--ok:#3fbfa9;--warn:#e3a447;--bad:#f07a80;--panel:#10131a}
 *{box-sizing:border-box}
@@ -187,12 +192,13 @@ a.sname:hover{color:var(--accent)}
   }
   // Under 70% used is green, 70% up to 90% yellow, 90% and above red.
   function level(p) { return p == null ? "" : p >= 90 ? "lv-bad" : p >= 70 ? "lv-warn" : "lv-ok"; }
-  // An account's headline: its most-used weekly limit. The 5-hour session limits refill within
-  // hours and show in the panel only; an account with no weekly limit falls back to its others.
+  // An account's headline: the most-used of the limits the server marks as its headline, the
+  // weekly ones (Kiro: the plan's month). The 5-hour session limits refill within hours and
+  // show in the panel only; an account without a marked limit falls back to its others.
   function headline(a) {
-    var ws = (a.quota && a.quota.windows) || [], weekly = ws.filter(function (x) { return x.weekly; });
+    var ws = (a.quota && a.quota.windows) || [], marked = ws.filter(function (x) { return x.headline; });
     var w = null;
-    (weekly.length ? weekly : ws).forEach(function (x) {
+    (marked.length ? marked : ws).forEach(function (x) {
       if (x.used_percent != null && (w == null || x.used_percent > w)) w = x.used_percent;
     });
     return w;
@@ -245,7 +251,7 @@ a.sname:hover{color:var(--accent)}
       if (!n) { dot.className += " zero"; b.className = "zero"; }
       all.appendChild(dot); all.appendChild(b);
     });
-    all.title = "Accounts by their weekly limit: " + counts["lv-ok"] + " under 70%, " + counts["lv-warn"] +
+    all.title = "Accounts by their weekly limit (Kiro: monthly credits): " + counts["lv-ok"] + " under 70%, " + counts["lv-warn"] +
       " at 70–90%, " + counts["lv-bad"] + " at 90% or more";
     usageBtn.appendChild(all);
     // An orange ring while any session uses a model or effort meant only for specific demand.

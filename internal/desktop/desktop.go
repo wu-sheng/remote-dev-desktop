@@ -8,10 +8,11 @@ import (
 	"github.com/wu-sheng/remote-dev-desktop/web"
 )
 
-// csp allows the page's inline script and style, calls to the platform API, and the
-// dashboard (same origin) in its iframe; nothing may frame the page itself.
+// csp allows the page's inline script and style, calls to the platform API, the dashboard's
+// web app manifest, and the dashboard (same origin) in its iframe; nothing may frame the page
+// itself.
 const csp = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; " +
-	"img-src 'self' data:; frame-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+	"img-src 'self' data:; manifest-src 'self'; frame-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
 
 // Module serves the desktop page.
 type Module struct {

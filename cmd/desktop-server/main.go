@@ -62,7 +62,11 @@ func main() {
 		usage.New(usage.Options{Home: home, AOEConfig: *aoeConfig, ScanEvery: *scanEvery, QuotaEvery: *quotaEvery,
 			Watch: usage.Watch{Models: list(*watchModels), Efforts: list(*watchEfforts)}, Logger: log}),
 	)
-	go plat.Run(ctx)
+	ran := make(chan struct{})
+	go func() {
+		defer close(ran)
+		plat.Run(ctx)
+	}()
 
 	srv := &http.Server{Addr: *listen, Handler: plat.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	drained := make(chan struct{})
@@ -79,6 +83,13 @@ func main() {
 		os.Exit(1)
 	}
 	<-drained // Shutdown returns once in-flight requests finish (or after 5s)
+	// The modules finish what they started, such as a quota run tidying up after its CLI,
+	// well within systemd's 90 seconds for a stop.
+	select {
+	case <-ran:
+	case <-time.After(45 * time.Second):
+		log.Warn("modules still running at exit")
+	}
 }
 
 // list splits a comma-separated flag value, dropping blanks.

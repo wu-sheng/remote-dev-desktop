@@ -23,12 +23,14 @@ func TestParseKiroUsage(t *testing.T) {
 		t.Fatalf("quota = %+v", q)
 	}
 	m := q.Windows[0]
-	if m.Name != "month" || m.Weekly || *m.UsedPercent < 10.05 || *m.UsedPercent > 10.06 ||
+	if m.Name != "month" || !m.Headline || *m.UsedPercent < 10.05 || *m.UsedPercent > 10.06 ||
 		m.ResetsAt == nil || m.ResetsAt.Format(time.RFC3339) != "2027-01-01T00:00:00Z" ||
 		m.Detail != "1005.89 of 10000 credits · overages disabled" {
 		t.Errorf("month = %+v", m)
 	}
-	if b := q.Windows[1]; b.Name != "bonus credits" || *b.UsedPercent != 25 || b.Detail != "50 of 200 credits" {
+	// Bonus credits keep their own expiry: the plan's reset date is not theirs.
+	if b := q.Windows[1]; b.Name != "bonus credits" || b.Headline || *b.UsedPercent != 25 || b.Detail != "50 of 200 credits" ||
+		b.ResetsAt != nil || b.ResetsText != "" {
 		t.Errorf("bonus = %+v", b)
 	}
 	if err := parseKiroUsage("You are not logged in, please log in with kiro-cli login", &Quota{}); err == nil {
@@ -36,9 +38,9 @@ func TestParseKiroUsage(t *testing.T) {
 	}
 }
 
-// fakeKiro writes a kiro-cli stand-in: /usage prints usageOut; --list-sessions lists an empty
-// and a busy session for the run's directory and an empty one elsewhere; --delete-session
-// records the id in $HOME/deleted.
+// fakeKiro writes a kiro-cli stand-in: /usage prints usageOut; --list-sessions lists, for the
+// run's directory, an empty session, a busy one and two whose message count is missing or
+// null, plus an empty one elsewhere; --delete-session records the id in $HOME/deleted.
 func fakeKiro(t *testing.T, usageOut string) (bin, home string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -52,7 +54,7 @@ func fakeKiro(t *testing.T, usageOut string) (bin, home string) {
 case "$*" in
   "chat --no-interactive /usage") cat "$HOME/usage.txt" ;;
   "chat --list-sessions --format json")
-    printf '[{"cwd":"%s","sessions":[{"sessionId":"empty-1","messageCount":0},{"sessionId":"busy-1","messageCount":3}]},' "$(pwd -P)"
+    printf '[{"cwd":"%s","sessions":[{"sessionId":"empty-1","messageCount":0},{"sessionId":"busy-1","messageCount":3},{"sessionId":"unknown-1"},{"sessionId":"null-1","messageCount":null}]},' "$(pwd -P)"
     printf '{"cwd":"/elsewhere","sessions":[{"sessionId":"other-1","messageCount":0}]}]' ;;
   "chat --delete-session "*) echo "$3" >> "$HOME/deleted" ;;
   *) echo "unexpected: $*" >&2; exit 2 ;;

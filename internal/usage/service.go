@@ -36,6 +36,8 @@ type Service struct {
 	mu       sync.RWMutex
 	accounts []*account
 	report   Report
+
+	fetches sync.WaitGroup // quota runs in flight
 }
 
 type usageSource interface {
@@ -167,8 +169,10 @@ func fileStamp(path string) string {
 	return strconv.FormatInt(st.ModTime().UnixNano(), 10) + "/" + strconv.FormatInt(st.Size(), 10)
 }
 
-// Run refreshes the report until ctx ends.
+// Run refreshes the report until ctx ends, then waits for the quota runs still in flight:
+// a run tidies up after its CLI even when ctx ends (see fetchKiroQuota).
 func (s *Service) Run(ctx context.Context) {
+	defer s.fetches.Wait()
 	s.scan()
 	scanT := time.NewTicker(s.opt.ScanEvery)
 	quotaT := time.NewTicker(10 * time.Second)
@@ -272,7 +276,9 @@ func (s *Service) startQuotas(ctx context.Context) {
 		}
 		a.fetching = true
 		gen := a.gen
+		s.fetches.Add(1)
 		go func(a *account) {
+			defer s.fetches.Done()
 			cctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 			q := a.fetch(cctx)
 			cancel()

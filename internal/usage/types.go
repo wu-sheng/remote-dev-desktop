@@ -76,7 +76,7 @@ type Quota struct {
 // Window is one limit, such as a 5-hour or weekly allowance.
 type Window struct {
 	Name        string     `json:"name"`
-	Weekly      bool       `json:"weekly,omitempty"` // a weekly allowance, as opposed to a 5-hour session
+	Headline    bool       `json:"headline,omitempty"` // the allowance the account is judged by: weekly, or Kiro's plan month
 	UsedPercent *float64   `json:"used_percent,omitempty"`
 	ResetsAt    *time.Time `json:"resets_at,omitempty"`
 	ResetsText  string     `json:"resets_text,omitempty"`

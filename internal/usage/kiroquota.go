@@ -53,8 +53,9 @@ var (
 func stripANSI(s string) string { return ansiRe.ReplaceAllString(s, "") }
 
 // parseKiroUsage reads the plan, its reset date and each credit allowance from Kiro's
-// /usage output. The plan's own credits are the "month" window; any other allowance (bonus
-// credits) is a window of its own.
+// /usage output. The plan's own credits are the "month" window, the account's headline, and
+// the reset date is theirs; any other allowance (bonus credits) is a window of its own,
+// without a reset date, since it keeps its own expiry.
 func parseKiroUsage(text string, q *Quota) error {
 	var resets *time.Time
 	var resetText, overages string
@@ -89,10 +90,10 @@ func parseKiroUsage(text string, q *Quota) error {
 	}
 	for _, a := range found {
 		pct := a.used / a.limit * 100
-		w := Window{Name: strings.ToLower(a.label), UsedPercent: &pct, ResetsAt: resets, ResetsText: resetText,
+		w := Window{Name: strings.ToLower(a.label), UsedPercent: &pct,
 			Detail: trimNum(a.used) + " of " + trimNum(a.limit) + " credits"}
 		if strings.EqualFold(a.label, "credits") {
-			w.Name = "month"
+			w.Name, w.Headline, w.ResetsAt, w.ResetsText = "month", true, resets, resetText
 			q.Credits = trimNum(max(0, a.limit-a.used))
 			if overages != "" {
 				w.Detail += " · overages " + overages
@@ -129,7 +130,7 @@ func deleteKiroRunSessions(ctx context.Context, dir, bin string) (int, error) {
 		CWD      string `json:"cwd"`
 		Sessions []struct {
 			SessionID    string `json:"sessionId"`
-			MessageCount int    `json:"messageCount"`
+			MessageCount *int   `json:"messageCount"` // nil when Kiro does not say
 		} `json:"sessions"`
 	}
 	if err := json.Unmarshal(out, &listed); err != nil {
@@ -145,8 +146,8 @@ func deleteKiroRunSessions(ctx context.Context, dir, bin string) (int, error) {
 			continue
 		}
 		for _, s := range l.Sessions {
-			if s.SessionID == "" || s.MessageCount != 0 {
-				continue // never a session that holds a conversation
+			if s.SessionID == "" || s.MessageCount == nil || *s.MessageCount != 0 {
+				continue // never a session that holds, or may hold, a conversation
 			}
 			if _, err := runIn(ctx, dir, bin, []string{"chat", "--delete-session", s.SessionID}); err != nil {
 				return n, fmt.Errorf("delete session %s: %s", s.SessionID, errText(err, nil))

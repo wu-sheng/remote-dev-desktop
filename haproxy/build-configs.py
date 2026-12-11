@@ -22,6 +22,7 @@ import os
 import pathlib
 import re
 import secrets
+import shlex
 import sys
 
 os.umask(0o077)
@@ -55,6 +56,14 @@ def sections(text):
     return secs
 
 
+def words(line):
+    """A config line as the words HAProxy reads: quotes and escapes resolved, comment dropped."""
+    try:
+        return " ".join(shlex.split(line, comments=True))
+    except ValueError:  # unbalanced quotes: HAProxy rejects the line, and the test below runs it
+        return line
+
+
 def check(cond, what):
     if not cond:
         sys.exit(f"build-configs: refusing to write: {what}")
@@ -74,7 +83,10 @@ def write_private(path, text):
 # desktop-server is up: its fallback sends /desktop back to "/". Any navigation counts, not only
 # Sec-Fetch-Dest "document": aoe's service worker re-fetches top-level page loads, and those
 # arrive as Sec-Fetch-Dest "empty" (frame loads it leaves alone, so they keep "iframe").
-HOME_RULE = ("    http-request redirect location /desktop code 302 if METH_GET { path / } !{ query -m found } "
+# The target names the dashboard's root in its fragment, "#/": a redirect without a fragment
+# keeps the request's own ("/#x"), which the desktop page would read as the path "/x". The "#"
+# is quoted, as HAProxy reads one outside quotes as the start of a comment.
+HOME_RULE = ("    http-request redirect location \"/desktop#/\" code 302 if METH_GET { path / } !{ query -m found } "
              "{ req.hdr(sec-fetch-mode) -m str navigate } !{ req.hdr(sec-fetch-dest) -m str iframe frame } "
              "!{ req.cook(desk_plain) -m str 1 } { nbsrv(desk_platform) gt 0 }\n")
 
@@ -100,11 +112,11 @@ def verify(text):
     check(fe.index("use_backend desk_platform if desk_path") < fe.index("default_backend aoe_dashboard"),
           "use_backend desk_platform must come before default_backend")
     unauth = [i for i, l in enumerate(fe) if l.startswith('http-request return status 401') and "Sign in at /login" in l]
-    fallback = [i for i, l in enumerate(fe) if l.startswith("http-request redirect location / code 302 if { path /desktop }")]
+    fallback = [i for i, l in enumerate(fe) if words(l).startswith("http-request redirect location / code 302 if { path /desktop }")]
     check(len(unauth) == 1 and len(fallback) == 1 and fallback[0] > unauth[0],
           "the /desktop fallback must come once, after the sign-in check")
-    home = [i for i, l in enumerate(fe) if l.startswith("http-request redirect location /desktop ")]
-    check(len(home) == 1 and home[0] > unauth[0] and fe[home[0]] == HOME_RULE.strip(),
+    home = [i for i, l in enumerate(fe) if words(l).startswith("http-request redirect location /desktop")]
+    check(len(home) == 1 and home[0] > unauth[0] and words(fe[home[0]]) == words(HOME_RULE),
           "the home redirect to /desktop must come once, after the sign-in check, as written")
     check(not any(frames(l) for l in fe), "the frontend still relaxes framing for every response")
     check(all(sum(l.lower().startswith(r) for l in aoe) == 1 for r in FRAME_RULES), "aoe's backend must relax framing once")

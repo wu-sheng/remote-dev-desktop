@@ -23,7 +23,8 @@ browser ──https──▶ HAProxy ─┬─ /login              sign-in page 
   down, HAProxy sends `/desktop` to the plain dashboard instead. A browser that opens the
   site's root (`/`) itself is sent to `/desktop`; the dashboard in the frame, the "Full screen"
   button (`/?plain`) and the installed home-screen app (which the desktop page marks with a
-  `desk_plain` cookie) get the plain dashboard. Each account's usage pill shows
+  `desk_plain` cookie) get the plain dashboard. The desktop page links the dashboard's web app
+  manifest, so the app can be installed from it too. Each account's usage pill shows
   its most-used weekly limit (green under 70%, yellow to 90%, red above), or for Kiro its
   monthly credits; 5-hour session limits are in the usage panel.
 - **desktop-server** is the platform: one Go binary on loopback, standard library only. Each
@@ -62,7 +63,7 @@ All calls need a signed-in session (HAProxy returns 401 otherwise).
   "quota": {                                          // the provider's plan limits
     "source": "codex session logs", "fetched_at": "…", "as_of": "…",
     "plan": "pro", "credits": "62500",
-    "windows": [{"name": "week", "weekly": true, "used_percent": 99, "resets_at": "…"}],
+    "windows": [{"name": "week", "headline": true, "used_percent": 99, "resets_at": "…"}],
     "note": "…", "error": "…"                         // when there is nothing to show, or a fetch failed
   },
   "usage": {                                          // what this machine recorded locally

@@ -59,8 +59,8 @@ func TestParseClaudeUsage(t *testing.T) {
 	}
 	for i, w := range want {
 		got := ws[i]
-		if got.Name != w.name || got.Weekly != w.weekly || *got.UsedPercent != w.pct {
-			t.Errorf("window %d = %s weekly=%v %v%%, want %s weekly=%v %v%%", i, got.Name, got.Weekly, *got.UsedPercent, w.name, w.weekly, w.pct)
+		if got.Name != w.name || got.Headline != w.weekly || *got.UsedPercent != w.pct {
+			t.Errorf("window %d = %s headline=%v %v%%, want %s headline=%v %v%%", i, got.Name, got.Headline, *got.UsedPercent, w.name, w.weekly, w.pct)
 		}
 		reset := ""
 		if got.ResetsAt != nil {
@@ -165,11 +165,11 @@ func TestCodexUsageAndQuota(t *testing.T) {
 	if q.Plan != "pro" || q.Credits != "62500" || len(q.Windows) != 2 {
 		t.Fatalf("quota = %+v", q)
 	}
-	if q.Windows[0].Name != "5-hour" || q.Windows[0].Weekly || *q.Windows[0].UsedPercent != 40 || q.Windows[0].ResetsAt == nil {
+	if q.Windows[0].Name != "5-hour" || q.Windows[0].Headline || *q.Windows[0].UsedPercent != 40 || q.Windows[0].ResetsAt == nil {
 		t.Errorf("5-hour window = %+v", q.Windows[0])
 	}
 	// The weekly window's reset time is in the past, so it has reset since the snapshot.
-	if w := q.Windows[1]; w.Name != "week" || !w.Weekly || *w.UsedPercent != 0 || w.ResetsAt != nil || w.Detail == "" {
+	if w := q.Windows[1]; w.Name != "week" || !w.Headline || *w.UsedPercent != 0 || w.ResetsAt != nil || w.Detail == "" {
 		t.Errorf("week window = %+v", w)
 	}
 }
@@ -191,7 +191,7 @@ func TestKiroCredits(t *testing.T) {
 func TestAntigravityWindows(t *testing.T) {
 	var u agyUsage
 	raw := `{"status":"SUCCESS","command":{"data":{"groups":[{"name":"Gemini Models","buckets":[
-		{"id":"gemini-weekly","name":"Weekly Limit Remaining","description":"You have hit your weekly limit.","window":"weekly","remaining_fraction":0,"reset_time":"2026-12-14T03:25:36Z"},
+		{"id":"gemini-weekly","name":"Headline Limit Remaining","description":"You have hit your weekly limit.","window":"weekly","remaining_fraction":0,"reset_time":"2026-12-14T03:25:36Z"},
 		{"id":"gemini-5h","name":"Five Hour Limit Remaining","window":"5h"}]}]}}}`
 	if err := json.Unmarshal([]byte(raw), &u); err != nil {
 		t.Fatal(err)
@@ -200,10 +200,10 @@ func TestAntigravityWindows(t *testing.T) {
 	if len(ws) != 2 {
 		t.Fatalf("windows = %+v", ws)
 	}
-	if ws[0].Name != "Gemini Models · week" || !ws[0].Weekly || *ws[0].UsedPercent != 100 || ws[0].Detail != "You have hit your weekly limit." || ws[0].ResetsAt == nil {
+	if ws[0].Name != "Gemini Models · week" || !ws[0].Headline || *ws[0].UsedPercent != 100 || ws[0].Detail != "You have hit your weekly limit." || ws[0].ResetsAt == nil {
 		t.Errorf("weekly = %+v", ws[0])
 	}
-	if ws[1].Name != "Gemini Models · 5-hour" || ws[1].Weekly || ws[1].UsedPercent != nil || ws[1].Detail != "not in effect" {
+	if ws[1].Name != "Gemini Models · 5-hour" || ws[1].Headline || ws[1].UsedPercent != nil || ws[1].Detail != "not in effect" {
 		t.Errorf("5-hour = %+v", ws[1])
 	}
 }

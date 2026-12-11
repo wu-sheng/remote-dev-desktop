@@ -273,3 +273,46 @@ func noBins(t *testing.T) {
 	extraBinDirs = func(string) []string { return nil }
 	t.Cleanup(func() { extraBinDirs = old })
 }
+
+// A CLI that leaves a background process holding its output open does not hold up the run.
+func TestRunInDoesNotWaitForInheritedPipes(t *testing.T) {
+	old := waitDelay
+	waitDelay = 100 * time.Millisecond
+	t.Cleanup(func() { waitDelay = old })
+	bin := filepath.Join(t.TempDir(), "cli")
+	write(t, bin, "#!/bin/sh\necho ok\nsleep 5 &\n")
+	if err := os.Chmod(bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	out, _ := runCLI(context.Background(), bin, nil)
+	if took := time.Since(start); string(out) != "ok\n" || took > 3*time.Second {
+		t.Fatalf("out = %q after %v", out, took)
+	}
+}
+
+// Run returns only once the quota runs it started have finished: when the server stops, a run
+// may still be tidying up after its CLI.
+func TestRunWaitsForQuotaRuns(t *testing.T) {
+	started, finished := make(chan struct{}), make(chan struct{})
+	s := &Service{opt: Options{Home: t.TempDir(), AOEConfig: t.TempDir(), ScanEvery: time.Hour, QuotaEvery: time.Hour,
+		Now: time.Now, Logger: quiet()}}
+	s.accounts = []*account{{spec: accountSpec{id: "x"}, info: Account{ID: "x"}, fetch: func(ctx context.Context) *Quota {
+		close(started)
+		<-ctx.Done()
+		time.Sleep(50 * time.Millisecond) // tidying up after ctx ended
+		close(finished)
+		return &Quota{Error: "stopped"}
+	}}}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { s.Run(ctx); close(done) }()
+	<-started
+	cancel()
+	<-done
+	select {
+	case <-finished:
+	default:
+		t.Fatal("Run returned before its quota run finished")
+	}
+}

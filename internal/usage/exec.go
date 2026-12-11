@@ -5,7 +5,9 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -23,23 +25,33 @@ func runCLI(ctx context.Context, bin string, args []string, extraEnv ...string) 
 }
 
 // inTempDir calls fn with a fresh private directory, removed afterwards, for CLI runs that
-// belong together.
+// belong together. The path is absolute, as the CLIs report their working directory.
 func inTempDir(fn func(dir string) error) error {
 	dir, err := os.MkdirTemp("", "desktop-server-")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(dir)
+	if !filepath.IsAbs(dir) { // a relative TMPDIR
+		if dir, err = filepath.Abs(dir); err != nil {
+			return err
+		}
+	}
 	return fn(dir)
 }
 
-// runIn runs an agent CLI in dir with a clean environment plus extraEnv.
+// runIn runs an agent CLI in dir with a clean environment plus extraEnv. Once the CLI has
+// exited, or ctx ended, it waits at most waitDelay for its output: a background process the
+// CLI started may hold the output pipes open for good.
 func runIn(ctx context.Context, dir, bin string, args []string, extraEnv ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir = dir
 	cmd.Env = append(cleanEnv(), extraEnv...)
+	cmd.WaitDelay = waitDelay
 	return cmd.Output()
 }
+
+var waitDelay = 5 * time.Second // a variable for the tests
 
 // cleanEnv is the environment for agent CLIs run by the server: enough to find the
 // binaries and the logins, and none of the aoe session variables that agent hooks key on.
