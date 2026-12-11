@@ -24,16 +24,28 @@ type recentEvent struct {
 	t       Totals
 }
 
-// inWindow tells whether an event at `at` still belongs in the active window.
-func inWindow(at, now time.Time) bool { return at.After(now.Add(-activeWindow)) }
+// clockSlack is how far ahead of the server's clock an event may be dated and still be
+// reported as current; anything later waits until its time comes.
+const clockSlack = time.Minute
 
-// pruneRecent drops events that have left the active window.
+// expired tells whether an event has left the active window (or never reached it).
+func expired(at, now time.Time) bool { return !at.After(now.Add(-activeWindow)) }
+
+// inWindow tells whether an event belongs in the active window now: not expired, and not
+// dated in the future.
+func inWindow(at, now time.Time) bool { return !expired(at, now) && !at.After(now.Add(clockSlack)) }
+
+// pruneRecent drops events that have left the active window, releasing their storage.
 func pruneRecent(evs []recentEvent, now time.Time) []recentEvent {
 	out := evs[:0]
 	for _, e := range evs {
-		if inWindow(e.at, now) {
+		if !expired(e.at, now) {
 			out = append(out, e)
 		}
+	}
+	clear(evs[len(out):])
+	if len(out) == 0 {
+		return nil
 	}
 	return out
 }
@@ -41,40 +53,73 @@ func pruneRecent(evs []recentEvent, now time.Time) []recentEvent {
 // aoeSession is what the desktop shows of an aoe session.
 type aoeSession struct{ id, title, group string }
 
-// readAOESessions maps the agents' own session ids to aoe sessions, from every aoe profile's
+// aoeIndex maps the agents' own session ids to aoe sessions, from every aoe profile's
 // sessions.json next to aoe's config. aoe records the id it observed from the agent (Claude
-// Code's session id, Codex's thread id, Kiro's session id).
-func readAOESessions(aoeConfig string) map[string]aoeSession {
-	idx := map[string]aoeSession{}
+// Code's session id, Codex's thread id, Kiro's session id). A profile file that cannot be
+// read or decoded right now (aoe may be rewriting it) keeps its last good contents, so its
+// sessions are not mistaken for runs outside aoe.
+type aoeIndex struct {
+	files map[string]map[string]aoeSession
+}
+
+func (x *aoeIndex) read(aoeConfig string) map[string]aoeSession {
+	if x.files == nil {
+		x.files = map[string]map[string]aoeSession{}
+	}
 	paths, _ := filepath.Glob(filepath.Join(filepath.Dir(aoeConfig), "profiles", "*", "sessions.json"))
+	present := map[string]bool{}
 	for _, path := range paths {
-		b, err := os.ReadFile(path)
-		if err != nil {
+		present[path] = true
+		if m, err := readSessionsFile(path); err == nil {
+			x.files[path] = m
+		}
+	}
+	idx := map[string]aoeSession{}
+	for path, m := range x.files {
+		if !present[path] {
+			delete(x.files, path) // the profile is gone
 			continue
 		}
-		var sessions []struct {
-			ID           string `json:"id"`
-			Title        string `json:"title"`
-			Group        string `json:"group_path"`
-			ACPSessionID string `json:"acp_session_id"`
-			Binding      *struct {
-				SessionID string `json:"session_id"`
-			} `json:"agent_session_binding"`
-		}
-		if json.Unmarshal(b, &sessions) != nil {
-			continue
-		}
-		for _, s := range sessions {
-			a := aoeSession{id: s.ID, title: s.Title, group: s.Group}
-			if s.ACPSessionID != "" {
-				idx[s.ACPSessionID] = a
-			}
-			if s.Binding != nil && s.Binding.SessionID != "" {
-				idx[s.Binding.SessionID] = a
-			}
+		for k, v := range m {
+			idx[k] = v
 		}
 	}
 	return idx
+}
+
+// readAOESessions reads the index once, with no earlier contents to fall back on.
+func readAOESessions(aoeConfig string) map[string]aoeSession {
+	return (&aoeIndex{}).read(aoeConfig)
+}
+
+func readSessionsFile(path string) (map[string]aoeSession, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var sessions []struct {
+		ID           string `json:"id"`
+		Title        string `json:"title"`
+		Group        string `json:"group_path"`
+		ACPSessionID string `json:"acp_session_id"`
+		Binding      *struct {
+			SessionID string `json:"session_id"`
+		} `json:"agent_session_binding"`
+	}
+	if err := json.Unmarshal(b, &sessions); err != nil {
+		return nil, err
+	}
+	m := map[string]aoeSession{}
+	for _, s := range sessions {
+		a := aoeSession{id: s.ID, title: s.Title, group: s.Group}
+		if s.ACPSessionID != "" {
+			m[s.ACPSessionID] = a
+		}
+		if s.Binding != nil && s.Binding.SessionID != "" {
+			m[s.Binding.SessionID] = a
+		}
+	}
+	return m, nil
 }
 
 // summarizeActive groups the recent events by session: an aoe session by its aoe id, any

@@ -2,6 +2,8 @@ package usage
 
 import (
 	"bufio"
+	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,12 +13,17 @@ import (
 )
 
 // readTOMLStrings reads the string entries (`key = "basic"` or `key = 'literal'`) of a
-// TOML file by table. It is enough for aoe's agent tables and skips everything else.
-func readTOMLStrings(path string) map[string]map[string]string {
+// TOML file by table. It is enough for aoe's agent tables and skips everything else. A
+// missing file has no entries; a file that cannot be read fully is an error, so a caller
+// never mistakes a failed read for a config without registrations.
+func readTOMLStrings(path string) (map[string]map[string]string, error) {
 	out := map[string]map[string]string{}
 	f, err := os.Open(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return out, nil
+	}
 	if err != nil {
-		return out
+		return nil, err
 	}
 	defer f.Close()
 	section := ""
@@ -64,7 +71,10 @@ func readTOMLStrings(path string) map[string]map[string]string {
 		}
 		out[section][k] = s
 	}
-	return out
+	if err := sc.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // accountSpec says where one agent account keeps its data.
@@ -75,8 +85,9 @@ type accountSpec struct {
 
 // discoverAccounts lists the agent accounts aoe knows on this machine: each installed
 // agent's default login plus every aoe tool with its own config dir
-// ([session.agent_config_dir], mapped to an agent by [session.agent_detect_as]).
-func discoverAccounts(home, aoeConfig string) []accountSpec {
+// ([session.agent_config_dir], mapped to an agent by [session.agent_detect_as]). When aoe's
+// config exists but cannot be read, it returns the default logins with the error.
+func discoverAccounts(home, aoeConfig string) ([]accountSpec, error) {
 	var specs []accountSpec
 	exists := func(p string) bool { _, err := os.Stat(p); return err == nil }
 	if d := filepath.Join(home, ".claude"); exists(d) {
@@ -96,7 +107,10 @@ func discoverAccounts(home, aoeConfig string) []accountSpec {
 		specs = append(specs, accountSpec{id: "antigravity", agent: "antigravity", tool: "antigravity", isDefault: true})
 	}
 
-	cfg := readTOMLStrings(aoeConfig)
+	cfg, err := readTOMLStrings(aoeConfig)
+	if err != nil {
+		return sortSpecs(specs), err
+	}
 	dirs := cfg["session.agent_config_dir"]
 	tools := make([]string, 0, len(dirs))
 	for t := range dirs {
@@ -111,33 +125,42 @@ func discoverAccounts(home, aoeConfig string) []accountSpec {
 		if agent != "claude" && agent != "codex" {
 			continue // only these keep per-account data in a config dir
 		}
+		if strings.TrimSpace(dirs[tool]) == "" {
+			continue // no directory of its own
+		}
 		dir := expandHome(dirs[tool], home)
 		if !exists(dir) {
 			continue
 		}
 		spec := accountSpec{id: tool, agent: agent, tool: tool, dir: dir}
-		if i := indexSpec(specs, spec); i >= 0 {
-			if specs[i].dir == dir {
-				continue // the same login under another name
-			}
+		if hasSpec(specs, func(o accountSpec) bool { return o.agent == agent && o.dir == dir }) {
+			continue // the same login under another name
+		}
+		for n := 2; hasSpec(specs, func(o accountSpec) bool { return o.id == spec.id }); n++ {
 			spec.id = tool + ":" + filepath.Base(dir) // keep ids unique
+			if n > 2 {
+				spec.id += ":" + strconv.Itoa(n)
+			}
 		}
 		specs = append(specs, spec)
 	}
-	// Keep each agent's accounts together, the default login first.
+	return sortSpecs(specs), nil
+}
+
+// sortSpecs keeps each agent's accounts together, the default login first.
+func sortSpecs(specs []accountSpec) []accountSpec {
 	rank := map[string]int{"claude": 0, "codex": 1, "kiro": 2, "antigravity": 3}
 	sort.SliceStable(specs, func(i, j int) bool { return rank[specs[i].agent] < rank[specs[j].agent] })
 	return specs
 }
 
-// indexSpec finds an account with the same id or the same directory.
-func indexSpec(specs []accountSpec, s accountSpec) int {
-	for i, o := range specs {
-		if o.id == s.id || (o.dir != "" && o.dir == s.dir) {
-			return i
+func hasSpec(specs []accountSpec, match func(accountSpec) bool) bool {
+	for _, o := range specs {
+		if match(o) {
+			return true
 		}
 	}
-	return -1
+	return false
 }
 
 // expandHome resolves "~" and relative paths against the home directory, so the log

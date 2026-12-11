@@ -25,7 +25,10 @@ import sys
 
 os.umask(0o077)
 out = pathlib.Path(sys.argv[1])
+if out.is_symlink():
+    sys.exit(f"build-configs: {out} is a symlink; give a real directory")
 out.mkdir(mode=0o700, parents=True, exist_ok=True)
+out.chmod(0o700)  # an existing directory keeps its own mode otherwise
 test_hash = sys.argv[2]
 here = pathlib.Path(__file__).resolve().parent
 s = sys.stdin.read()
@@ -56,7 +59,20 @@ def check(cond, what):
         sys.exit(f"build-configs: refusing to write: {what}")
 
 
-FRAME_RULES = ("http-response set-header X-Frame-Options", "http-response replace-header Content-Security-Policy")
+def write_private(path, text):
+    """Write a file only its owner can read, an existing one included, symlinks refused."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w") as f:
+        os.fchmod(fd, 0o600)  # before any content: O_CREAT's mode does not apply to an existing file
+        f.write(text)
+
+
+FRAME_RULES = ("http-response set-header x-frame-options", "http-response replace-header content-security-policy")
+
+
+def frames(line):
+    """Header names are case-insensitive, so the framing rules are matched that way."""
+    return line.lower().startswith(FRAME_RULES)
 
 
 def verify(text):
@@ -67,18 +83,24 @@ def verify(text):
     for rule in ("acl desk_path path /desktop", "acl desk_path path_beg /desk-api/",
                  "use_backend desk_platform if desk_path", "default_backend aoe_dashboard"):
         check(fe.count(rule) == 1, f"frontend needs exactly one '{rule}'")
+    uses = [l for l in fe if l.startswith("use_backend ")]
+    check(uses[0] == "use_backend desk_platform if desk_path",
+          "use_backend desk_platform must be the frontend's first use_backend")
     check(fe.index("use_backend desk_platform if desk_path") < fe.index("default_backend aoe_dashboard"),
           "use_backend desk_platform must come before default_backend")
     unauth = [i for i, l in enumerate(fe) if l.startswith('http-request return status 401') and "Sign in at /login" in l]
     fallback = [i for i, l in enumerate(fe) if l.startswith("http-request redirect location / code 302 if { path /desktop }")]
     check(len(unauth) == 1 and len(fallback) == 1 and fallback[0] > unauth[0],
           "the /desktop fallback must come once, after the sign-in check")
-    check(not any(l.startswith(FRAME_RULES) for l in fe), "the frontend still relaxes framing for every response")
-    check(all(sum(l.startswith(r) for l in aoe) == 1 for r in FRAME_RULES), "aoe's backend must relax framing once")
-    check(not any(l.startswith(FRAME_RULES) for l in desk), "the platform's pages must keep their framing headers")
+    check(not any(frames(l) for l in fe), "the frontend still relaxes framing for every response")
+    check(all(sum(l.lower().startswith(r) for l in aoe) == 1 for r in FRAME_RULES), "aoe's backend must relax framing once")
+    check(not any(frames(l) for l in desk), "the platform's pages must keep their framing headers")
     check("http-request del-header Authorization" in desk, "the platform backend must drop the aoe token")
     servers = [l for l in desk if l.startswith("server ")]
     check(len(servers) == 1 and servers[0].split()[2] == "127.0.0.1:8090", "the platform backend must be 127.0.0.1:8090 only")
+    # The /desktop fallback counts healthy servers: without a health check it never fires.
+    check("option httpchk GET /desk-api/healthz" in desk and "check" in servers[0].split()[3:],
+          "the platform backend must be health-checked")
     check("desktop.html" not in text, "a rule still serves the old static desktop page")
     return sec
 
@@ -129,7 +151,7 @@ if "\nbackend desk_platform\n" not in s:
 live = verify(s)
 
 # Test instance: the live global section's privilege drop, then everything from defaults on.
-drop = [l for l in live.get("global", []) if l.split()[0] in ("user", "group")]
+drop = [l for l in live.get("global", []) if l.split()[0] in ("user", "group", "uid", "gid")]
 t = "global\n    log stdout format raw local0\n" + "".join(f"    {l}\n" for l in drop) + s[s.index("\ndefaults"):]
 t = re.sub(r"(?m)^\s*errorfile .*\n", "", t)
 t, n = re.subn(r"(?m)^(\s*user \S+ password )\S+", lambda m: m.group(1) + test_hash, t)
@@ -145,8 +167,8 @@ t = t.replace("/etc/haproxy/aoe/login.html", str(here.parent / "web" / "login.ht
 # Its own session: cookies are not port-scoped, so the test instance must neither accept the
 # live cookie nor hand out the live secret.
 secret = secrets.token_hex(24)
-(out / "test-session.map").write_text(f"{secret} 1\n")
-(out / "test-cookie.map").write_text(f"aoe_test_sess {secret}\n")
+test_maps = {out.resolve() / "test-session.map": f"{secret} 1\n",
+             out.resolve() / "test-cookie.map": f"aoe_test_sess {secret}\n"}
 t = t.replace("aoe_sess", "aoe_test_sess")
 t = t.replace("/etc/haproxy/aoe/session.map", str(out.resolve() / "test-session.map"))
 t = t.replace("/etc/haproxy/aoe/cookie.map", str(out.resolve() / "test-cookie.map"))
@@ -160,7 +182,14 @@ check(binds and all(l.startswith("bind 127.0.0.1:18443 ") for l in binds), "the 
 check(any(h.startswith("userlist ") for h in test), "the test instance lost its userlist")
 check("aoe_sess" not in t.replace("aoe_test_sess", "") and "/etc/haproxy/aoe/session.map" not in t,
       "the test instance still uses the live session")
+# Only its own session maps, and the aoe token map the dashboard needs.
+maps = set(re.findall(r"[^\s,()]+\.map\b", t))
+allowed = {str(p) for p in test_maps} | {"/etc/haproxy/aoe/bootstrap.map"}
+check(maps <= allowed, f"the test instance references other maps: {sorted(maps - allowed)}")
 
-(out / "haproxy.cfg.candidate").write_text(s)
-(out / "haproxy.cfg.test").write_text(t)
+# Everything checked: write.
+for path, text in test_maps.items():
+    write_private(path, text)
+write_private(out / "haproxy.cfg.candidate", s)
+write_private(out / "haproxy.cfg.test", t)
 print("wrote", out / "haproxy.cfg.candidate", "and", out / "haproxy.cfg.test")

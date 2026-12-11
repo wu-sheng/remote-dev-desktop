@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -60,9 +61,10 @@ type codexRate struct {
 	PlanType string `json:"plan_type"`
 }
 
-// meaningful tells whether a snapshot says anything: a window, a credit balance or a plan.
+// meaningful tells whether a snapshot says anything quota() would show: a window, a credit
+// balance or a plan.
 func (r *codexRate) meaningful() bool {
-	return r != nil && (r.Primary != nil || r.Secondary != nil || r.Credits != nil || r.PlanType != "")
+	return r != nil && (r.Primary != nil || r.Secondary != nil || (r.Credits != nil && r.Credits.HasCredits) || r.PlanType != "")
 }
 
 type codexLine struct {
@@ -97,12 +99,14 @@ func newCodexSource(dir string) *codexSource {
 
 func (s *codexSource) scan(now time.Time) {
 	s.now = now
-	for path := range s.files {
-		if gone(path, now) {
-			s.forget(path, s.files[path])
+	removed := map[string]bool{}
+	for path, f := range s.files {
+		if gone(path, f.tail.inode, now) {
+			removed[path] = true
 			delete(s.files, path)
 		}
 	}
+	s.seen.forgetFiles(removed)
 	s.seen.expire(now)
 	_ = filepath.WalkDir(filepath.Join(s.dir, "sessions"), func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".jsonl") {
@@ -130,8 +134,9 @@ func (s *codexSource) scan(now time.Time) {
 	}
 }
 
+// forget drops what a file contributed, before it is re-read.
 func (s *codexSource) forget(path string, f *codexFile) {
-	s.seen.forgetFile(path)
+	s.seen.forgetFiles(map[string]bool{path: true})
 	*f = codexFile{tail: f.tail, b: buckets{}}
 }
 
@@ -184,13 +189,24 @@ func (s *codexSource) line(path string, f *codexFile, line []byte) {
 	if l.Timestamp.After(f.last) {
 		f.last = l.Timestamp
 	}
-	if inWindow(l.Timestamp, s.now) {
+	if !expired(l.Timestamp, s.now) {
 		session := f.session
 		if session == "" {
-			session = path
+			session = codexThreadFromName(path)
 		}
 		f.recent = append(f.recent, recentEvent{at: l.Timestamp, session: session, cwd: f.cwd, via: f.via, model: f.model, effort: f.effort, t: t})
 	}
+}
+
+var rolloutNameRe = regexp.MustCompile(`([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$`)
+
+// codexThreadFromName is the thread id in a rollout's file name (rollout-<time>-<id>.jsonl),
+// for a rollout whose session_meta header could not be read.
+func codexThreadFromName(path string) string {
+	if m := rolloutNameRe.FindStringSubmatch(path); m != nil {
+		return m[1]
+	}
+	return path
 }
 
 // codexVia names what started a Codex session: "codex", "codex exec", "codex exec review".

@@ -2,3 +2,4 @@
 /build/
 haproxy/build/
 *.testpass
+__pycache__/

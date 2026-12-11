@@ -230,7 +230,7 @@ claude-company = "~/.claude-company"
 	noBins(t)
 	t.Setenv("CODEX_HOME", "")
 	var ids []string
-	for _, s := range discoverAccounts(home, cfg) {
+	for _, s := range specsOf(t, home, cfg) {
 		ids = append(ids, s.id+":"+s.agent)
 	}
 	if got := strings.Join(ids, ","); got != "claude:claude,claude-company:claude,codex:codex,kiro:kiro" {

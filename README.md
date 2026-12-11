@@ -149,18 +149,22 @@ throwaway test instance, try the test instance, then check and install the candi
 build directory is private: its files hold the password hash and session secrets.
 
 ```sh
-(umask 077; mkdir -p haproxy/build && openssl rand -hex 12 > haproxy/build/.testpass)
+(umask 077; mkdir -p haproxy/build && chmod 700 haproxy/build &&
+  openssl rand -hex 12 > haproxy/build/.testpass && chmod 600 haproxy/build/.testpass)
 hash=$(openssl passwd -6 -stdin < haproxy/build/.testpass)       # throwaway test password
 sudo cat /etc/haproxy/haproxy.cfg | python3 -I haproxy/build-configs.py haproxy/build "$hash"
 sudo haproxy -f haproxy/build/haproxy.cfg.test -db               # https://<domain>:18443
-sudo haproxy -c -f haproxy/build/haproxy.cfg.candidate           # check before installing
-sudo cp -p /etc/haproxy/haproxy.cfg /etc/haproxy/haproxy.cfg.bak-$(date +%Y%m%d%H%M%S)
-sudo install -m 600 haproxy/build/haproxy.cfg.candidate /etc/haproxy/haproxy.cfg
-sudo systemctl reload haproxy
+
+# Install only if the candidate passes HAProxy's own check.
+sudo haproxy -c -f haproxy/build/haproxy.cfg.candidate &&
+  sudo cp -p /etc/haproxy/haproxy.cfg /etc/haproxy/haproxy.cfg.bak-$(date +%Y%m%d%H%M%S) &&
+  sudo install -m 600 -o root -g root haproxy/build/haproxy.cfg.candidate /etc/haproxy/haproxy.cfg &&
+  sudo systemctl reload haproxy
 ```
 
-The builder checks both results rule by rule (routing, the platform backend, framing headers,
-the test listener) and refuses to write a config that fails. It is idempotent: running it on
+The builder checks both results rule by rule (routing, the platform backend and its health
+check, framing headers, the test listener and the maps it reads) and writes nothing unless both
+pass. It is idempotent: running it on
 its own output changes nothing. The test instance listens on loopback only and has its own
 session cookie (`aoe_test_sess`) and secret, so it neither accepts nor hands out the live
 session; it still proxies to the real aoe and desktop-server.

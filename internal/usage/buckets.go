@@ -29,12 +29,12 @@ func (b buckets) add(at time.Time, model string, t Totals) {
 	cur.add(t)
 }
 
-// prune drops hours that ended before the retention period; an hour that straddles its
-// start still counts in the 30-day window.
+// prune drops hours before the retention start; the hour that straddles the 30-day
+// cutoff is kept, as everywhere else (see retentionStart).
 func (b buckets) prune(now time.Time) {
-	cut := now.Add(-retention).Unix()
+	cut := retentionStart(now).Unix()
 	for h := range b {
-		if h+3600 <= cut {
+		if h < cut {
 			delete(b, h)
 		}
 	}

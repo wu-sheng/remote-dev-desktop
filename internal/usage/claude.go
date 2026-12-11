@@ -65,12 +65,14 @@ var (
 
 func (s *claudeSource) scan(now time.Time) {
 	s.now = now
-	for path := range s.files {
-		if gone(path, now) {
-			s.forget(path, s.files[path])
+	removed := map[string]bool{}
+	for path, f := range s.files {
+		if gone(path, f.tail.inode, now) {
+			removed[path] = true
 			delete(s.files, path)
 		}
 	}
+	s.seen.forgetFiles(removed)
 	s.seen.expire(now)
 	_ = filepath.WalkDir(filepath.Join(s.dir, "projects"), func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".jsonl") {
@@ -98,9 +100,9 @@ func (s *claudeSource) scan(now time.Time) {
 	}
 }
 
-// forget drops what a file contributed, before it is re-read or after it is gone.
+// forget drops what a file contributed, before it is re-read.
 func (s *claudeSource) forget(path string, f *claudeFile) {
-	s.seen.forgetFile(path)
+	s.seen.forgetFiles(map[string]bool{path: true})
 	f.b, f.last, f.recent = buckets{}, time.Time{}, nil
 }
 
@@ -124,11 +126,11 @@ func (s *claudeSource) line(path string, f *claudeFile, line []byte) {
 	if key == "" {
 		key = l.RequestID
 	}
-	owner := f
+	owner, session := f, ""
 	if key != "" {
 		prev := s.seen[key]
 		if prev == nil {
-			s.seen[key] = &seenEntry{file: path, at: l.Timestamp, t: t}
+			s.seen[key] = &seenEntry{file: path, session: claudeSession(&l, path), at: l.Timestamp, t: t}
 		} else {
 			// Count only what this line adds over the copy already counted.
 			d := Totals{
@@ -145,11 +147,13 @@ func (s *claudeSource) line(path string, f *claudeFile, line []byte) {
 				Reasoning: max(t.Reasoning, prev.t.Reasoning), Requests: 1,
 			}
 			t = d
-			// The tokens belong to the file that first had the message.
+			// A copy that grows a message counted elsewhere corrects that file's tokens and
+			// the session that made the request.
 			if prev.file != path {
 				if owner = s.files[prev.file]; owner == nil {
 					owner = f
 				}
+				session = prev.session
 			}
 		}
 	}
@@ -157,18 +161,25 @@ func (s *claudeSource) line(path string, f *claudeFile, line []byte) {
 	if l.Timestamp.After(f.last) {
 		f.last = l.Timestamp
 	}
-	// The use belongs to the session writing it now.
-	s.noteRecent(path, f, &l, t)
+	s.noteRecent(path, f, &l, t, session)
+}
+
+// claudeSession is the session a transcript line belongs to; a subagent's lines carry their
+// parent's id.
+func claudeSession(l *claudeLine, path string) string {
+	if l.SessionID != "" {
+		return l.SessionID
+	}
+	return strings.TrimSuffix(filepath.Base(path), ".jsonl")
 }
 
 // noteRecent keeps a use inside the active window, for "which sessions use this account".
-func (s *claudeSource) noteRecent(path string, f *claudeFile, l *claudeLine, t Totals) {
-	if !inWindow(l.Timestamp, s.now) {
+func (s *claudeSource) noteRecent(path string, f *claudeFile, l *claudeLine, t Totals, session string) {
+	if expired(l.Timestamp, s.now) {
 		return
 	}
-	session := l.SessionID
 	if session == "" {
-		session = strings.TrimSuffix(filepath.Base(path), ".jsonl")
+		session = claudeSession(l, path)
 	}
 	f.recent = append(f.recent, recentEvent{at: l.Timestamp, session: session, cwd: l.CWD, via: claudeVia(l.Entrypoint),
 		model: l.Message.Model, effort: l.Effort, t: t})
@@ -200,6 +211,7 @@ func (s *claudeSource) recent(now time.Time) []recentEvent {
 // whole, but only these fields are decoded; tokens are never decoded, kept or sent.
 type claudeAccountInfo struct {
 	Plan, Tier, Org string
+	Login           string // account and organization ids: tells one login from another
 }
 
 func readClaudeAccount(dir string, isDefault bool) claudeAccountInfo {
@@ -216,12 +228,17 @@ func readClaudeAccount(dir string, isDefault bool) claudeAccountInfo {
 	cfg := claudeConfigFile(dir, isDefault)
 	var acct struct {
 		OAuthAccount struct {
+			AccountUUID      string `json:"accountUuid"`
+			OrganizationUUID string `json:"organizationUuid"`
 			OrganizationName string `json:"organizationName"`
 			PlanDisplayName  string `json:"planDisplayName"`
 		} `json:"oauthAccount"`
 	}
 	if b, err := os.ReadFile(cfg); err == nil && json.Unmarshal(b, &acct) == nil {
 		info.Org = acct.OAuthAccount.OrganizationName
+		if acct.OAuthAccount.AccountUUID != "" {
+			info.Login = acct.OAuthAccount.AccountUUID + "/" + acct.OAuthAccount.OrganizationUUID
+		}
 		if acct.OAuthAccount.PlanDisplayName != "" {
 			info.Plan = acct.OAuthAccount.PlanDisplayName
 		}

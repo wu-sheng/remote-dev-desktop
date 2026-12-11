@@ -176,6 +176,7 @@ func TestQuotaKeepsGoodNumbersThroughRepeatedFailures(t *testing.T) {
 func TestNewPublishesAccountsAndPicksUpNewOnes(t *testing.T) {
 	home := t.TempDir()
 	noBins(t)
+	t.Setenv("CODEX_HOME", "")
 	if err := os.MkdirAll(filepath.Join(home, ".kiro"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -203,7 +204,11 @@ func TestNewPublishesAccountsAndPicksUpNewOnes(t *testing.T) {
 func TestReadTOMLStringsCommentsAndLiterals(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "c.toml")
 	write(t, path, "[session.agent_config_dir] # per-tool logins\nwork = '~/.claude-work' # literal\n\"quoted\" = \"a\\tb\"\n")
-	got := readTOMLStrings(path)["session.agent_config_dir"]
+	tables, err := readTOMLStrings(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := tables["session.agent_config_dir"]
 	if got["work"] != "~/.claude-work" || got["quoted"] != "a\tb" {
 		t.Fatalf("table = %#v", got)
 	}
@@ -227,7 +232,7 @@ claude = "~/.claude"
 alt = "alt"
 `)
 	var got []string
-	for _, s := range discoverAccounts(home, cfg) {
+	for _, s := range specsOf(t, home, cfg) {
 		got = append(got, s.id+"="+s.dir)
 	}
 	want := "claude=" + filepath.Join(home, ".claude") + ",alt=" + filepath.Join(home, "alt")
@@ -236,7 +241,7 @@ alt = "alt"
 	}
 	write(t, cfg, "[session.agent_detect_as]\nclaude = \"claude\"\n[session.agent_config_dir]\nclaude = \"~/other\"\n")
 	got = nil
-	for _, s := range discoverAccounts(home, cfg) {
+	for _, s := range specsOf(t, home, cfg) {
 		got = append(got, s.id)
 	}
 	if strings.Join(got, ",") != "claude,claude:other" {
@@ -248,6 +253,16 @@ func TestParseResetTextUnknownZone(t *testing.T) {
 	if parseResetText("Dec 14, 10am (Mars/Olympus_Mons)", now) != nil {
 		t.Fatal("an unknown zone should give no computed time")
 	}
+}
+
+// specsOf discovers the accounts and fails the test on a config error.
+func specsOf(t *testing.T, home, cfg string) []accountSpec {
+	t.Helper()
+	specs, err := discoverAccounts(home, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return specs
 }
 
 // noBins hides the CLIs installed on this machine from account discovery.

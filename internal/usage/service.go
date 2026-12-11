@@ -31,6 +31,7 @@ type Options struct {
 // everything the HTTP handlers and the quota goroutines touch is guarded by mu.
 type Service struct {
 	opt Options
+	aoe aoeIndex // read by the scan loop only
 
 	mu       sync.RWMutex
 	accounts []*account
@@ -49,7 +50,8 @@ type account struct {
 	codex *codexSource                     // Codex: quota comes from its logs
 	fetch func(ctx context.Context) *Quota // quota from a CLI, if the agent has one
 	note  string                           // shown when there is no quota source
-	meta  string                           // Claude: what the label was read from, to notice a new login
+	meta  string                           // Claude: stamps of the login files last read
+	login string                           // Claude: which login the directory holds
 
 	// Guarded by Service.mu.
 	info      Account
@@ -59,6 +61,7 @@ type account struct {
 	quotaErr  string // why the latest attempt failed, if it did
 	nextQuota time.Time
 	fetching  bool
+	gen       int // bumped when the login changes; a fetch for an older login is dropped
 }
 
 // New discovers the agent accounts on this machine and publishes them, with their limits
@@ -71,7 +74,11 @@ func New(opt Options) *Service {
 		opt.Logger = slog.Default()
 	}
 	s := &Service{opt: opt}
-	for _, spec := range discoverAccounts(opt.Home, opt.AOEConfig) {
+	specs, err := discoverAccounts(opt.Home, opt.AOEConfig)
+	if err != nil {
+		opt.Logger.Warn("aoe config unreadable; only default logins for now", "error", err)
+	}
+	for _, spec := range specs {
 		a := s.newAccount(spec)
 		s.refreshMeta(a)
 		s.accounts = append(s.accounts, a)
@@ -135,6 +142,14 @@ func (s *Service) refreshMeta(a *account) {
 	}
 	s.mu.Lock()
 	a.info.Label, a.info.Detail = label, detail
+	if a.login != "" && info.Login != "" && info.Login != a.login {
+		// Another login in the same directory: the old login's limits no longer apply.
+		a.quota, a.quotaErr, a.nextQuota = nil, "", time.Time{}
+		a.gen++
+	}
+	if info.Login != "" {
+		a.login = info.Login
+	}
 	s.mu.Unlock()
 }
 
@@ -170,7 +185,15 @@ func (s *Service) Run(ctx context.Context) {
 // reconcile follows aoe's registered accounts: new ones are added, removed ones dropped,
 // and unchanged ones keep what their sources have read.
 func (s *Service) reconcile() {
-	specs := discoverAccounts(s.opt.Home, s.opt.AOEConfig)
+	specs, err := discoverAccounts(s.opt.Home, s.opt.AOEConfig)
+	if err != nil {
+		// A failed read is not a config without registrations: keep the accounts as they are.
+		s.opt.Logger.Warn("aoe config unreadable; accounts unchanged", "error", err)
+		for _, a := range s.accounts {
+			s.refreshMeta(a)
+		}
+		return
+	}
 	old := map[string]*account{}
 	for _, a := range s.accounts {
 		old[a.spec.id] = a
@@ -199,7 +222,7 @@ func (s *Service) reconcile() {
 func (s *Service) scan() {
 	start := s.opt.Now()
 	s.reconcile()
-	sessions := readAOESessions(s.opt.AOEConfig)
+	sessions := s.aoe.read(s.opt.AOEConfig)
 	type result struct {
 		u   *Usage
 		act *Active
@@ -243,6 +266,7 @@ func (s *Service) startQuotas(ctx context.Context) {
 			continue
 		}
 		a.fetching = true
+		gen := a.gen
 		go func(a *account) {
 			cctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 			q := a.fetch(cctx)
@@ -253,12 +277,16 @@ func (s *Service) startQuotas(ctx context.Context) {
 			s.mu.Lock()
 			defer s.mu.Unlock()
 			a.fetching = false
+			if a.gen != gen {
+				return // fetched for a login that has since been replaced
+			}
 			next := s.opt.QuotaEvery
 			if q.Error != "" {
-				// Keep the last good numbers, however many attempts fail; show the error beside them.
+				// Keep the last good numbers, however many attempts fail, with the latest error
+				// beside them; with none, show the latest failed attempt itself.
 				next = min(next, 5*time.Minute)
 				a.quotaErr = q.Error
-				if a.quota == nil {
+				if a.quota == nil || a.quota.Error != "" {
 					a.quota = q
 				}
 			} else {

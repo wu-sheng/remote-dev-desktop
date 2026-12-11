@@ -16,8 +16,8 @@ const sigLen = 64
 
 // tailFile reads an append-only JSONL file incrementally: each call hands the complete
 // lines added since the previous call to fn. It reports reset=true when the file shrank,
-// was replaced, or no longer holds the bytes it had before the cursor; the caller must then
-// drop what it derived from the old content.
+// was replaced, no longer holds the bytes it had before the cursor, or changed without
+// growing; the caller must then drop what it derived from the old content.
 type tailFile struct {
 	path    string
 	offset  int64
@@ -39,7 +39,8 @@ func (t *tailFile) read(fn func(line []byte)) (reset bool, err error) {
 		return false, err
 	}
 	ino := inodeOf(st)
-	if st.Size() < t.offset || (t.inode != 0 && ino != t.inode) || !t.continues(f) {
+	rewritten := st.Size() == t.offset && !t.modTime.IsZero() && !st.ModTime().Equal(t.modTime)
+	if st.Size() < t.offset || (t.inode != 0 && ino != t.inode) || rewritten || !t.continues(f) {
 		t.offset, t.sig, t.partial, t.skip, reset = 0, nil, nil, false, true
 	}
 	t.inode = ino
@@ -88,7 +89,11 @@ func (t *tailFile) read(fn func(line []byte)) (reset bool, err error) {
 			return reset, rerr
 		}
 	}
-	t.modTime = st.ModTime()
+	// The time after reading: data appended while reading is then never mistaken for a
+	// rewrite next time.
+	if after, err := f.Stat(); err == nil {
+		t.modTime = after.ModTime()
+	}
 	return reset, nil
 }
 

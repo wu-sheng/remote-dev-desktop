@@ -122,7 +122,9 @@ a.sname:hover{color:var(--accent)}
   var start = safe(dec(location.hash.slice(1)));
   frame.src = start;
   unframe.href = start;
-  var last = "/"; // the dashboard path last mirrored into the address bar
+  // The dashboard path last mirrored into the address bar; until the frame reports its own,
+  // the one asked for, so a sign-in prompt before the frame loads comes back to it.
+  var last = (function (u) { return u.pathname + u.search + u.hash; })(new URL(start));
   // Keep the address bar and title in step with the dashboard, so a reload returns to the same page.
   setInterval(function () {
     try {
@@ -291,9 +293,10 @@ a.sname:hover{color:var(--accent)}
       fetch("/desk-api/usage/refresh", { method: "POST", credentials: "same-origin" })
         .then(function (r) {
           if (r.status === 401) return signedOut();
+          if (!r.ok) throw new Error("HTTP " + r.status);
           setTimeout(load, 8000); setTimeout(load, 25000);
         })
-        .catch(function () { btn.disabled = false; btn.textContent = "Refresh limits"; });
+        .catch(function () { btn.disabled = false; btn.textContent = "Refresh failed · retry"; });
     };
     head.appendChild(btn);
     panel.appendChild(head);

@@ -86,7 +86,7 @@ func (s *kiroSource) scan(now time.Time) {
 			if t.EndTimestamp.After(f.last) {
 				f.last = t.EndTimestamp
 			}
-			if inWindow(t.EndTimestamp, now) {
+			if !expired(t.EndTimestamp, now) {
 				session := sess.SessionID
 				if session == "" {
 					session = strings.TrimSuffix(filepath.Base(path), ".json")
