@@ -38,10 +38,28 @@ const mcpLatest = "2025-06-18"
 const toolName = "code_view_link"
 
 var toolDescription = "Get a link to read code in the remote development desktop's code view: a complete https URL " +
-	"for a worktree or project directory, optionally at a file and line. Post the URL in your reply so the user can " +
-	"open it. The view is read-only and shows the files as they are on disk now, uncommitted and new files included. " +
-	"Each worktree has its own stable link; a directory inside a worktree resolves to the worktree. Linking a worktree " +
-	"other than this session's own directory also lists it with the session in the desktop."
+	"for a worktree or project directory, optionally at a file and line. The view is read-only and shows the files as " +
+	"they are on disk now, uncommitted and new files included. Each worktree has its own stable link; a directory " +
+	"inside a worktree resolves to the worktree. " +
+	"Call it without waiting to be asked whenever you begin work in, switch to, or report progress on a checkout other " +
+	"than the directory this session was launched in, such as a Git worktree you created or another clone. Set root to " +
+	"the root of the working tree you are actually using: for a linked Git worktree, the worktree's own directory (what " +
+	"`git rev-parse --show-toplevel` prints inside it), not the main repository's top level or the launch directory. " +
+	"The call lists that checkout with this session in the desktop's File Workspaces menu, which otherwise shows only " +
+	"the launch directory. Link only checkouts you work in; do not search for others. When you report on the checkout, " +
+	"include the URL this call returned. Calling again for the same checkout returns the same link. When the user asks " +
+	"for a link to code, post the URL in your reply."
+
+// mcpInstructions is what initialize tells the agent about the server as a whole.
+var mcpInstructions = "This server links code on this machine to the remote development desktop's code view. " +
+	"Whenever you begin work in, switch to, or report progress on a checkout other than the directory this session " +
+	"was launched in (such as a Git worktree you created, or another clone), call " + toolName + " with root set to " +
+	"that checkout's root, without waiting to be asked. Use the working tree you are actually using: for a linked Git " +
+	"worktree, the worktree's own directory (what `git rev-parse --show-toplevel` prints inside it), not the main " +
+	"repository's top level or the launch directory. Until you do, the desktop lists only the launch directory for this " +
+	"session. Link only checkouts you work in; do not search for others. When you report on the checkout, include the " +
+	"URL the call returned. Also use " + toolName + " to give the user a link to code (a worktree, a file, a line) " +
+	"and post the link it returns."
 
 var toolSchema = map[string]any{
 	"type": "object",
@@ -181,8 +199,7 @@ func (s *mcpServer) handle(raw []byte) *rpcResponse {
 			"protocolVersion": version,
 			"capabilities":    map[string]any{"tools": map[string]any{"listChanged": false}},
 			"serverInfo":      map[string]any{"name": "desktop-code-view", "title": "Remote development desktop code view", "version": s.version},
-			"instructions": "Use " + toolName + " to give the user a link to code on this machine (a worktree, a file, a line) " +
-				"and post the link it returns.",
+			"instructions":    mcpInstructions,
 		}
 	case "ping":
 		reply.Result = map[string]any{}
