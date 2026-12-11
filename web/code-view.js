@@ -67,17 +67,44 @@
     });
   }
 
-  // Remember the root in this browser's recent code list (the desktop's "Recent code" menu):
-  // one entry per root, the most recently opened first, at the file and line last shown.
+  // Remember what is shown in this browser's recent code (the desktop's File Workspaces Recent):
+  // one entry per root and file (file "" for the root at no file), at the line last shown, the
+  // newest first; no root-only entry once the root has files; at most RECENT_PER_ROOT entries
+  // per root and RECENT_MAX in all. The desktop keeps the list by the same rules
+  // (desktop-workspaces.js, addRecent; testdata/ checks they agree). Pages from before kept one
+  // entry per root, and other pages on this site can write the storage: entries are checked.
+  var RECENT_MAX = 30, RECENT_PER_ROOT = 5, ROOT_ID = /^[a-z2-7]{16}$/;
+  function recentEntry(x) {
+    if (!x || typeof x !== "object" || typeof x.id !== "string" || !ROOT_ID.test(x.id)) return null;
+    var file = typeof x.file === "string" ? x.file.replace(/^\/+|\/+$/g, "") : "", at = +x.at;
+    if (file.length > 4096) return null;
+    return { id: x.id, name: typeof x.name === "string" && x.name ? x.name : x.id,
+      branch: typeof x.branch === "string" ? x.branch : "", file: file,
+      line: file && x.line > 0 ? Math.floor(x.line) : 0, at: at > 0 && at < 8.64e15 ? at : 0 };
+  }
+  function cleanRecent(list) {
+    var all = [], hasFiles = {}, seen = {}, per = {}, out = [];
+    list.forEach(function (x, i) { var e = recentEntry(x); if (e) all.push({ e: e, i: i }); });
+    all.sort(function (a, b) { return b.e.at - a.e.at || a.i - b.i; });
+    all.forEach(function (p) { if (p.e.file) hasFiles[p.e.id] = true; });
+    all.forEach(function (p) {
+      var e = p.e, key = e.id + "\n" + e.file, n = per[e.id] || 0;
+      if (seen[key] || (!e.file && hasFiles[e.id]) || n >= RECENT_PER_ROOT || out.length >= RECENT_MAX) return;
+      seen[key] = true;
+      per[e.id] = n + 1;
+      out.push(e);
+    });
+    return out;
+  }
   function remember() {
     if (!info) return;
     try {
       var list = JSON.parse(localStorage.getItem(RECENT) || "[]");
       if (!Array.isArray(list)) list = [];
-      list = list.filter(function (x) { return x && x.id !== id; });
-      list.unshift({ id: id, name: info.name, branch: info.branch || "", file: cur, line: cur ? sel : 0, at: Date.now() });
-      localStorage.setItem(RECENT, JSON.stringify(list.slice(0, 12)));
-    } catch (e) {}
+      var e = recentEntry({ id: id, name: info.name, branch: info.branch || "", file: cur, line: cur ? sel : 0, at: Date.now() });
+      list = [e].concat(list.filter(function (y) { return !(y && y.id === e.id && (y.file || "") === e.file); }));
+      localStorage.setItem(RECENT, JSON.stringify(cleanRecent(list)));
+    } catch (err) {}
   }
 
   function setTitle() {

@@ -64,16 +64,29 @@ func (s *service) rootFor(dir, session string) (rootEntry, error) {
 }
 
 type rootInfo struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Branch  string `json:"branch,omitempty"`
-	Git     bool   `json:"git,omitempty"`
-	Primary bool   `json:"primary,omitempty"`
-	Href    string `json:"href"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// Path is the root's absolute directory, for the desktop's File Workspaces menu to show.
+	// Only a session's root list carries it; the root call the code view page makes, and every
+	// link, name the root by id alone.
+	Path     string `json:"path,omitempty"`
+	Branch   string `json:"branch,omitempty"`
+	Detached bool   `json:"detached,omitempty"` // Branch is the short commit id of a detached HEAD
+	Git      bool   `json:"git,omitempty"`
+	Primary  bool   `json:"primary,omitempty"`
+	Href     string `json:"href"`
 }
 
 func infoOf(e rootEntry) rootInfo {
-	return rootInfo{ID: e.ID, Name: filepath.Base(e.Path), Branch: branch(e.Path), Git: e.Git != nil, Href: "/code-view/" + e.ID}
+	head, detached := gitHead(e.Path)
+	return rootInfo{ID: e.ID, Name: filepath.Base(e.Path), Branch: head, Detached: detached, Git: e.Git != nil, Href: "/code-view/" + e.ID}
+}
+
+// sessionInfoOf is a root as a session's root list shows it: with its directory.
+func sessionInfoOf(e rootEntry) rootInfo {
+	info := infoOf(e)
+	info.Path = e.Path
+	return info
 }
 
 type sessionView struct {
@@ -102,7 +115,8 @@ func unavailable(err error, several bool) string {
 }
 
 // sessionRoots lists an aoe session's roots: its own directory first (registered if new),
-// then the roots agents registered for it, those still in place only.
+// then the roots agents registered for it, those still in place only. Each comes with its
+// directory, which the desktop's File Workspaces menu shows.
 func (s *service) sessionRoots(id string) (*sessionView, error) {
 	sess, ok := s.aoe.find(id)
 	if !ok {
@@ -129,7 +143,7 @@ func (s *service) sessionRoots(id string) (*sessionView, error) {
 		if seen[entry.ID] {
 			continue
 		}
-		info := infoOf(entry)
+		info := sessionInfoOf(entry)
 		info.Primary = index == 0
 		v.Roots = append(v.Roots, info)
 		seen[entry.ID] = true
@@ -148,7 +162,7 @@ func (s *service) sessionRoots(id string) (*sessionView, error) {
 		}
 		r.Close()
 		seen[e.ID] = true
-		v.Roots = append(v.Roots, infoOf(e))
+		v.Roots = append(v.Roots, sessionInfoOf(e))
 	}
 	return v, nil
 }

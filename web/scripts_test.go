@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -43,6 +44,31 @@ func TestDesktopCarriesItsScript(t *testing.T) {
 	for _, bad := range []string{"</script", "<!--", ownerMark} {
 		if strings.Contains(low, bad) {
 			t.Errorf("the script has %q, which would break the page around it", bad)
+		}
+	}
+}
+
+// The desktop's code is reached through File Workspaces, a dropdown in the top bar, and
+// through code links in the dashboard: there is no row of worktree links under the top bar.
+func TestDesktopReachesCodeThroughFileWorkspaces(t *testing.T) {
+	page := string(desktopPage)
+	for _, gone := range []string{`id="codes"`, `class="codes"`, ".chip", "renderCodes", "loadSessionCode", "sessionRoots"} {
+		if strings.Contains(page, gone) {
+			t.Errorf("the page still has the worktree link row: %q", gone)
+		}
+	}
+	btn := regexp.MustCompile(`<button [^>]*id="codeBtn"[^>]*>`).FindString(page)
+	for _, attr := range []string{`aria-haspopup="dialog"`, `aria-expanded="false"`, `aria-controls="codepanel"`} {
+		if !strings.Contains(btn, attr) {
+			t.Errorf("the File Workspaces button lacks %s: %s", attr, btn)
+		}
+	}
+	if !strings.Contains(page, `class="chev"`) || !strings.Contains(page, `.btn.dropdown[aria-expanded="true"] .chev`) {
+		t.Error("the File Workspaces button shows no dropdown chevron")
+	}
+	for _, want := range []string{"#codepanel{position:fixed", `id="safeArea"`, "W.placeMenu(", "interceptCodeLinks(", "followSession("} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the page lacks %q", want)
 		}
 	}
 }

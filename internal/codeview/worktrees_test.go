@@ -54,6 +54,13 @@ func TestAoEWorkspaceLinksIdentifyPhysicalWorktrees(t *testing.T) {
 	if primary.ID == secondary.ID || !primary.Primary || secondary.Primary {
 		t.Fatalf("worktree identities: %+v", multi.Roots)
 	}
+	// Each worktree comes with its own directory; the second, added with --detach, says so.
+	if primary.Path != cleanAbs(repo) || secondary.Path != cleanAbs(task) {
+		t.Errorf("paths: %q, %q", primary.Path, secondary.Path)
+	}
+	if primary.Detached || primary.Branch == "" || !secondary.Detached || len(secondary.Branch) != 7 || !secondary.Git {
+		t.Errorf("heads: %+v", multi.Roots)
+	}
 	// A different session and a fresh service (e.g. another MCP process) agree.
 	other := newService(filepath.Join(base, "home"), config, filepath.Join(base, "state"), nil)
 	shared, err := other.sessionRoots("shared")

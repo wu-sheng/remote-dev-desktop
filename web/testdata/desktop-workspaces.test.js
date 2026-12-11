@@ -129,17 +129,226 @@ test("aoe's group path helpers", () => {
   assert.deepEqual(ws.map((w) => [w.id, w.sessions.map((s) => s.id)]), [["/r::f", ["1", "2"]], ["/r::__session__::3", ["3"]]]);
 });
 
+// ---- worktree rows ------------------------------------------------------------------------
+
+const A = "a".repeat(16), B = "b".repeat(16), C = "c".repeat(16), Z = "z".repeat(16);
+
+test("a session's roots are checked, with their kind and absolute path", () => {
+  assert.deepEqual(W.cleanRoots({ roots: [
+    { id: A, name: "api", branch: "main", git: true, primary: true, path: "/src/api", href: "/code-view/" + A, extra: 1 },
+    { id: B, name: "pinned", branch: "1a2b3c4", git: true, detached: true, path: "/src/pinned" },
+    { id: C, name: "notes", detached: true, path: "relative/notes" }, // detached means nothing without Git
+    { id: Z, name: "z", git: "yes", branch: 7, path: 42 },
+    { id: "NOT-AN-ID", name: "x" }, { id: A, name: 3 }, null, "text",
+  ] }), [
+    { id: A, name: "api", branch: "main", git: true, detached: false, primary: true, path: "/src/api" },
+    { id: B, name: "pinned", branch: "1a2b3c4", git: true, detached: true, primary: false, path: "/src/pinned" },
+    { id: C, name: "notes", branch: "", git: false, detached: false, primary: false, path: "" },
+    { id: Z, name: "z", branch: "", git: false, detached: false, primary: false, path: "" },
+  ]);
+  assert.deepEqual(W.cleanRoots(null), []);
+  assert.deepEqual(W.cleanRoots({ roots: "x" }), []);
+});
+
+test("code view links carry the root's id and a path inside it, never its directory", () => {
+  assert.equal(W.codeHref(A), "/code-view/" + A);
+  assert.equal(W.codeHref(A, "a b/c#d?.go", 3), "/code-view/" + A + "?file=a%20b/c%23d%3F.go&line=3");
+  assert.equal(W.codeHref(A, "main.go", 0), "/code-view/" + A + "?file=main.go");
+  assert.equal(W.codeHref(A, "", 9), "/code-view/" + A, "a line needs a file");
+});
+
+test("the recent list keeps one entry per root and file, newest first, also from older pages' lists", () => {
+  // as desktop.html and code-view.js kept it before: one entry per root, any order, and
+  // whatever else other pages on this site wrote
+  const legacy = [
+    { id: A, name: "api", branch: "main", file: "main.go", line: 4, at: 300 },
+    { id: B, name: "web", branch: "", file: "", line: 0, at: 200 },
+    { id: "NOT-AN-ID", name: "x", at: 900 }, null, "text", 42,
+    { id: A, name: "api", file: "/main.go/", line: 9, at: 100 }, // the same file, older
+    { id: B, file: "x".repeat(5000), at: 50 },
+    { id: A, name: "", file: "doc.md", line: "2", at: "250" },
+    { id: C, name: "c", file: "", line: 5, at: 1e20 }, // a line without a file; a time no Date holds
+  ];
+  assert.deepEqual(W.cleanRecent(legacy), [
+    { id: A, name: "api", branch: "main", file: "main.go", line: 4, at: 300 },
+    { id: A, name: A, branch: "", file: "doc.md", line: 2, at: 250 },
+    { id: B, name: "web", branch: "", file: "", line: 0, at: 200 },
+    { id: C, name: "c", branch: "", file: "", line: 0, at: 0 },
+  ]);
+  assert.deepEqual(W.cleanRecent({ not: "a list" }), []);
+
+  // Reopening a file moves it up with its new line, once; the root at no file adds nothing
+  // once it has files; a root with no files yet keeps its root-only entry until it has one.
+  let list = W.addRecent(legacy, { id: A, name: "api", branch: "main", file: "main.go", line: 10 }, 1000);
+  assert.deepEqual(list.map((x) => [x.id, x.file, x.line, x.at]), [[A, "main.go", 10, 1000], [A, "doc.md", 2, 250], [B, "", 0, 200], [C, "", 0, 0]]);
+  assert.deepEqual(W.addRecent(list, { id: A, name: "api", file: "" }, 1100), list);
+  list = W.addRecent(list, { id: B, name: "web", file: "index.html" }, 1200);
+  assert.deepEqual(list.map((x) => [x.id, x.file]), [[B, "index.html"], [A, "main.go"], [A, "doc.md"], [C, ""]]);
+  assert.deepEqual(W.addRecent([], { id: C, name: "c" }, 5), [{ id: C, name: "c", branch: "", file: "", line: 0, at: 5 }]);
+  assert.deepEqual(W.addRecent(list, { id: "bad", name: "x", file: "y" }, 9), list, "a bad id adds nothing");
+
+  // Bounded: per root, and in all.
+  const many = [];
+  for (let i = 0; i < 40; i++) many.push({ id: A, name: "api", file: "f" + i + ".go", at: i + 1 });
+  assert.deepEqual(W.cleanRecent(many).map((x) => x.file), ["f39.go", "f38.go", "f37.go", "f36.go", "f35.go"]);
+  assert.equal(W.RECENT_PER_ROOT, 5);
+  const wide = [], letters = "abcdefghijklmnopqrstuvwxyz234567";
+  for (let i = 0; i < 64; i++) wide.push({ id: letters[i % 32].repeat(16), file: "f" + i, at: i + 1 });
+  const kept = W.cleanRecent(wide);
+  assert.equal(kept.length, W.RECENT_MAX);
+  assert.equal(kept[0].file, "f63");
+  assert.ok(kept.every((x, i) => i === 0 || kept[i - 1].at > x.at), "newest first");
+});
+
+test("the recent list reads and writes this browser's storage, and survives one that fails", () => {
+  const store = new Map(), storage = { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)) };
+  assert.deepEqual(W.readRecent(storage), []);
+  store.set(W.RECENT_KEY, "not json");
+  assert.deepEqual(W.readRecent(storage), []);
+  W.rememberRecent(storage, { id: A, name: "api", branch: "main", file: "a.go", line: 2 }, 10);
+  W.rememberRecent(storage, { id: A, name: "api", branch: "main", file: "b.go", line: 0 }, 20);
+  W.rememberRecent(storage, { id: A, name: "api", branch: "main", file: "a.go", line: 7 }, 30);
+  assert.deepEqual(JSON.parse(store.get(W.RECENT_KEY)).map((x) => [x.file, x.line, x.at]), [["a.go", 7, 30], ["b.go", 0, 20]]);
+  assert.ok(!store.get(W.RECENT_KEY).includes("path"), "no paths are kept");
+  const broken = { getItem() { throw new Error("denied"); }, setItem() { throw new Error("full"); } };
+  assert.deepEqual(W.readRecent(broken), []);
+  assert.doesNotThrow(() => W.rememberRecent(broken, { id: A, name: "api" }, 1));
+  assert.deepEqual(W.readRecent(null), []);
+});
+
+test("Recent groups the listed worktrees' entries by worktree, as their sessions list them now", () => {
+  const roots = new Map([
+    [A, { id: A, name: "api-now", branch: "feat", git: true, detached: false, primary: true, path: "/src/api" }],
+    [B, { id: B, name: "notes", branch: "", git: false, detached: false, primary: false, path: "/notes" }],
+  ]);
+  const groups = W.recentGroups([
+    { id: A, name: "api-then", branch: "old", file: "a.go", line: 3, at: 50 },
+    { id: Z, name: "gone", file: "z.go", at: 100 },
+    { id: B, name: "notes", file: "", at: 40 },
+    { id: A, name: "api-then", file: "b.go", at: 30 },
+    { id: A, name: "api-then", file: "", at: 60 },
+  ], roots);
+  const root = (x, at) => ({ id: x.id, name: x.name, branch: x.branch, git: x.git, detached: x.detached, path: x.path, file: "", line: 0, at });
+  const file = (x, f, line, at) => Object.assign(root(x, at), { file: f, line });
+  assert.deepEqual(groups, [
+    { root: root(roots.get(A), 0), files: [file(roots.get(A), "a.go", 3, 50), file(roots.get(A), "b.go", 0, 30)] },
+    { root: root(roots.get(B), 40), files: [] },
+  ]);
+  assert.deepEqual(W.recentGroups([{ id: Z, file: "z.go", at: 1 }], roots), []);
+});
+
+test("a worktree row shows its kind, name, branch and full path, and no id", () => {
+  const doc = new Window({ origin: ORIGIN }).document;
+  const row = (x, when) => W.rootRow(doc, doc.createElement("a"), x, when);
+
+  const git = row({ id: A, name: "feat-x", branch: "feat/x", git: true, path: "/home/u/src/api/.worktrees/feat-x" });
+  const icon = git.children[0];
+  assert.equal(icon.localName, "svg");
+  assert.equal(icon.getAttribute("role"), "img");
+  assert.equal(icon.getAttribute("aria-label"), "Git worktree");
+  assert.equal(icon.querySelector("title").textContent, "Git worktree", "named on hover too");
+  assert.ok(icon.classList.contains("ricon") && icon.classList.contains("git"));
+  assert.equal(git.querySelector(".cname").textContent, "feat-x");
+  assert.equal(git.querySelector(".br").textContent, "feat/x");
+  assert.equal(git.querySelector(".br").title, "Branch feat/x");
+  assert.equal(git.querySelector(".cpath").textContent, "/home/u/src/api/.worktrees/feat-x", "the full path, as is");
+  assert.equal(git.querySelector(".cpath").querySelectorAll("wbr").length, 5, "it may wrap after each slash");
+  assert.equal(git.querySelector(".when"), null);
+  assert.ok(!git.textContent.includes(A) && !/[{}]/.test(git.textContent));
+
+  const det = row({ id: B, name: "pinned", branch: "1a2b3c4", git: true, detached: true, path: "/w/pinned" }, "2 min ago");
+  assert.equal(det.children[0].getAttribute("aria-label"), "Git worktree, detached HEAD");
+  assert.ok(det.children[0].classList.contains("detached"));
+  assert.equal(det.querySelector(".br").textContent, "detached at 1a2b3c4");
+  assert.equal(det.querySelector(".when").textContent, "2 min ago");
+
+  const dir = row({ id: C, name: "notes", branch: "", git: false, detached: true, path: "" });
+  assert.equal(dir.children[0].getAttribute("aria-label"), "Directory, not Git");
+  assert.ok(dir.children[0].classList.contains("dir"));
+  assert.equal(dir.querySelector(".br"), null);
+  assert.equal(dir.querySelector(".cpath"), null, "no path, no path line");
+  assert.equal(W.rootKind({ git: true }), "Git worktree");
+  // The three kinds draw three different shapes.
+  const shapes = [git, det, dir].map((a) => a.children[0].querySelector("path").getAttribute("d"));
+  assert.equal(new Set(shapes).size, 3);
+});
+
+test("a Recent file row shows the file in its worktree, at its line", () => {
+  const doc = new Window({ origin: ORIGIN }).document;
+  const a = W.fileRow(doc, doc.createElement("a"), { id: A, name: "api", file: "pkg/sub/y.go", line: 7 }, "2 min ago");
+  assert.equal(a.querySelector(".fdir").textContent, "pkg/sub/");
+  assert.equal(a.querySelector(".fbase").textContent, "y.go");
+  assert.equal(a.querySelector(".fline").textContent, ":7");
+  assert.equal(a.querySelector(".when").textContent, "2 min ago");
+  const top = W.fileRow(doc, doc.createElement("a"), { id: A, name: "api", file: "main.go", line: 0 }, "");
+  assert.equal(top.textContent, "main.go");
+  assert.equal(top.querySelector(".fdir"), null);
+  assert.ok(!a.textContent.includes(A));
+});
+
+// ---- where the menu opens -----------------------------------------------------------------
+
+test("File Workspaces opens under its control, left edges aligned when it fits", () => {
+  const view = { width: 1440, height: 900, insets: {} };
+  assert.deepEqual(W.placeMenu({ left: 300, bottom: 40 }, view, { maxWidth: 880 }), { left: 300, top: 46, width: 880, maxHeight: 846 });
+  // Near the right edge it moves left until it fits.
+  const right = W.placeMenu({ left: 1200, bottom: 40 }, view, { maxWidth: 880 });
+  assert.deepEqual(right, { left: 552, top: 46, width: 880, maxHeight: 846 });
+  // A control partly off the left edge: the menu stays in.
+  assert.equal(W.placeMenu({ left: -20, bottom: 40 }, view, { maxWidth: 880 }).left, 8);
+  // A window narrower than the menu: as wide as the window less its margins.
+  assert.deepEqual(W.placeMenu({ left: 500, bottom: 40 }, { width: 700, height: 500 }, { maxWidth: 880 }), { left: 8, top: 46, width: 684, maxHeight: 446 });
+});
+
+test("on a phone it opens under the Menu button, inside the safe areas, as it turns", () => {
+  // portrait: a notch at the top and a home bar at the bottom
+  const portrait = { width: 390, height: 844, insets: { top: 47, right: 0, bottom: 34, left: 0 } };
+  assert.deepEqual(W.placeMenu({ left: 300, bottom: 84 }, portrait, { maxWidth: 880 }), { left: 8, top: 90, width: 374, maxHeight: 712 });
+  // landscape: the notch on a side
+  const landscape = { width: 844, height: 390, insets: { top: 0, right: 47, bottom: 21, left: 47 } };
+  assert.deepEqual(W.placeMenu({ left: 700, bottom: 44 }, landscape, { maxWidth: 880 }), { left: 55, top: 50, width: 734, maxHeight: 311 });
+  // never above the top inset, never a negative height
+  assert.equal(W.placeMenu({ left: 0, bottom: 0 }, portrait).top, 55);
+  assert.equal(W.placeMenu({ left: 0, bottom: 2000 }, portrait).maxHeight, 0);
+});
+
+test("the menu never reaches past the viewport, so nothing scrolls sideways", () => {
+  for (let width = 240; width <= 2560; width += 37) {
+    for (const inset of [0, 20, 47]) {
+      for (const left of [-50, 0, width / 3, width - 40, width + 10]) {
+        const p = W.placeMenu({ left, bottom: 44 }, { width, height: 800, insets: { left: inset, right: inset } }, { maxWidth: 880 });
+        assert.ok(p.left >= 8 + inset, JSON.stringify([width, inset, left, p]));
+        assert.ok(p.left + p.width <= width - 8 - inset, JSON.stringify([width, inset, left, p]));
+        assert.ok(p.width <= 880 && p.width > 0);
+      }
+    }
+  }
+});
+
 // ---- the File Workspaces menu -------------------------------------------------------------
 
+// The code view's root lists for the fixture's sessions: Git worktrees on a branch, one with a
+// detached HEAD, a directory without Git, and one worktree in two sessions.
+const FEAT_X = { id: "aaaaaaaaaaaaaaaa", name: "feat-x", branch: "feat/x", git: true, primary: true, path: "/home/u/src/api/.worktrees/feat-x" };
 const ROOTS = {
-  a1a1a1a1a1a1a1a1: { roots: [{ id: "aaaaaaaaaaaaaaaa", name: "feat-x", branch: "feat/x", primary: true },
-    { id: "cccccccccccccccc", name: "shared", branch: "main" }] },
-  // one worktree in two sessions
-  a2a2a2a2a2a2a2a2: { roots: [{ id: "aaaaaaaaaaaaaaaa", name: "feat-x", branch: "feat/x", primary: true }] },
-  e8e8e8e8e8e8e8e8: { roots: [{ id: "eeeeeeeeeeeeeeee", name: "api", branch: "multi", primary: true },
-    { id: "ffffffffffffffff", name: "web", branch: "multi" }] },
+  a1a1a1a1a1a1a1a1: { roots: [FEAT_X, { id: "cccccccccccccccc", name: "shared", branch: "main", git: true, path: "/home/u/src/shared" }] },
+  a2a2a2a2a2a2a2a2: { roots: [FEAT_X] },
+  e8e8e8e8e8e8e8e8: { roots: [{ id: "eeeeeeeeeeeeeeee", name: "api", branch: "multi", git: true, primary: true, path: "/home/u/.agent-of-empires/workspaces/multi/api" },
+    { id: "ffffffffffffffff", name: "web", branch: "1a2b3c4", git: true, detached: true, path: "/home/u/.agent-of-empires/workspaces/multi/web" }] },
+  d7d7d7d7d7d7d7d7: { roots: [{ id: "dddddddddddddddd", name: "d7", primary: true, path: "/home/u/.agent-of-empires/scratch/d7" }] },
   b5b5b5b5b5b5b5b5: { roots: [], note: "The session's directory no longer exists." },
 };
+
+// This browser's recent code, as pages before this one kept it too: one entry per root, with
+// the name and branch the root had then.
+const RECENT = [
+  { id: "cccccccccccccccc", name: "shared-then", branch: "old", file: "x.go", line: 3, at: NOW - 60000 },
+  { id: "zzzzzzzzzzzzzzzz", name: "gone", branch: "", file: "old.go", line: 1, at: NOW - 120000 },
+  { id: "ffffffffffffffff", name: "web", branch: "multi", file: "", line: 0, at: NOW - 180000 },
+  { id: "cccccccccccccccc", name: "shared", branch: "main", file: "pkg/y.go", line: 0, at: NOW - 240000 },
+  { id: "cccccccccccccccc", name: "shared", branch: "main", file: "", line: 0, at: NOW - 30000 }, // the root, which has files
+  { id: "dddddddddddddddd", name: "d7", branch: "", file: "notes.md", line: 12, at: NOW - 300000 },
+];
 
 function menuEnv(opts) {
   opts = opts || {};
@@ -157,26 +366,27 @@ function menuEnv(opts) {
     if (m) return Promise.reject(Object.assign(new Error("HTTP 404"), { status: 404 }));
     return Promise.reject(new Error("unexpected " + url));
   };
-  const recent = [
-    { id: "cccccccccccccccc", name: "shared", branch: "main", file: "x.go", line: 3, at: NOW - 1000 },
-    { id: "zzzzzzzzzzzzzzzz", name: "gone", branch: "", file: "old.go", line: 1, at: NOW - 2000 },
-    { id: "ffffffffffffffff", name: "web", branch: "multi", file: "", line: 0, at: NOW - 3000 },
-  ];
+  // The page's rows (desktop.html, codeItem): a root, or in Recent a file in one.
   const item = (x) => {
-    const a = doc.createElement("a");
+    const a = doc.createElement("a"), when = x.at ? (NOW - x.at) / 60000 + " min ago" : "";
     a.className = "codeitem";
+    a.href = W.codeHref(x.id, x.file, x.line);
     a.setAttribute("data-root", x.id);
-    a.textContent = x.name + " {" + x.id + "}" + (x.file ? " " + x.file : "");
-    return a;
+    if (x.file) a.setAttribute("data-file", x.file);
+    return x.file ? W.fileRow(doc, a, x, when) : W.rootRow(doc, a, x, when);
   };
-  const menu = W.createWorkspaceMenu({ doc, container: box, getJSON, item, recent: () => recent,
+  const menu = W.createWorkspaceMenu({ doc, container: box, getJSON, item, recent: () => opts.recent || RECENT,
     now: () => now, current: () => opts.current || "a1a1a1a1a1a1a1a1" });
   return { win, doc, box, menu, calls, set env(v) { env = v; }, get env() { return env; }, set now(v) { now = v; },
     set fail(f) { fail = f; } };
 }
 const details = (box, id) => box.querySelector('details[data-session="' + id + '"]');
 const headers = (box) => box.querySelectorAll("h3.cgroup").map((h) => h.textContent);
-const recentRoots = (box) => box.children[0].hidden ? [] : box.children[0].querySelectorAll("a").map((a) => a.getAttribute("data-root"));
+// Recent as shown: per worktree, its root and the files under it.
+const recentShape = (box) => box.children[0].hidden ? [] : box.children[0].querySelectorAll("div.rgroup").map((g) =>
+  [g.children[0].getAttribute("data-root"), g.querySelectorAll("div.rfiles a").map((a) => a.getAttribute("data-file"))]);
+const recentRoots = (box) => recentShape(box).map((g) => g[0]);
+const kindOf = (a) => a.querySelector("svg").getAttribute("aria-label");
 
 test("the menu lists the groups, opens the current session and keeps Recent to listed worktrees", async () => {
   const m = menuEnv();
@@ -187,15 +397,45 @@ test("the menu lists the groups, opens the current session and keeps Recent to l
   const cur = details(m.box, "a1a1a1a1a1a1a1a1");
   assert.equal(cur.open, true);
   assert.ok(cur.classList.contains("cur"));
-  assert.deepEqual(cur.querySelectorAll("a").map((a) => a.textContent), ["feat-x {aaaaaaaaaaaaaaaa}", "shared {cccccccccccccccc}"]);
+  assert.doesNotMatch(cur.textContent, /Loading worktrees/, "the current session's worktrees are in");
+  const rows = cur.querySelectorAll("a");
+  assert.deepEqual(rows.map((a) => a.querySelector(".cname").textContent), ["feat-x", "shared"]);
+  assert.deepEqual(rows.map((a) => a.querySelector(".cpath").textContent), ["/home/u/src/api/.worktrees/feat-x", "/home/u/src/shared"]);
+  assert.deepEqual(rows.map((a) => a.getAttribute("href")), ["/code-view/aaaaaaaaaaaaaaaa", "/code-view/cccccccccccccccc"]);
   assert.equal(details(m.box, "a2a2a2a2a2a2a2a2").open, false);
   // Every listed session's worktrees are read once; nothing else is fetched.
   assert.equal(m.calls[0], W.SESSIONS_URL);
   assert.equal(m.calls[1], "/desk-api/code-view/sessions/a1a1a1a1a1a1a1a1");
   assert.equal(m.calls.length, 10);
   assert.ok(m.calls.every((u) => u === W.SESSIONS_URL || u.startsWith("/desk-api/code-view/sessions/")));
-  // Recent code only of worktrees the listed sessions have: the old one is not shown.
-  assert.deepEqual(recentRoots(m.box), ["cccccccccccccccc", "ffffffffffffffff"]);
+  // Recent comes first, by worktree, the one viewed last first, each worktree once with its
+  // files under it: only worktrees the listed sessions have (not the old one), no root-only
+  // row for a worktree with files, and a root-only row for one viewed at no file yet.
+  assert.equal(m.box.children[0].querySelector("h3").textContent, "Recent");
+  assert.deepEqual(recentShape(m.box), [
+    ["cccccccccccccccc", ["x.go", "pkg/y.go"]],
+    ["ffffffffffffffff", []],
+    ["dddddddddddddddd", ["notes.md"]],
+  ]);
+  // A worktree shows as its session lists it now, not as the stored entry had it.
+  const shared = m.box.children[0].querySelector("div.rgroup").children[0];
+  assert.equal(shared.querySelector(".cname").textContent, "shared");
+  assert.equal(shared.querySelector(".br").textContent, "main");
+  assert.equal(shared.querySelector(".cpath").textContent, "/home/u/src/shared");
+  assert.equal(kindOf(shared), "Git worktree");
+  const groups = m.box.children[0].querySelectorAll("div.rgroup");
+  assert.equal(groups[0].getAttribute("role"), "group");
+  assert.equal(groups[0].getAttribute("aria-label"), "Recent in shared");
+  assert.equal(kindOf(groups[1].children[0]), "Git worktree, detached HEAD");
+  assert.equal(groups[1].children[0].querySelector(".br").textContent, "detached at 1a2b3c4");
+  assert.equal(groups[1].children[0].querySelector(".when").textContent, "3 min ago", "opened at no file: when");
+  assert.equal(kindOf(groups[2].children[0]), "Directory, not Git");
+  const file = groups[0].querySelector("div.rfiles a");
+  assert.equal(file.getAttribute("href"), "/code-view/cccccccccccccccc?file=x.go&line=3");
+  assert.equal(file.textContent, "x.go:31 min ago");
+  // Ids are in the links only: no row shows one.
+  for (const id of ["aaaaaaaaaaaaaaaa", "cccccccccccccccc", "dddddddddddddddd", "ffffffffffffffff"]) assert.ok(!m.box.textContent.includes(id), id);
+  assert.doesNotMatch(m.box.textContent, /[{}]/);
   // A session with no worktree says why; one aoe has but the code view does not know yet too.
   const b5 = details(m.box, "b5b5b5b5b5b5b5b5");
   b5.open = true;
@@ -214,7 +454,7 @@ test("Recent hides code of sessions that left the last hour", async () => {
   m.env = env;
   await m.menu.open();
   await tick(5);
-  assert.deepEqual(recentRoots(m.box), ["cccccccccccccccc"]);
+  assert.deepEqual(recentRoots(m.box), ["cccccccccccccccc", "dddddddddddddddd"]);
 });
 
 test("a refresh follows aoe's list and keeps open sessions open", async () => {
