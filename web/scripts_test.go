@@ -71,4 +71,19 @@ func TestDesktopReachesCodeThroughFileWorkspaces(t *testing.T) {
 			t.Errorf("the page lacks %q", want)
 		}
 	}
+	// Rows show names, branches and paths in full, wrapped, never cut off with an ellipsis;
+	// only the short "Viewed …" time stays on one line.
+	rows := 0
+	for _, line := range strings.Split(page, "\n") {
+		if !regexp.MustCompile(`\.(codeitem|cmain|chead|cname|cpath|cfile|rfiles|rgroup)\b`).MatchString(line) {
+			continue
+		}
+		rows++
+		if strings.Contains(line, "ellipsis") || strings.Contains(line, "nowrap") && !strings.Contains(line, ".when{") {
+			t.Errorf("a File Workspaces row style cuts text short: %s", line)
+		}
+	}
+	if rows < 5 {
+		t.Errorf("found %d File Workspaces row styles", rows)
+	}
 }

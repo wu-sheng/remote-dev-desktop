@@ -501,9 +501,16 @@ SOFTWARE.
     });
     return e;
   }
+  // When Recent code was viewed in this browser, said as such, so it is not read as a commit's
+  // or an agent's time: "Viewed 23 min ago".
+  function viewedAt(doc, when) {
+    var e = makeEl(doc, "span", "when", "Viewed " + when);
+    e.title = "Last viewed in this browser " + when;
+    return e;
+  }
   // Fills a worktree link of File Workspaces: the root's kind (icon), its name, its branch or
-  // detached commit, and its full path on this machine; for a Recent root viewed at no file,
-  // when. The root's id is in the link only.
+  // detached commit, and its full path on this machine, all in full; for a Recent root viewed at
+  // no file, when (when: "23 min ago"). The root's id is in the link only.
   function rootRow(doc, a, x, when) {
     a.appendChild(rootIcon(doc, x, 14));
     var main = makeEl(doc, "span", "cmain"), head = makeEl(doc, "span", "chead");
@@ -516,18 +523,18 @@ SOFTWARE.
     main.appendChild(head);
     if (x.path) main.appendChild(pathText(doc, "cpath", x.path));
     a.appendChild(main);
-    if (when) a.appendChild(makeEl(doc, "span", "when", when));
+    if (when) a.appendChild(viewedAt(doc, when));
     return a;
   }
   // Fills a Recent file link, under its worktree: the file's directory in the root, its name,
-  // the line last shown, and when.
+  // the line last shown, and when it was viewed.
   function fileRow(doc, a, x, when) {
     var f = makeEl(doc, "span", "cfile"), cut = x.file.lastIndexOf("/");
     if (cut >= 0) f.appendChild(pathText(doc, "fdir", x.file.slice(0, cut + 1)));
     f.appendChild(makeEl(doc, "span", "fbase", x.file.slice(cut + 1)));
     if (x.line) f.appendChild(makeEl(doc, "span", "fline", ":" + x.line));
     a.appendChild(f);
-    if (when) a.appendChild(makeEl(doc, "span", "when", when));
+    if (when) a.appendChild(viewedAt(doc, when));
     return a;
   }
 

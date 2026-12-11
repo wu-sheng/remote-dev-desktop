@@ -64,6 +64,12 @@ header{position:relative;z-index:2;flex:none;display:flex;align-items:center;gap
 .rgroup+.rgroup{border-top:1px dashed #1b2029;margin-top:2px;padding-top:2px}
 .rfiles .codeitem{grid-template-columns:minmax(0,1fr) auto;padding:4px 16px 4px 40px}
 .codeitem .cfile{color:#c9cdd6}.cfile .fdir,.cfile .fline{color:var(--muted)}
+/* Narrow screens: "Viewed …" goes on its own line under the row, so names, branches and
+   paths keep the width and show in full. */
+@media (max-width:520px){
+ .codeitem{grid-template-columns:auto minmax(0,1fr)}.codeitem .when{grid-column:2;margin-top:2px}
+ .rfiles .codeitem{grid-template-columns:minmax(0,1fr);padding-left:32px}.rfiles .codeitem .when{grid-column:1}
+}
 .cnote{padding:4px 16px;color:var(--muted);font-size:12px}
 .host{display:flex;align-items:center;gap:7px;color:var(--muted);font-size:12.5px;white-space:nowrap}
 .host i{width:7px;height:7px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 3px rgba(63,191,169,.16)}
