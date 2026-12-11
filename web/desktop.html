@@ -167,9 +167,12 @@ a.sname:hover{color:var(--accent)}
   }
   // Under 70% used is green, 70% up to 90% yellow, 90% and above red.
   function level(p) { return p == null ? "" : p >= 90 ? "lv-bad" : p >= 70 ? "lv-warn" : "lv-ok"; }
-  function worst(a) {
+  // An account's headline: its most-used weekly limit. The 5-hour session limits refill within
+  // hours and show in the panel only; an account with no weekly limit falls back to its others.
+  function headline(a) {
+    var ws = (a.quota && a.quota.windows) || [], weekly = ws.filter(function (x) { return x.weekly; });
     var w = null;
-    ((a.quota && a.quota.windows) || []).forEach(function (x) {
+    (weekly.length ? weekly : ws).forEach(function (x) {
       if (x.used_percent != null && (w == null || x.used_percent > w)) w = x.used_percent;
     });
     return w;
@@ -202,15 +205,17 @@ a.sname:hover{color:var(--accent)}
     if (!report) return;
     var counts = { "lv-ok": 0, "lv-warn": 0, "lv-bad": 0 };
     report.accounts.forEach(function (a) {
-      var w = worst(a), pill = el("span", "pill"), dot = el("i", level(w));
+      var w = headline(a), pill = el("span", "pill"), dot = el("i", level(w));
       pill.appendChild(dot);
       pill.appendChild(document.createTextNode(short(a) + " "));
       if (w != null) { pill.appendChild(el("b", null, pct(w))); counts[level(w)]++; }
       else if (a.quota && a.quota.source === "pending") pill.appendChild(el("b", null, "…"));
       else if (a.usage && a.usage.unit === "credits") pill.appendChild(el("b", null, a.usage.windows["7d"].credits.toFixed(1) + " cr"));
       else pill.appendChild(el("b", null, "—"));
-      pill.title = a.label + (a.detail ? " · " + a.detail : "") +
-        (a.active ? " · " + a.active.sessions.filter(function (x) { return x.id; }).length + " session(s) in the last " + a.active.window : "");
+      var limits = ((a.quota && a.quota.windows) || []).filter(function (x) { return x.used_percent != null; })
+        .map(function (x) { return x.name + " " + pct(x.used_percent); });
+      pill.title = a.label + (a.detail ? " · " + a.detail : "") + (limits.length ? "\n" + limits.join(" · ") : "") +
+        (a.active ? "\n" + a.active.sessions.filter(function (x) { return x.id; }).length + " session(s) in the last " + a.active.window : "");
       usageBtn.appendChild(pill);
     });
     // On narrow screens one pill sums up the accounts with limits: how many are green, yellow, red.
@@ -220,7 +225,7 @@ a.sname:hover{color:var(--accent)}
       if (!n) { dot.className += " zero"; b.className = "zero"; }
       all.appendChild(dot); all.appendChild(b);
     });
-    all.title = "Accounts by their most-used limit: " + counts["lv-ok"] + " under 70%, " + counts["lv-warn"] +
+    all.title = "Accounts by their weekly limit: " + counts["lv-ok"] + " under 70%, " + counts["lv-warn"] +
       " at 70–90%, " + counts["lv-bad"] + " at 90% or more";
     usageBtn.appendChild(all);
     // An orange ring while any session uses a model or effort meant only for specific demand.
@@ -338,7 +343,7 @@ a.sname:hover{color:var(--accent)}
     }
 
     report.accounts.forEach(function (a) {
-      var box = el("div", "acct"), h = el("h3"), w = worst(a);
+      var box = el("div", "acct"), h = el("h3"), w = headline(a);
       h.appendChild(el("i", "dot " + level(w)));
       h.appendChild(document.createTextNode(a.label));
       if (a.detail) h.appendChild(el("span", null, a.detail));

@@ -20,7 +20,9 @@ browser ──https──▶ HAProxy ─┬─ /login              sign-in page 
   desktop-server is down.
 - **`/desktop`** is the desktop frame: a top bar (usage, connection, full screen, log out)
   above the dashboard in a same-origin iframe. desktop-server serves it. If desktop-server is
-  down, HAProxy sends `/desktop` to the plain dashboard instead.
+  down, HAProxy sends `/desktop` to the plain dashboard instead. Each account's usage pill shows
+  its most-used weekly limit (green under 70%, yellow to 90%, red above); 5-hour session limits
+  are in the usage panel.
 - **desktop-server** is the platform: one Go binary on loopback, standard library only. Each
   feature is a module that registers its own handlers; API calls live under `/desk-api/`.
 
@@ -56,7 +58,7 @@ All calls need a signed-in session (HAProxy returns 401 otherwise).
   "quota": {                                          // the provider's plan limits
     "source": "codex session logs", "fetched_at": "…", "as_of": "…",
     "plan": "pro", "credits": "62500",
-    "windows": [{"name": "week", "used_percent": 99, "resets_at": "…"}],
+    "windows": [{"name": "week", "weekly": true, "used_percent": 99, "resets_at": "…"}],
     "note": "…", "error": "…"                         // when there is nothing to show, or a fetch failed
   },
   "usage": {                                          // what this machine recorded locally

@@ -284,7 +284,7 @@ func (s *codexSource) quota(now time.Time) *Quota {
 			continue
 		}
 		pct := w.UsedPercent
-		win := Window{Name: windowName(w.WindowMinutes), UsedPercent: &pct}
+		win := Window{Name: windowName(w.WindowMinutes), Weekly: w.WindowMinutes == 7*24*60, UsedPercent: &pct}
 		if w.ResetsAt > 0 {
 			t := time.Unix(w.ResetsAt, 0).UTC()
 			win.ResetsAt = &t

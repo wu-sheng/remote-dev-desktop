@@ -312,7 +312,8 @@ func parseClaudeUsage(text string, now time.Time) (windows []Window, note string
 			continue
 		}
 		pct, _ := strconv.ParseFloat(m[2], 64)
-		w := Window{Name: strings.TrimPrefix(m[1], "Current "), UsedPercent: &pct, ResetsText: m[3]}
+		name := strings.TrimPrefix(m[1], "Current ")
+		w := Window{Name: name, Weekly: strings.HasPrefix(name, "week"), UsedPercent: &pct, ResetsText: m[3]}
 		w.ResetsAt = parseResetText(m[3], now)
 		windows = append(windows, w)
 	}
