@@ -20,7 +20,10 @@ browser ──https──▶ HAProxy ─┬─ /login              sign-in page 
   desktop-server is down.
 - **`/desktop`** is the desktop frame: a top bar (usage, connection, full screen, log out)
   above the dashboard in a same-origin iframe. desktop-server serves it. If desktop-server is
-  down, HAProxy sends `/desktop` to the plain dashboard instead. Each account's usage pill shows
+  down, HAProxy sends `/desktop` to the plain dashboard instead. A browser that opens the
+  site's root (`/`) itself is sent to `/desktop`; the dashboard in the frame, the "Full screen"
+  button (`/?plain`) and the installed home-screen app (which the desktop page marks with a
+  `desk_plain` cookie) get the plain dashboard. Each account's usage pill shows
   its most-used weekly limit (green under 70%, yellow to 90%, red above), or for Kiro its
   monthly credits; 5-hour session limits are in the usage panel.
 - **desktop-server** is the platform: one Go binary on loopback, standard library only. Each

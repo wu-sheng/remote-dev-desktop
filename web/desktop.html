@@ -127,8 +127,22 @@ a.sname:hover{color:var(--accent)}
     return location.origin + "/";
   }
   var start = safe(dec(location.hash.slice(1)));
+  // HAProxy sends a browser that opens the site's root to this page. The installed app (home
+  // screen) keeps the plain dashboard: remember that in a cookie HAProxy reads, then go there.
+  // If the cookie does not stick, stay here rather than bounce between the two pages.
+  if (navigator.standalone === true || matchMedia("(display-mode: standalone)").matches) {
+    document.cookie = "desk_plain=1; Path=/; Max-Age=31536000; Secure; SameSite=Lax";
+    if (/(^|;\s*)desk_plain=1(;|$)/.test(document.cookie)) { location.replace(start); return; }
+  }
+  // "Full screen" opens the dashboard without this frame. A bare "/" would come straight back
+  // here, so it asks for "/?plain" instead.
+  function bare(href) {
+    var u = new URL(href);
+    if (u.pathname === "/" && !u.search) u.search = "?plain";
+    return u.href;
+  }
   frame.src = start;
-  unframe.href = start;
+  unframe.href = bare(start);
   // The dashboard path last mirrored into the address bar; until the frame reports its own,
   // the one asked for, so a sign-in prompt before the frame loads comes back to it.
   var last = (function (u) { return u.pathname + u.search + u.hash; })(new URL(start));
@@ -137,7 +151,7 @@ a.sname:hover{color:var(--accent)}
     try {
       var l = frame.contentWindow.location, p = l.pathname + l.search + l.hash;
       if (p !== last && l.href !== "about:blank") {
-        last = p; unframe.href = safe(l.href);
+        last = p; unframe.href = bare(safe(l.href));
         history.replaceState(null, "", "/desktop#" + enc(p));
       }
       var t = frame.contentDocument && frame.contentDocument.title;

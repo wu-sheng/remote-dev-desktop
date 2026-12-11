@@ -68,6 +68,16 @@ def write_private(path, text):
         f.write(text)
 
 
+# A browser that opens the site's root at the top level gets the desktop. Not the dashboard in
+# the desktop's frame (Sec-Fetch-Dest: iframe), not "/?…" (the desktop's "Full screen" asks for
+# "/?plain"), not the installed app (the desktop page sets desk_plain=1 there), and only while
+# desktop-server is up: its fallback sends /desktop back to "/". Any navigation counts, not only
+# Sec-Fetch-Dest "document": aoe's service worker re-fetches top-level page loads, and those
+# arrive as Sec-Fetch-Dest "empty" (frame loads it leaves alone, so they keep "iframe").
+HOME_RULE = ("    http-request redirect location /desktop code 302 if METH_GET { path / } !{ query -m found } "
+             "{ req.hdr(sec-fetch-mode) -m str navigate } !{ req.hdr(sec-fetch-dest) -m str iframe frame } "
+             "!{ req.cook(desk_plain) -m str 1 } { nbsrv(desk_platform) gt 0 }\n")
+
 FRAME_RULES = ("http-response set-header x-frame-options", "http-response replace-header content-security-policy")
 
 
@@ -93,6 +103,9 @@ def verify(text):
     fallback = [i for i, l in enumerate(fe) if l.startswith("http-request redirect location / code 302 if { path /desktop }")]
     check(len(unauth) == 1 and len(fallback) == 1 and fallback[0] > unauth[0],
           "the /desktop fallback must come once, after the sign-in check")
+    home = [i for i, l in enumerate(fe) if l.startswith("http-request redirect location /desktop ")]
+    check(len(home) == 1 and home[0] > unauth[0] and fe[home[0]] == HOME_RULE.strip(),
+          "the home redirect to /desktop must come once, after the sign-in check, as written")
     check(not any(frames(l) for l in fe), "the frontend still relaxes framing for every response")
     check(all(sum(l.lower().startswith(r) for l in aoe) == 1 for r in FRAME_RULES), "aoe's backend must relax framing once")
     check(not any(frames(l) for l in desk), "the platform's pages must keep their framing headers")
@@ -121,8 +134,9 @@ s = re.sub(r"(?m)^    http-request return status 200 .*file /etc/haproxy/aoe/des
 # it goes after the no-session rules.
 no_session = ('    http-request return status 401 content-type "text/plain" string "Sign in at /login" '
               'hdr Cache-Control "no-store" if !signed_in !has_cookie !public_asset\n')
-s = once(s, no_session, no_session + (
-    "    http-request redirect location / code 302 if { path /desktop } { nbsrv(desk_platform) eq 0 }\n"))
+fallback_rule = "    http-request redirect location / code 302 if { path /desktop } { nbsrv(desk_platform) eq 0 }\n"
+s = once(s, no_session, no_session + fallback_rule)
+s = once(s, fallback_rule, fallback_rule + HOME_RULE)
 
 # aoe forbids all framing; allow same-origin framing so the desktop page can embed it. The
 # rewrite lives in aoe's backend so it never touches the platform's own pages.
