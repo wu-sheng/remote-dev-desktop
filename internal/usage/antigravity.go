@@ -19,6 +19,7 @@ type agyUsage struct {
 					Name              string     `json:"name"`
 					Description       string     `json:"description"`
 					Window            string     `json:"window"`
+					Disabled          bool       `json:"disabled"`
 					RemainingFraction *float64   `json:"remaining_fraction"`
 					ResetTime         *time.Time `json:"reset_time"`
 				} `json:"buckets"`
@@ -62,7 +63,9 @@ func antigravityWindows(u agyUsage) []Window {
 				name = b.Name
 			}
 			w := Window{Name: g.Name + " · " + name, Headline: name == "week", ResetsAt: b.ResetTime}
-			if b.RemainingFraction != nil {
+			// A disabled bucket still reports a remaining fraction (1), but does not apply:
+			// a group past its weekly limit has its 5-hour limit switched off.
+			if b.RemainingFraction != nil && !b.Disabled {
 				used := (1 - *b.RemainingFraction) * 100
 				w.UsedPercent = &used
 			} else {

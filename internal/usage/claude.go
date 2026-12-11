@@ -298,26 +298,52 @@ func fetchClaudeQuota(ctx context.Context, bin, dir string, isDefault bool, now 
 
 var tierMultiplierRe = regexp.MustCompile(`_(\d+x)$`)
 
-var claudeWindowRe = regexp.MustCompile(`^\s*(Current [^:]+):\s*(\d+(?:\.\d+)?)%\s*used(?:\s*·\s*resets\s+(.+?))?\s*$`)
+// claudeWindowRe matches one limit of /usage: "Current <label>: <n>% used", then any
+// "·"-separated segments, such as progress through the window and its reset time.
+var claudeWindowRe = regexp.MustCompile(`^\s*Current ([^:]+):\s*(\d+(?:\.\d+)?)%\s*used\s*(?:·(.*))?$`)
 
-// parseClaudeUsage reads lines like "Current week (all models): 92% used · resets Dec 14, 10am (UTC)".
+// parseClaudeUsage reads one window per limit line, such as
+//
+//	Current session: 27% used · 2h 10m of 5h · resets Dec 11, 1:40pm (UTC)
+//	Current week (all models): 58% used · day 3 of 7 · resets Dec 16, 9am (UTC)
+//	Current week (Fable): 21% used · resets Dec 16, 9am (UTC)
+//
+// Of the segments after "used" only the reset time is kept; progress ("day 3 of 7") is
+// stale by the next fetch. Reading stops at the "What's contributing to your usage?"
+// statistics that follow the limits.
 func parseClaudeUsage(text string, now time.Time) (windows []Window, note string) {
 	for i, line := range strings.Split(text, "\n") {
-		if i == 0 && strings.TrimSpace(line) != "" && !claudeWindowRe.MatchString(line) {
-			note = strings.TrimSpace(line)
-			continue
+		if claudeContributionsStart(line) {
+			break
 		}
 		m := claudeWindowRe.FindStringSubmatch(line)
 		if m == nil {
+			if i == 0 && strings.TrimSpace(line) != "" {
+				note = strings.TrimSpace(line)
+			}
 			continue
 		}
 		pct, _ := strconv.ParseFloat(m[2], 64)
-		name := strings.TrimPrefix(m[1], "Current ")
-		w := Window{Name: name, Headline: strings.HasPrefix(name, "week"), UsedPercent: &pct, ResetsText: m[3]}
-		w.ResetsAt = parseResetText(m[3], now)
+		name := strings.TrimSpace(m[1])
+		w := Window{Name: name, Headline: strings.HasPrefix(name, "week"), UsedPercent: &pct}
+		for _, seg := range strings.Split(m[3], "·") {
+			seg = strings.TrimSpace(seg)
+			if len(seg) > len("resets ") && strings.EqualFold(seg[:len("resets ")], "resets ") {
+				w.ResetsText = strings.TrimSpace(seg[len("resets "):])
+				w.ResetsAt = parseResetText(w.ResetsText, now)
+				break
+			}
+		}
 		windows = append(windows, w)
 	}
 	return windows, note
+}
+
+// claudeContributionsStart tells whether line is the heading of the usage statistics that
+// /usage prints after the limits.
+func claudeContributionsStart(line string) bool {
+	line = strings.ToLower(strings.ReplaceAll(strings.TrimSpace(line), "’", "'"))
+	return strings.HasPrefix(line, "what's contributing")
 }
 
 // parseResetText reads Claude's reset times: "Dec 14, 10am (UTC)", "3:20am (UTC)",
