@@ -1,0 +1,240 @@
+package usage
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io/fs"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// codexSource reads Codex rollouts (<CODEX_HOME>/sessions/**/rollout-*.jsonl). Each
+// token_count event carries the last call's usage and the session's running total; a
+// resumed session replays old events into a new file, so an event is counted once per
+// account, keyed by those totals. The newest rate_limits snapshot is the account's quota.
+type codexSource struct {
+	dir   string
+	files map[string]*codexFile
+	seen  map[string]string // event key -> file that counted it
+	rate  *codexRate
+}
+
+type codexFile struct {
+	tail  tailFile
+	b     buckets
+	keys  []string
+	model string
+	last  time.Time
+}
+
+type codexTokens struct {
+	Input      int64 `json:"input_tokens"`
+	Cached     int64 `json:"cached_input_tokens"`
+	CacheWrite int64 `json:"cache_write_input_tokens"`
+	Output     int64 `json:"output_tokens"`
+	Reasoning  int64 `json:"reasoning_output_tokens"`
+	Total      int64 `json:"total_tokens"`
+}
+
+type codexWindow struct {
+	UsedPercent   float64 `json:"used_percent"`
+	WindowMinutes int64   `json:"window_minutes"`
+	ResetsAt      int64   `json:"resets_at"`
+}
+
+type codexRate struct {
+	at        time.Time
+	Primary   *codexWindow `json:"primary"`
+	Secondary *codexWindow `json:"secondary"`
+	Credits   *struct {
+		HasCredits bool   `json:"has_credits"`
+		Unlimited  bool   `json:"unlimited"`
+		Balance    string `json:"balance"`
+	} `json:"credits"`
+	PlanType string `json:"plan_type"`
+}
+
+type codexLine struct {
+	Timestamp time.Time `json:"timestamp"`
+	Type      string    `json:"type"`
+	Payload   struct {
+		Type  string `json:"type"`
+		Model string `json:"model"`
+		Info  *struct {
+			Total codexTokens `json:"total_token_usage"`
+			Last  codexTokens `json:"last_token_usage"`
+		} `json:"info"`
+		RateLimits *codexRate `json:"rate_limits"`
+	} `json:"payload"`
+}
+
+var (
+	markTokenCount  = []byte(`"token_count"`)
+	markTurnContext = []byte(`"turn_context"`)
+)
+
+func newCodexSource(dir string) *codexSource {
+	return &codexSource{dir: dir, files: map[string]*codexFile{}, seen: map[string]string{}}
+}
+
+func (s *codexSource) scan(now time.Time) {
+	present := map[string]bool{}
+	_ = filepath.WalkDir(filepath.Join(s.dir, "sessions"), func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".jsonl") {
+			return nil
+		}
+		if info, err := d.Info(); err != nil || info.ModTime().Before(now.Add(-retention)) {
+			return nil
+		}
+		present[path] = true
+		f := s.files[path]
+		if f == nil {
+			f = &codexFile{tail: tailFile{path: path}, b: buckets{}}
+			s.files[path] = f
+		}
+		reset, _ := f.tail.read(func(line []byte) { s.line(path, f, line) })
+		if reset {
+			s.forget(path, f)
+			f.tail = tailFile{path: path}
+			f.tail.read(func(line []byte) { s.line(path, f, line) })
+		}
+		return nil
+	})
+	for path, f := range s.files {
+		if !present[path] {
+			s.forget(path, f)
+			delete(s.files, path)
+		}
+	}
+	for _, f := range s.files {
+		f.b.prune(now)
+	}
+}
+
+func (s *codexSource) forget(path string, f *codexFile) {
+	for _, k := range f.keys {
+		if s.seen[k] == path {
+			delete(s.seen, k)
+		}
+	}
+	f.keys, f.b, f.model, f.last = nil, buckets{}, "", time.Time{}
+}
+
+func (s *codexSource) line(path string, f *codexFile, line []byte) {
+	isTokens := bytes.Contains(line, markTokenCount)
+	if !isTokens && !bytes.Contains(line, markTurnContext) {
+		return
+	}
+	var l codexLine
+	if json.Unmarshal(line, &l) != nil {
+		return
+	}
+	if l.Type == "turn_context" {
+		if l.Payload.Model != "" {
+			f.model = l.Payload.Model
+		}
+		return
+	}
+	if l.Payload.Type != "token_count" {
+		return
+	}
+	if r := l.Payload.RateLimits; r != nil && (r.Primary != nil || r.Secondary != nil) && (s.rate == nil || !l.Timestamp.Before(s.rate.at)) {
+		r.at = l.Timestamp
+		s.rate = r
+	}
+	info := l.Payload.Info
+	if info == nil || info.Last.Total == 0 {
+		return
+	}
+	key := fmt.Sprintf("%d/%d/%d/%d", info.Total.Total, info.Total.Input, info.Total.Output, info.Last.Total)
+	if _, dup := s.seen[key]; dup {
+		return
+	}
+	s.seen[key] = path
+	f.keys = append(f.keys, key)
+	last := info.Last
+	f.b.add(l.Timestamp, f.model, Totals{
+		Input: max(0, last.Input-last.Cached), CacheRead: last.Cached, CacheWrite: last.CacheWrite,
+		Output: last.Output, Reasoning: last.Reasoning, Requests: 1,
+	})
+	if l.Timestamp.After(f.last) {
+		f.last = l.Timestamp
+	}
+}
+
+func (s *codexSource) usage(now time.Time) *Usage {
+	var srcs []buckets
+	var last time.Time
+	for _, f := range s.files {
+		srcs = append(srcs, f.b)
+		if f.last.After(last) {
+			last = f.last
+		}
+	}
+	u := summarize(now, "tokens", srcs, last)
+	u.Files = len(s.files)
+	return u
+}
+
+// quota reports the newest rate-limit snapshot. Codex only records one when it is used,
+// so a window that has reset since then is shown as unused.
+func (s *codexSource) quota(now time.Time) *Quota {
+	q := &Quota{Source: "codex session logs", FetchedAt: now}
+	r := s.rate
+	if r == nil {
+		q.Error = "no rate-limit snapshot in the last 30 days of Codex sessions"
+		return q
+	}
+	at := r.at
+	q.AsOf, q.Plan = &at, r.PlanType
+	if c := r.Credits; c != nil && c.HasCredits {
+		if c.Unlimited {
+			q.Credits = "unlimited"
+		} else {
+			q.Credits = trimDecimal(c.Balance)
+		}
+	}
+	for _, w := range []*codexWindow{r.Primary, r.Secondary} {
+		if w == nil {
+			continue
+		}
+		pct := w.UsedPercent
+		win := Window{Name: windowName(w.WindowMinutes), UsedPercent: &pct}
+		if w.ResetsAt > 0 {
+			t := time.Unix(w.ResetsAt, 0).UTC()
+			win.ResetsAt = &t
+			if t.Before(now) {
+				zero := 0.0
+				win.UsedPercent, win.ResetsAt = &zero, nil
+				win.Detail = "reset since the last Codex use"
+			}
+		}
+		q.Windows = append(q.Windows, win)
+	}
+	return q
+}
+
+func windowName(minutes int64) string {
+	switch {
+	case minutes == 300:
+		return "5-hour"
+	case minutes == 10080:
+		return "week"
+	case minutes > 0 && minutes%1440 == 0:
+		return fmt.Sprintf("%d-day", minutes/1440)
+	case minutes > 0 && minutes%60 == 0:
+		return fmt.Sprintf("%d-hour", minutes/60)
+	default:
+		return fmt.Sprintf("%d-minute", minutes)
+	}
+}
+
+// trimDecimal turns "62500.0000000000" into "62500".
+func trimDecimal(s string) string {
+	if strings.Contains(s, ".") {
+		s = strings.TrimRight(strings.TrimRight(s, "0"), ".")
+	}
+	return s
+}

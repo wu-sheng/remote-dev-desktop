@@ -1,0 +1,4 @@
+/bin/
+/build/
+haproxy/build/
+*.testpass

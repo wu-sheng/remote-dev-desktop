@@ -1,0 +1,283 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#0b0d12">
+<title>Sheng's Remote Development Desktop</title>
+<link rel="icon" href="/favicon.ico">
+<style>
+:root{color-scheme:dark;--bg:#0b0d12;--line:#20252e;--text:#e8eaef;--muted:#8a91a0;--accent:#e3a447;--ok:#3fbfa9;--warn:#e3a447;--bad:#f07a80;--panel:#10131a}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--text);font:14px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",sans-serif;-webkit-font-smoothing:antialiased}
+body{display:flex;flex-direction:column;height:100vh;height:100dvh;overflow:hidden}
+header{position:relative;z-index:2;flex:none;display:flex;align-items:center;gap:12px;height:calc(44px + env(safe-area-inset-top));padding:env(safe-area-inset-top) max(14px,env(safe-area-inset-right)) 0 max(14px,env(safe-area-inset-left));border-bottom:1px solid var(--line);background:linear-gradient(180deg,#10131a,#0d1016)}
+.brand{display:flex;align-items:center;gap:10px;min-width:0;flex:none}
+.brand b{font-weight:650;font-size:14px;white-space:nowrap}
+.brand .short{display:none}
+.tag{font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--accent);border:1px solid rgba(227,164,71,.32);background:rgba(227,164,71,.07);padding:2px 8px;border-radius:999px;white-space:nowrap}
+.spacer{flex:1;min-width:8px}
+.usage{display:flex;align-items:center;gap:6px;min-width:0;overflow:hidden;border:0;background:none;color:inherit;font:inherit;cursor:pointer;padding:0}
+.pill{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 9px;border-radius:999px;border:1px solid var(--line);background:#121620;font-size:12px;white-space:nowrap;color:#c9cdd6}
+.usage:hover .pill{border-color:#2f3643}
+.pill i,.dot{width:7px;height:7px;border-radius:50%;background:var(--muted);flex:none}
+.pill b{font-weight:600;font-variant-numeric:tabular-nums;color:var(--text)}
+.lv-ok{background:var(--ok)!important}.lv-warn{background:var(--warn)!important}.lv-bad{background:var(--bad)!important}
+.pill.all{display:none}
+.host{display:flex;align-items:center;gap:7px;color:var(--muted);font-size:12.5px;white-space:nowrap}
+.host i{width:7px;height:7px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 3px rgba(63,191,169,.16)}
+.host.off i{background:var(--bad);box-shadow:0 0 0 3px rgba(240,122,128,.16)}
+.btn{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:7px;border:1px solid var(--line);background:#141821;color:var(--text);font:inherit;font-size:12.5px;text-decoration:none;cursor:pointer;white-space:nowrap}
+.btn:hover{border-color:#343b48;background:#181d27}
+.btn.logout:hover{border-color:rgba(240,122,128,.55);color:#ffb1b5}
+.btn svg{flex:none}
+iframe{flex:1;width:100%;border:0;display:block;background:var(--bg)}
+/* usage panel */
+#panel{position:absolute;z-index:3;top:calc(48px + env(safe-area-inset-top));right:max(14px,env(safe-area-inset-right));width:min(460px,calc(100vw - 28px));max-height:calc(100dvh - 64px - env(safe-area-inset-top));overflow:auto;background:var(--panel);border:1px solid #262c37;border-radius:12px;box-shadow:0 24px 60px rgba(0,0,0,.5);padding:6px 0;display:none}
+#panel.open{display:block}
+.acct{padding:12px 16px;border-bottom:1px solid #1b2029}
+.acct:last-of-type{border-bottom:0}
+.acct h3{display:flex;align-items:center;gap:8px;margin:0;font-size:13.5px;font-weight:650}
+.acct h3 span{margin-left:auto;font-weight:400;color:var(--muted);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:55%}
+.win{display:grid;grid-template-columns:minmax(0,1fr) 92px 44px;align-items:center;gap:10px;margin-top:8px;font-size:12.5px;color:#c4c9d3}
+.win .name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.win .name small{color:var(--muted);margin-left:6px}
+.bar{height:6px;border-radius:3px;background:#222834;overflow:hidden}
+.bar div{height:100%;border-radius:3px}
+.win .pct{text-align:right;font-variant-numeric:tabular-nums;font-weight:600}
+.meta{margin-top:8px;font-size:12px;color:var(--muted);line-height:1.55}
+.meta b{color:#c9cdd6;font-weight:600;font-variant-numeric:tabular-nums}
+.err{margin-top:6px;font-size:12px;color:var(--bad)}
+.foot{display:flex;align-items:center;gap:10px;padding:10px 16px 6px;font-size:12px;color:var(--muted)}
+.foot .btn{height:24px;font-size:12px;margin-left:auto}
+@media (max-width:1600px){.tag{display:none}}
+@media (max-width:1250px){.host span{display:none}}
+@media (max-width:900px){.brand .full,.btn .label-wide{display:none}.brand .short{display:inline}.usage{flex:none}.usage .pill:not(.all){display:none}.pill.all{display:inline-flex}}
+@media (max-width:520px){.host,#unframe{display:none}header{gap:8px}}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <svg width="24" height="24" viewBox="0 0 34 34" aria-hidden="true"><rect x="1" y="1" width="32" height="32" rx="9" fill="#151922" stroke="#2c3340"/><path d="M9.5 12.5l5 4.5-5 4.5" fill="none" stroke="#e3a447" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M17 22h7.5" stroke="#e8eaef" stroke-width="2.4" stroke-linecap="round"/><circle cx="25.5" cy="10" r="2.6" fill="#3fbfa9"/></svg>
+    <b><span class="full">Sheng's Remote Development Desktop</span><span class="short">Sheng's Desktop</span></b>
+    <span class="tag">AI agent workstation</span>
+  </div>
+  <div class="spacer"></div>
+  <button class="usage" id="usage" type="button" title="Agent usage" aria-expanded="false" aria-controls="panel"><span class="pill"><i></i>Usage…</span></button>
+  <div class="host" id="host" title="Connection"><i></i><span id="hostname"></span></div>
+  <a class="btn" id="unframe" href="/" target="_top" title="Open the dashboard without this frame">
+    <svg width="13" height="13" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M19 14v5a1 1 0 01-1 1H5a1 1 0 01-1-1V6a1 1 0 011-1h5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <span class="label-wide">Full screen</span>
+  </a>
+  <a class="btn logout" href="/logout" target="_top" title="Log out">
+    <svg width="13" height="13" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H6a2 2 0 00-2 2v12a2 2 0 002 2h3M16 17l5-5-5-5M21 12H9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <span>Log out</span>
+  </a>
+</header>
+<div id="panel" role="dialog" aria-label="Agent usage"></div>
+<iframe id="app" title="Agent of Empires dashboard" allow="clipboard-read; clipboard-write; fullscreen; microphone"></iframe>
+<script>
+(function () {
+  var frame = document.getElementById("app"), unframe = document.getElementById("unframe");
+  var base = "Sheng's Remote Development Desktop";
+  document.getElementById("hostname").textContent = location.host;
+
+  // ---- dashboard frame -------------------------------------------------------------
+  // Only dashboard pages on this site go in the frame.
+  function safe(p) {
+    try {
+      var u = new URL(p || "/", location.origin);
+      if (u.origin !== location.origin || /^\/(login|logout|desktop|desk-api)(\/|$)/.test(u.pathname)) return "/";
+      return u.pathname + u.search + u.hash;
+    } catch (e) { return "/"; }
+  }
+  var last = safe(decodeURIComponent(location.hash.slice(1)));
+  frame.src = last;
+  unframe.href = last;
+  // Keep the address bar and title in step with the dashboard, so a reload returns to the same page.
+  setInterval(function () {
+    try {
+      var l = frame.contentWindow.location, p = l.pathname + l.search + l.hash;
+      if (p !== last && l.href !== "about:blank") {
+        last = p; unframe.href = p;
+        history.replaceState(null, "", "/desktop#" + p);
+      }
+      var t = frame.contentDocument && frame.contentDocument.title;
+      document.title = t && t !== "Agent of Empires" ? t + " · " + base : base;
+    } catch (e) {}
+  }, 500);
+
+  var host = document.getElementById("host");
+  function signedOut() { location.replace("/login?next=" + encodeURIComponent("/desktop#" + last)); }
+
+  // ---- agent usage (desktop platform: GET /desk-api/usage) -------------------------
+  var usageBtn = document.getElementById("usage"), panel = document.getElementById("panel");
+  var report = null, loadedAt = 0;
+
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  }
+  function level(p) { return p == null ? "" : p >= 90 ? "lv-bad" : p >= 70 ? "lv-warn" : "lv-ok"; }
+  function worst(a) {
+    var w = null;
+    ((a.quota && a.quota.windows) || []).forEach(function (x) {
+      if (x.used_percent != null && (w == null || x.used_percent > w)) w = x.used_percent;
+    });
+    return w;
+  }
+  function pct(p) { return Math.round(p) + "%"; }
+  function short(a) { return a.label.replace(" · ", " "); }
+  function num(n) {
+    if (n >= 1e9) return (n / 1e9).toFixed(1) + "B";
+    if (n >= 1e6) return (n / 1e6).toFixed(1) + "M";
+    if (n >= 1e3) return (n / 1e3).toFixed(n >= 1e4 ? 0 : 1) + "K";
+    return String(n);
+  }
+  function ago(iso) {
+    var s = (Date.now() - Date.parse(iso)) / 1000;
+    if (s < 90) return "just now";
+    if (s < 5400) return Math.round(s / 60) + " min ago";
+    if (s < 129600) return Math.round(s / 3600) + " h ago";
+    return Math.round(s / 86400) + " d ago";
+  }
+  function until(iso) {
+    var m = Math.round((Date.parse(iso) - Date.now()) / 60000);
+    if (m <= 0) return "resets now";
+    var d = Math.floor(m / 1440), h = Math.floor((m % 1440) / 60), mm = m % 60;
+    return "resets in " + (d ? d + "d " + h + "h" : h ? h + "h " + mm + "m" : mm + "m");
+  }
+  function tokens(t) { return t.input + t.output + t.cache_read + t.cache_write; }
+
+  function renderPills() {
+    usageBtn.textContent = "";
+    if (!report) return;
+    var overall = null;
+    report.accounts.forEach(function (a) {
+      var w = worst(a), pill = el("span", "pill"), dot = el("i", level(w));
+      pill.appendChild(dot);
+      pill.appendChild(document.createTextNode(short(a) + " "));
+      if (w != null) { pill.appendChild(el("b", null, pct(w))); if (overall == null || w > overall) overall = w; }
+      else if (a.quota && a.quota.source === "pending") pill.appendChild(el("b", null, "…"));
+      else if (a.usage && a.usage.unit === "credits") pill.appendChild(el("b", null, a.usage.windows["7d"].credits.toFixed(1) + " cr"));
+      else pill.appendChild(el("b", null, "—"));
+      pill.title = a.label + (a.detail ? " · " + a.detail : "");
+      usageBtn.appendChild(pill);
+    });
+    var all = el("span", "pill all");
+    all.appendChild(el("i", level(overall)));
+    all.appendChild(document.createTextNode("Usage "));
+    if (overall != null) all.appendChild(el("b", null, pct(overall)));
+    usageBtn.appendChild(all);
+  }
+
+  function renderPanel() {
+    panel.textContent = "";
+    if (!report) { panel.appendChild(el("div", "acct", "Loading usage…")); return; }
+    report.accounts.forEach(function (a) {
+      var box = el("div", "acct"), h = el("h3"), w = worst(a);
+      h.appendChild(el("i", "dot " + level(w)));
+      h.appendChild(document.createTextNode(a.label));
+      if (a.detail) h.appendChild(el("span", null, a.detail));
+      box.appendChild(h);
+      var q = a.quota;
+      ((q && q.windows) || []).forEach(function (x) {
+        var row = el("div", "win"), name = el("div", "name", x.name);
+        var when = x.resets_at ? until(x.resets_at) : (x.detail || x.resets_text || "");
+        if (when) name.appendChild(el("small", null, when));
+        name.title = x.detail || "";
+        var bar = el("div", "bar"), fill = el("div", level(x.used_percent));
+        fill.style.width = Math.min(100, x.used_percent || 0) + "%";
+        bar.appendChild(fill);
+        row.appendChild(name); row.appendChild(bar);
+        row.appendChild(el("div", "pct", x.used_percent == null ? "—" : pct(x.used_percent)));
+        box.appendChild(row);
+      });
+      var meta = [];
+      if (q && q.credits) meta.push(["Credits left ", q.credits]);
+      var u = a.usage;
+      if (u) {
+        var W = u.windows;
+        if (u.unit === "credits") {
+          meta.push(["Used ", W["5h"].credits.toFixed(1) + " cr / 5h · " + W["24h"].credits.toFixed(1) + " / 24h · " + W["7d"].credits.toFixed(1) + " / 7d"]);
+        } else {
+          meta.push(["Tokens ", num(tokens(W["5h"])) + " / 5h · " + num(tokens(W["24h"])) + " / 24h · " + num(tokens(W["7d"])) + " / 7d"]);
+          meta.push(["Output ", num(W["24h"].output) + " / 24h · " + num(W["24h"].requests) + " requests"]);
+        }
+        if (u.models_7d && u.models_7d.length) meta.push(["Models ", u.models_7d.slice(0, 3).map(function (m) { return m.model; }).join(", ")]);
+        if (u.last_activity) meta.push(["Last used ", ago(u.last_activity)]);
+      }
+      if (q && q.as_of) meta.push(["Limits as of ", ago(q.as_of)]);
+      if (meta.length) {
+        var m = el("div", "meta");
+        meta.forEach(function (p, i) {
+          if (i) m.appendChild(el("br"));
+          m.appendChild(document.createTextNode(p[0]));
+          m.appendChild(el("b", null, p[1]));
+        });
+        box.appendChild(m);
+      }
+      if (q && q.note && !(q.windows && q.windows.length)) box.appendChild(el("div", "meta", q.note));
+      if (q && q.error) box.appendChild(el("div", "err", q.error));
+      panel.appendChild(box);
+    });
+    var foot = el("div", "foot"), upd = el("span", null, "Updated " + ago(report.generated_at));
+    var btn = el("button", "btn", "Refresh limits");
+    btn.type = "button";
+    btn.onclick = function () {
+      btn.disabled = true; btn.textContent = "Refreshing…";
+      fetch("/desk-api/usage/refresh", { method: "POST", credentials: "same-origin" })
+        .then(function (r) {
+          if (r.status === 401) return signedOut();
+          setTimeout(load, 8000); setTimeout(load, 25000);
+        })
+        .catch(function () { btn.disabled = false; btn.textContent = "Refresh limits"; });
+    };
+    foot.appendChild(upd); foot.appendChild(btn);
+    panel.appendChild(foot);
+  }
+
+  function load() {
+    return fetch("/desk-api/usage", { cache: "no-store", credentials: "same-origin" })
+      .then(function (r) {
+        host.classList.toggle("off", false);
+        if (r.status === 401) { signedOut(); return null; }
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        return r.json();
+      })
+      .then(function (j) {
+        if (!j) return;
+        report = j; loadedAt = Date.now();
+        renderPills();
+        // Right after the server starts, limits are still being fetched: look again soon.
+        if (j.accounts.some(function (a) { return a.quota && a.quota.source === "pending"; })) setTimeout(load, 10000);
+        if (panel.classList.contains("open")) renderPanel();
+      })
+      .catch(function () { host.classList.toggle("off", !navigator.onLine); });
+  }
+
+  usageBtn.addEventListener("click", function (e) {
+    e.stopPropagation();
+    var open = !panel.classList.contains("open");
+    panel.classList.toggle("open", open);
+    usageBtn.setAttribute("aria-expanded", String(open));
+    if (open) { renderPanel(); if (Date.now() - loadedAt > 30000) load(); }
+  });
+  function closePanel() { panel.classList.remove("open"); usageBtn.setAttribute("aria-expanded", "false"); }
+  document.addEventListener("click", function (e) { if (!panel.contains(e.target)) closePanel(); });
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape") closePanel(); });
+  // Clicks inside the dashboard do not reach this document; close the panel on focus loss too.
+  window.addEventListener("blur", closePanel);
+
+  load();
+  // The usage call doubles as the login check: a 401 means the login expired.
+  setInterval(function () { load(); }, 60000);
+  addEventListener("online", load);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,140 @@
+# Remote Development Desktop
+
+A small web desktop for an AI agent workstation: a remote VM that runs coding agents
+(Claude Code, Codex, Kiro, Antigravity) under [Agent of Empires](https://github.com/agent-of-empires/agent-of-empires)
+(aoe). It puts a sign-in page in front of the aoe web dashboard, wraps the dashboard in a
+desktop frame, and gives that frame a top bar fed by a platform server. The platform's first
+feature is usage: the token, credit and plan-limit usage of every agent account aoe has
+registered on the machine, in one call.
+
+```
+browser ──https──▶ HAProxy ─┬─ /login              sign-in page (static, served by HAProxy)
+                   (login,  ├─ /desktop, /desk-api/ ─▶ desktop-server  127.0.0.1:8090
+                   session  └─ everything else      ─▶ aoe dashboard   127.0.0.1:8080
+                   cookie)
+```
+
+- **HAProxy** does all the authentication: one user in a userlist, a session cookie after
+  sign-in, rate-limited failed attempts. Nothing behind it is reachable without a session.
+- **`/login`** is a static page HAProxy serves itself, so signing in works even when
+  desktop-server is down.
+- **`/desktop`** is the desktop frame: a top bar (usage, connection, full screen, log out)
+  above the dashboard in a same-origin iframe. desktop-server serves it. If desktop-server is
+  down, HAProxy sends `/desktop` to the plain dashboard instead.
+- **desktop-server** is the platform: one Go binary on loopback, standard library only. Each
+  feature is a module that registers its own handlers; API calls live under `/desk-api/`.
+
+## Layout
+
+```
+cmd/desktop-server/     the platform server (flags, wiring, graceful shutdown)
+internal/platform/      Module interface, /desk-api/healthz, JSON helpers
+internal/desktop/       module: serves the /desktop page
+internal/usage/         module: agent account discovery, log readers, quota CLIs, /desk-api/usage
+web/                    login.html (installed for HAProxy) and desktop.html (embedded in the binary)
+haproxy/                build-configs.py: adds the desktop and platform rules to the live config
+deploy/                 systemd user unit for desktop-server
+```
+
+## API
+
+All calls need a signed-in session (HAProxy returns 401 otherwise).
+
+| Call | What it does |
+| --- | --- |
+| `GET /desk-api/healthz` | `{"ok":true,"modules":["desktop","usage"]}` |
+| `GET /desk-api/usage` | the latest usage report for every account (below) |
+| `POST /desk-api/usage/refresh` | asks for fresh plan limits now, except those fetched under a minute ago; `202 {"refreshing":["claude", …]}` |
+
+`GET /desk-api/usage` returns `{"generated_at": …, "accounts": [Account…]}`. Each account:
+
+```jsonc
+{
+  "id": "codex", "agent": "codex", "tool": "codex",   // tool is the aoe tool name
+  "label": "Codex · Pro", "detail": "",               // detail: organization or account hint
+  "quota": {                                          // the provider's plan limits
+    "source": "codex session logs", "fetched_at": "…", "as_of": "…",
+    "plan": "pro", "credits": "62500",
+    "windows": [{"name": "week", "used_percent": 99, "resets_at": "…"}],
+    "note": "…", "error": "…"                         // when there is nothing to show, or a fetch failed
+  },
+  "usage": {                                          // what this machine recorded locally
+    "unit": "tokens",                                 // or "credits" (Kiro)
+    "windows": {"5h": Totals, "24h": Totals, "7d": Totals, "30d": Totals},
+    "models_7d": [{"model": "…", …Totals}],
+    "daily": [{"day": "2026-12-11", …Totals}],        // UTC days, oldest first
+    "files": 12, "last_activity": "…"
+  }
+}
+```
+
+`Totals` is `{input, output, cache_read, cache_write, reasoning, requests, credits}`; `input`
+excludes cached input. A quota with `"source": "pending"` is still being fetched, right after
+the server starts.
+
+## Where the numbers come from
+
+Accounts are each installed agent's default login plus every aoe tool with its own config
+directory (`[session.agent_config_dir]` in aoe's `config.toml`, mapped to an agent by
+`[session.agent_detect_as]`), so a second Claude Code login registered in aoe shows up as its
+own account.
+
+| Agent | Local usage | Plan limits |
+| --- | --- | --- |
+| Claude Code | `<config dir>/projects/**/*.jsonl`, each API message counted once per account by its id | `claude -p /usage`, run per account with no user settings and no session kept |
+| Codex | `$CODEX_HOME/sessions/**/rollout-*.jsonl` `token_count` events | the newest `rate_limits` snapshot in those logs |
+| Kiro | `~/.kiro/sessions/cli/*.json` per-turn metered credits | none recorded locally |
+| Antigravity | none recorded locally | `agy usage --json` |
+
+Logs are read incrementally (every minute by default) and kept as hourly buckets for 30
+days. Limit CLIs run every 10 minutes per account, with a clean environment (no aoe session
+variables); a failed fetch keeps the last good numbers and shows the error beside them.
+From the login files only the plan, rate-limit tier and organization name are read, never a
+token.
+
+## Build and test
+
+Needs Go (see `go.mod`); no other dependencies.
+
+```sh
+make            # vet, gofmt check, tests with -race, build bin/desktop-server
+```
+
+## Deploy
+
+On the VM that runs aoe, behind an HAProxy that already serves the sign-in page and proxies
+aoe (see `haproxy/build-configs.py` for the rules it expects to find):
+
+```sh
+make install          # desktop-server as a systemd user service on 127.0.0.1:8090
+make install-web      # login page to /etc/haproxy/aoe/, check and reload HAProxy (sudo)
+```
+
+To add the desktop and platform rules to the live HAProxy config, build a candidate and a
+throwaway test instance, try the test instance, then install the candidate:
+
+```sh
+mkdir -p haproxy/build
+openssl rand -hex 12 > haproxy/build/.testpass                   # throwaway test password
+hash=$(openssl passwd -6 -stdin < haproxy/build/.testpass)
+sudo cat /etc/haproxy/haproxy.cfg | python3 -I haproxy/build-configs.py haproxy/build "$hash"
+sudo haproxy -f haproxy/build/haproxy.cfg.test -db               # https://<domain>:18443
+sudo cp /etc/haproxy/haproxy.cfg /etc/haproxy/haproxy.cfg.bak-$(date +%Y%m%d%H%M%S)
+sudo install -m 644 haproxy/build/haproxy.cfg.candidate /etc/haproxy/haproxy.cfg
+sudo haproxy -c -f /etc/haproxy/haproxy.cfg && sudo systemctl reload haproxy
+```
+
+The builder is idempotent: running it on its own output changes nothing.
+
+## Security notes
+
+- desktop-server has no authentication of its own. Keep it on loopback; HAProxy is the only
+  way in, and it strips the bearer token it injects for aoe before proxying to the platform.
+- The desktop page cannot be framed (`X-Frame-Options: DENY`, `frame-ancestors 'none'`). aoe's
+  own headers are relaxed to same-origin framing only, so the desktop can embed it and other
+  sites still cannot.
+- The page builds all content with `textContent`; nothing from the API is parsed as HTML.
+
+## License
+
+[Apache License 2.0](LICENSE)

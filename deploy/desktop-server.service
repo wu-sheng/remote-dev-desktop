@@ -1,0 +1,13 @@
+[Unit]
+Description=Remote development desktop platform (desktop-server)
+After=network-online.target
+
+[Service]
+ExecStart=%h/.local/bin/desktop-server --listen 127.0.0.1:8090
+Restart=on-failure
+RestartSec=5
+# The agent CLIs it runs for quota numbers (claude, agy) are found on this PATH.
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+
+[Install]
+WantedBy=default.target

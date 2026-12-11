@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#0a0c10">
+<title>Sign in · Sheng's Remote Development Desktop</title>
+<link rel="icon" href="/favicon.ico">
+<style>
+:root{color-scheme:dark;--bg:#0a0c10;--panel:#11141a;--line:#232833;--text:#e8eaef;--muted:#8a91a0;--accent:#e3a447;--accent-2:#3fbfa9;--danger:#f07a80}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",sans-serif;-webkit-font-smoothing:antialiased}
+.bg{position:fixed;inset:0;pointer-events:none;background:
+  radial-gradient(900px 520px at 12% 8%,rgba(227,164,71,.13),transparent 60%),
+  radial-gradient(760px 520px at 92% 96%,rgba(63,191,169,.10),transparent 60%),
+  radial-gradient(rgba(255,255,255,.05) 1px,transparent 1px) 0 0/22px 22px}
+.wrap{position:relative;min-height:100%;display:grid;grid-template-columns:1.1fr 1fr;max-width:1120px;margin:0 auto;padding:max(32px,env(safe-area-inset-top)) 32px max(32px,env(safe-area-inset-bottom));gap:56px;align-items:center}
+.brand .mark{display:flex;align-items:center;gap:12px;margin-bottom:28px}
+.brand .mark span{font-size:13px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted)}
+.eyebrow{display:inline-flex;align-items:center;gap:8px;font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:var(--accent);border:1px solid rgba(227,164,71,.35);background:rgba(227,164,71,.08);padding:5px 10px;border-radius:999px}
+.eyebrow i{width:6px;height:6px;border-radius:50%;background:var(--accent-2);box-shadow:0 0 0 3px rgba(63,191,169,.18)}
+h1{font-size:44px;line-height:1.08;letter-spacing:-.02em;margin:18px 0 14px;font-weight:700}
+h1 em{font-style:normal;background:linear-gradient(90deg,var(--accent),#f3cf8e);-webkit-background-clip:text;background-clip:text;color:transparent}
+.lede{color:var(--muted);font-size:16px;max-width:460px;margin:0 0 28px}
+.term{background:rgba(17,20,26,.85);border:1px solid var(--line);border-radius:12px;max-width:470px;box-shadow:0 20px 50px rgba(0,0,0,.35);overflow:hidden}
+.term .bar{display:flex;gap:6px;padding:10px 12px;border-bottom:1px solid var(--line)}
+.term .bar b{width:10px;height:10px;border-radius:50%;background:#2c313c}
+.term pre{margin:0;padding:14px 16px;font:12.5px/1.75 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#b9bfcc;white-space:pre-wrap}
+.term .p{color:var(--accent)} .term .ok{color:var(--accent-2)} .term .dim{color:#5d6475}
+.card{background:linear-gradient(180deg,rgba(23,27,35,.92),rgba(17,20,26,.92));border:1px solid var(--line);border-radius:16px;padding:34px 32px 26px;box-shadow:0 30px 80px rgba(0,0,0,.45);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);max-width:400px;width:100%;justify-self:center}
+.card h2{margin:0 0 4px;font-size:20px;font-weight:650}
+.card .sub{margin:0 0 22px;color:var(--muted);font-size:14px}
+label{display:block;font-size:12.5px;color:#a9afbc;margin:14px 0 6px;letter-spacing:.02em}
+input{width:100%;padding:12px 13px;border-radius:10px;border:1px solid var(--line);background:#0c0f14;color:inherit;font-size:16px;transition:border-color .15s,box-shadow .15s}
+input:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px rgba(227,164,71,.18)}
+button{width:100%;margin-top:22px;padding:12px;border:0;border-radius:10px;background:linear-gradient(180deg,#e9ad55,#d6923a);color:#17130b;font-weight:650;font-size:15.5px;cursor:pointer;transition:filter .15s,transform .05s}
+button:hover{filter:brightness(1.06)} button:active{transform:translateY(1px)}
+button:disabled{opacity:.6;cursor:default}
+#err{min-height:20px;margin-top:12px;color:var(--danger);font-size:13.5px}
+.foot{display:flex;align-items:center;gap:8px;margin-top:10px;padding-top:16px;border-top:1px solid var(--line);color:#6f7685;font-size:12.5px}
+.foot svg{flex:none}
+@media (max-width:860px){
+  .wrap{grid-template-columns:1fr;gap:28px;padding:max(28px,env(safe-area-inset-top)) 20px max(24px,env(safe-area-inset-bottom));align-content:center}
+  .term,.lede{display:none}
+  .brand{text-align:center}
+  .brand .mark{justify-content:center;margin-bottom:18px}
+  h1{font-size:28px;margin:14px 0 0}
+  .card{padding:26px 22px 20px}
+}
+</style>
+</head>
+<body>
+<div class="bg"></div>
+<div class="wrap">
+  <section class="brand">
+    <div class="mark">
+      <svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true"><rect x="1" y="1" width="32" height="32" rx="9" fill="#151922" stroke="#2c3340"/><path d="M9.5 12.5l5 4.5-5 4.5" fill="none" stroke="#e3a447" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M17 22h7.5" stroke="#e8eaef" stroke-width="2.2" stroke-linecap="round"/><circle cx="25.5" cy="10" r="2.6" fill="#3fbfa9"/></svg>
+      <span>remote desktop</span>
+    </div>
+    <div class="eyebrow"><i></i>AI agent workstation</div>
+    <h1>Sheng's Remote <em>Development</em> Desktop</h1>
+    <p class="lede">Coding agents, terminals and reviews, running around the clock on a dedicated machine.</p>
+    <div class="term" aria-hidden="true">
+      <div class="bar"><b></b><b></b><b></b></div>
+<pre><span class="p">$</span> aoe status
+<span class="ok">●</span> agents           <span class="dim">online</span>
+<span class="ok">●</span> workspaces       <span class="dim">in sync</span>
+<span class="ok">●</span> reviews          <span class="dim">on call</span>
+<span class="p">$</span> <span class="dim">waiting for sign-in…</span></pre>
+    </div>
+  </section>
+  <main class="card">
+    <h2>Sign in</h2>
+    <p class="sub">Welcome back. Your agents kept working.</p>
+    <form id="f" method="post" action="/login/session">
+      <label for="u">Username</label>
+      <input id="u" name="username" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required>
+      <label for="p">Password</label>
+      <input id="p" name="password" type="password" autocomplete="current-password" required>
+      <button id="b" type="submit">Sign in</button>
+      <div id="err" role="alert"></div>
+    </form>
+    <noscript><p>JavaScript is required to sign in.</p></noscript>
+    <div class="foot">
+      <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10V7a5 5 0 0110 0v3" fill="none" stroke="currentColor" stroke-width="2"/><rect x="4" y="10" width="16" height="11" rx="2.5" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+      <span id="host">Encrypted connection</span>
+    </div>
+  </main>
+</div>
+<script>
+(function () {
+  var params = new URLSearchParams(location.search);
+  // Inside the desktop frame: sign in at the top level, then come back to the same page in the frame.
+  if (window.top !== window.self) {
+    top.location.replace("/login?next=" + encodeURIComponent("/desktop#" + (params.get("next") || "/")));
+    return;
+  }
+  var f = document.getElementById("f"), b = document.getElementById("b"), err = document.getElementById("err");
+  document.getElementById("host").textContent = location.host + " · encrypted connection";
+  var standalone = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
+  // Return only to a page on this site, never to /login or /logout. A browser tab opens the
+  // desktop frame by default; the installed iPhone app keeps the plain dashboard.
+  function target() {
+    var t;
+    try { t = new URL(params.get("next") || "/", location.origin); } catch (e) { return standalone ? "/" : "/desktop"; }
+    if (t.origin !== location.origin || /^\/log(in|out)(\/|$)/.test(t.pathname)) t = new URL("/", location.origin);
+    if (t.pathname === "/" && !t.search && !standalone) return "/desktop";
+    return t.pathname + t.search + t.hash;
+  }
+  f.addEventListener("submit", function (e) {
+    e.preventDefault();
+    b.disabled = true; err.textContent = "";
+    // HAProxy checks the credentials as HTTP Basic auth against userlist aoe_web_users.
+    var cred = btoa(unescape(encodeURIComponent(f.username.value + ":" + f.password.value)));
+    fetch("/login/session", { method: "POST", headers: { Authorization: "Basic " + cred }, credentials: "same-origin", cache: "no-store" })
+      .then(function (r) {
+        if (r.status === 204) { location.replace(target()); return; }
+        err.textContent = r.status === 429 ? "Too many attempts. Wait a minute and try again." : "Wrong username or password.";
+        b.disabled = false; f.password.select();
+      })
+      .catch(function () { err.textContent = "Network error. Try again."; b.disabled = false; });
+  });
+  if (!f.username.value && matchMedia("(pointer: fine)").matches) f.username.focus();
+})();
+</script>
+</body>
+</html>

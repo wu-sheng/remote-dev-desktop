@@ -1,0 +1,89 @@
+// Package usage collects token, credit and quota usage from the coding agents that aoe
+// runs on this machine, one entry per agent account.
+package usage
+
+import "time"
+
+// Report is the payload of GET /desk-api/usage.
+type Report struct {
+	GeneratedAt time.Time `json:"generated_at"`
+	Accounts    []Account `json:"accounts"`
+}
+
+// Account is one login of one agent, e.g. the `claude-company` Claude Code account.
+type Account struct {
+	ID     string `json:"id"`     // unique, e.g. "claude-company"
+	Agent  string `json:"agent"`  // claude, codex, kiro, antigravity
+	Tool   string `json:"tool"`   // aoe tool name
+	Label  string `json:"label"`  // display name, e.g. "Claude · Team"
+	Detail string `json:"detail"` // organization or account hint
+	Quota  *Quota `json:"quota,omitempty"`
+	Usage  *Usage `json:"usage,omitempty"`
+}
+
+// Quota is the provider's view of the plan limits, as last fetched.
+type Quota struct {
+	Source    string    `json:"source"`
+	FetchedAt time.Time `json:"fetched_at"`
+	// AsOf is when the provider produced the numbers, when that differs from FetchedAt
+	// (Codex only records them when it is used).
+	AsOf    *time.Time `json:"as_of,omitempty"`
+	Plan    string     `json:"plan,omitempty"`
+	Credits string     `json:"credits,omitempty"`
+	Windows []Window   `json:"windows,omitempty"`
+	Note    string     `json:"note,omitempty"`
+	Error   string     `json:"error,omitempty"`
+}
+
+// Window is one limit, such as a 5-hour or weekly allowance.
+type Window struct {
+	Name        string     `json:"name"`
+	UsedPercent *float64   `json:"used_percent,omitempty"`
+	ResetsAt    *time.Time `json:"resets_at,omitempty"`
+	ResetsText  string     `json:"resets_text,omitempty"`
+	Detail      string     `json:"detail,omitempty"`
+}
+
+// Usage is what this machine recorded locally for the account.
+type Usage struct {
+	Unit         string            `json:"unit"` // "tokens" or "credits"
+	Windows      map[string]Totals `json:"windows"`
+	Models7d     []ModelTotals     `json:"models_7d"`
+	Daily        []DayTotals       `json:"daily"` // UTC days, oldest first
+	Files        int               `json:"files"`
+	LastActivity *time.Time        `json:"last_activity,omitempty"`
+	Note         string            `json:"note,omitempty"`
+}
+
+// Totals sums usage over a period. Input excludes cached input.
+type Totals struct {
+	Input      int64   `json:"input"`
+	Output     int64   `json:"output"`
+	CacheRead  int64   `json:"cache_read"`
+	CacheWrite int64   `json:"cache_write"`
+	Reasoning  int64   `json:"reasoning"`
+	Requests   int64   `json:"requests"`
+	Credits    float64 `json:"credits"`
+}
+
+// ModelTotals is Totals for one model.
+type ModelTotals struct {
+	Model string `json:"model"`
+	Totals
+}
+
+// DayTotals is Totals for one UTC day.
+type DayTotals struct {
+	Day string `json:"day"`
+	Totals
+}
+
+func (t *Totals) add(o Totals) {
+	t.Input += o.Input
+	t.Output += o.Output
+	t.CacheRead += o.CacheRead
+	t.CacheWrite += o.CacheWrite
+	t.Reasoning += o.Reasoning
+	t.Requests += o.Requests
+	t.Credits += o.Credits
+}
