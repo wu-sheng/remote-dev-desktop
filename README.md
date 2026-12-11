@@ -88,14 +88,16 @@ the aoe session's title and group. A Claude subagent's use counts for its parent
 aoe did not start (a script, `codex exec review`) is named after its working directory, with
 `via` saying what started it. Antigravity keeps no local log, so it has no `active` block.
 
-The desktop's usage panel lists, per account, the aoe sessions that used it (count first) and
-opens one in the dashboard on click; runs outside aoe are summed up in one line.
+The desktop's usage panel lists, per account, the aoe sessions that used it (count first), each
+with the models and effort levels it used, and opens one in the dashboard on click; runs outside
+aoe are summed up in one line.
 
 ### Watched models and efforts
 
 Some models and effort levels are for specific demand only. desktop-server flags every session
 that used one in the last 15 minutes (`watched`); the desktop lists those sessions at the top of
-the usage panel and rings the usage button in orange while there are any. The watch list is
+the usage panel, shows the watched models and efforts in orange in every session's list, and
+rings the usage button in orange while there are any. The watch list is
 set by flags: `--watch-models` takes glob patterns over model ids, matched case-insensitively
 with `.` and `-` alike (default `*fable-5*`: Fable 5, 5.1 and 5.2), and `--watch-efforts` takes
 effort levels (default `ultra`). Claude Code records the effort on each transcript line and Codex
