@@ -27,9 +27,9 @@ browser ──https──▶ HAProxy ─┬─ /login                    sign-in
   manifest, so the app can be installed from it too. One usage pill sums up all accounts at
   every screen width: how many are under 70% of their most-used weekly limit (Kiro: monthly
   credits), at 70–90% and at 90% or more; its tooltip and the usage panel give each account's
-  numbers, and 5-hour session limits are in the panel. While the frame shows an aoe session,
-  the top bar links to that session's code, and the File Workspaces menu lists the code of the
-  sessions active in the last hour; code opens in a panel over the dashboard (see
+  numbers, and 5-hour session limits are in the panel. The top bar's File Workspaces menu lists
+  the code of the sessions active in the last hour, and code links in the dashboard's
+  conversations open there too; code opens in a panel over the dashboard (see
   [On the desktop](#on-the-desktop)).
 - **desktop-server** is the platform: one Go binary on loopback, standard library only. Each
   feature is a module that registers its own handlers; API calls live under `/desk-api/`.
@@ -61,14 +61,19 @@ All calls need a signed-in session (HAProxy returns 401 otherwise).
 | `GET /desk-api/usage` | the latest usage report for every account (below) |
 | `POST /desk-api/usage/refresh` | asks for fresh plan limits now, except those fetched under a minute ago; `202 {"refreshing":["claude", …]}` |
 | `GET /code-view/{id}` | the code view page for a root (`?file=<path>&line=<n>` opens a file at a line) |
-| `GET /desk-api/code-view/sessions/{session}` | an aoe session's roots, its own directory first: `{"session", "title", "roots": [{"id", "name", "branch", "git", "primary", "href"}], "note"}` |
+| `GET /desk-api/code-view/sessions/{session}` | an aoe session's roots, its own directory first: `{"session", "title", "roots": [{"id", "name", "path", "branch", "detached", "git", "primary", "href"}], "note"}` |
 | `GET /desk-api/code-view/sessions` | every untrashed aoe session as `[{"id", "title"}]`, by title; the desktop no longer reads it (File Workspaces reads aoe's own list), it stays for pages opened before |
-| `GET /desk-api/code-view/roots/{id}` | a root's `{"id", "name", "branch", "git", "href"}` |
+| `GET /desk-api/code-view/roots/{id}` | a root's `{"id", "name", "branch", "detached", "git", "href"}`, without its path |
 | `GET /desk-api/code-view/roots/{id}/tree?path=<dir>` | one directory: `{"path", "entries": [{"name", "type", "size", "target"}], "truncated"}` |
 | `GET /desk-api/code-view/roots/{id}/file?path=<file>` | a file: `{"path", "size", "lang", "text", "lines", "tokens", "kinds", "truncated", "binary"}` |
 
 The code view calls are read-only (GET only). A root that is gone answers `410` with
 `"state": "gone"`, one whose directory was replaced `410` with `"state": "replaced"`.
+
+In a root, `git` marks a Git working tree, `branch` is its checked-out branch, and with
+`detached` it is the short commit id of a detached HEAD instead; a directory without Git has
+neither. `path` is the root's absolute directory. Only a session's root list carries it, for
+File Workspaces to show; links and the code view page name a root by `id` alone.
 
 `GET /desk-api/usage` returns `{"generated_at": …, "watch": {"models": […], "efforts": […]},
 "schedule": {"logs_seconds": 60, "limits_seconds": 1200}, "accounts": [Account…]}`. Each account:
@@ -182,10 +187,17 @@ and served from it; the page puts the text in the document as text and colors th
 ### On the desktop
 
 The toolbar has **Usage** and **File Workspaces**. On phones, **Menu** opens these controls.
-Usage shows green, yellow and red account counts in one button. The session open in the
-dashboard has direct links to its worktrees below the toolbar.
+Usage shows green, yellow and red account counts in one button. Code is reached through File
+Workspaces, a dropdown, and through code links in the dashboard's conversations.
 
-**File Workspaces** lists the aoe sessions active in the last hour: Running, Starting or Waiting
+**File Workspaces** opens directly under its button, its left edge on the button's when it
+fits and moved left until it does otherwise. On phones, where the button is in the Menu
+dropdown that closes as File Workspaces opens, it opens under the Menu button. It is as wide as
+880 px or the window allows, inside the screen's safe areas, follows its button as the window
+is resized or the phone turned, and never scrolls sideways. Opened from the keyboard or on a
+phone, it takes the focus; Escape closes it and gives the focus back to its button.
+
+It lists the aoe sessions active in the last hour: Running, Starting or Waiting
 now, or created, last accessed or gone idle at most an hour ago. It reads aoe's own live list,
 `GET /api/sessions?state=untrashed` on this site (the dashboard's API, signed in through
 HAProxy like the dashboard), and groups and orders the sessions as aoe's sidebar does, by the
@@ -206,13 +218,25 @@ The grouping and order come from every session, so a session shows where aoe sho
 hour only decides which sessions are listed. The grouping is a port of aoe v1.27.0's web
 dashboard (`useWorkspaces`, `useRepoGroups`, `sidebarGroups`, `sidebarSort`, `groupOrder`).
 While the menu is open it reads the list again every 30 seconds, so the hour moves on, and
-keeps the sessions you opened open. A session opens to its worktrees, each labeled with its
-name and stable `{id}`; one worktree can be listed under several sessions. **Recent** reopens
-the last file and line viewed in this browser, only for the worktrees of the listed sessions.
+keeps the sessions you opened open. The session open in the dashboard is opened to start with.
+A session opens to its worktrees. Each row shows what the root is (a branch icon for a Git
+worktree, a commit icon for one with a detached HEAD, a folder for a directory without Git;
+screen readers hear it as text), its name, its branch (or "detached at" its commit) and its full
+path on this machine, wrapped rather than cut off. The root's id is only in the link. One
+worktree can be listed under several sessions.
 
-**The code panel.** A plain click on a worktree link (in File Workspaces, Recent, or below the
-toolbar) or on a code view link of this site in the dashboard, such as an agent's link in a
-conversation, opens the code in a panel over the dashboard. The dashboard stays loaded under
+**Recent**, at the top, is the code viewed in this browser, by worktree: each worktree once,
+the one viewed last first, with the files viewed in it under it, newest first, each at the line
+last shown and marked "Viewed 23 min ago". A worktree opened but with no file viewed yet is
+listed on its own. Opening a file again moves it up rather than adding it twice; the list keeps
+at most 5 files per worktree and 30 in all. Recent shows only the worktrees of the listed
+sessions, with their name, branch and path as the sessions list them now, also for entries kept
+by older versions of the pages. The list in the browser holds ids, names, branches, files and
+lines, no paths.
+
+**The code panel.** A plain click on a worktree or file link in File Workspaces, or on a code
+view link of this site in the dashboard, such as an agent's link in a conversation, opens the
+code in a panel over the dashboard. The dashboard stays loaded under
 it, with its live session; the panel is the code view page in a same-origin iframe. The links
 keep their real addresses: right-click to copy one, and a click with a modifier key or the
 middle button opens a new tab or window as before; the panel's **New tab** button has the
@@ -367,6 +391,10 @@ session; it still proxies to the real aoe and desktop-server.
   session records and by the MCP tool agents run, in a registry only the user can read or
   write. A browser can make desktop-server register a session's own directory (by asking for
   the session's roots), never a path of its choosing.
+- A root's absolute path is sent only in a session's root list, to the signed-in desktop,
+  which shows it in File Workspaces and keeps it out of its storage. Links, the code view page
+  and its root call carry the opaque id only, so a shared link says nothing about the machine's
+  directories.
 - The code view page runs only its own script and style sheet (`script-src 'self'`, no inline
   code), shows file contents as text, and may be framed by this site only. File and API
   responses are JSON with `X-Content-Type-Options: nosniff`.

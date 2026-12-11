@@ -260,7 +260,7 @@ test("a worktree row shows its kind, name, branch and full path, and no id", () 
   assert.equal(det.children[0].getAttribute("aria-label"), "Git worktree, detached HEAD");
   assert.ok(det.children[0].classList.contains("detached"));
   assert.equal(det.querySelector(".br").textContent, "detached at 1a2b3c4");
-  assert.equal(det.querySelector(".when").textContent, "2 min ago");
+  assert.equal(det.querySelector(".when").textContent, "Viewed 2 min ago", "a viewing time, not a commit's");
 
   const dir = row({ id: C, name: "notes", branch: "", git: false, detached: true, path: "" });
   assert.equal(dir.children[0].getAttribute("aria-label"), "Directory, not Git");
@@ -279,7 +279,8 @@ test("a Recent file row shows the file in its worktree, at its line", () => {
   assert.equal(a.querySelector(".fdir").textContent, "pkg/sub/");
   assert.equal(a.querySelector(".fbase").textContent, "y.go");
   assert.equal(a.querySelector(".fline").textContent, ":7");
-  assert.equal(a.querySelector(".when").textContent, "2 min ago");
+  assert.equal(a.querySelector(".when").textContent, "Viewed 2 min ago");
+  assert.equal(a.querySelector(".when").title, "Last viewed in this browser 2 min ago");
   const top = W.fileRow(doc, doc.createElement("a"), { id: A, name: "api", file: "main.go", line: 0 }, "");
   assert.equal(top.textContent, "main.go");
   assert.equal(top.querySelector(".fdir"), null);
@@ -428,11 +429,12 @@ test("the menu lists the groups, opens the current session and keeps Recent to l
   assert.equal(groups[0].getAttribute("aria-label"), "Recent in shared");
   assert.equal(kindOf(groups[1].children[0]), "Git worktree, detached HEAD");
   assert.equal(groups[1].children[0].querySelector(".br").textContent, "detached at 1a2b3c4");
-  assert.equal(groups[1].children[0].querySelector(".when").textContent, "3 min ago", "opened at no file: when");
+  assert.equal(groups[1].children[0].querySelector(".when").textContent, "Viewed 3 min ago", "opened at no file: when");
   assert.equal(kindOf(groups[2].children[0]), "Directory, not Git");
   const file = groups[0].querySelector("div.rfiles a");
   assert.equal(file.getAttribute("href"), "/code-view/cccccccccccccccc?file=x.go&line=3");
-  assert.equal(file.textContent, "x.go:31 min ago");
+  assert.equal(file.textContent, "x.go:3Viewed 1 min ago");
+  assert.equal(file.querySelector(".when").title, "Last viewed in this browser 1 min ago");
   // Ids are in the links only: no row shows one.
   for (const id of ["aaaaaaaaaaaaaaaa", "cccccccccccccccc", "dddddddddddddddd", "ffffffffffffffff"]) assert.ok(!m.box.textContent.includes(id), id);
   assert.doesNotMatch(m.box.textContent, /[{}]/);

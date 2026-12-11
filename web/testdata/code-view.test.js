@@ -45,12 +45,13 @@ function page(win) {
   add(add(view, "div", "scroller"), "table", "code");
 }
 
-// Runs code-view.js in win, which shows /code-view/ROOT (at search).
-function run(win, search) {
+// Runs code-view.js in win, which shows /code-view/ROOT (at search), with this browser's
+// storage holding seed (key to value) to start with.
+function run(win, search, seed) {
   win._setURL(ORIGIN + "/code-view/" + ROOT + (search || ""));
   win.history.entries[0].url = win.location.href;
   page(win);
-  const store = new Map();
+  const store = new Map(Object.entries(seed || {}));
   win.fetched = [];
   Object.assign(win, {
     addEventListener: win.addEventListener.bind(win),
@@ -194,4 +195,38 @@ test("a code link in the dashboard opens in the panel, and the code view there c
   assert.equal(app.inert, false);
   assert.equal(dash.document.activeElement, a, "focus is back on the link");
   assert.equal(dash.location.pathname, "/session/a1a1a1a1a1a1a1a1", "the dashboard never moved");
+});
+
+// The code view and the desktop keep this browser's recent code by the same rules
+// (desktop-workspaces.js, addRecent): one entry per root and file, newest first, no root-only
+// entry once the root has files, bounded; lists older pages kept, one entry per root, are put
+// in order on the first write.
+test("the code view keeps recent code by the desktop's rules, from older lists too", async () => {
+  const T = Date.now() - 60000, OTHER = "bbbbbbbbbbbbbbbb";
+  const legacy = [
+    { id: ROOT, name: "api-then", branch: "old", file: "main.go", line: 9, at: T - 1000 }, // the file opened again
+    { id: OTHER, name: "web", branch: "main", file: "/src/app.js/", line: "3", at: T - 2000 },
+    { id: ROOT, name: "api", branch: "feat/x", file: "", line: 0, at: T - 500 }, // the root, which has files
+    { id: "NOT-AN-ID", name: "x", at: T }, null, "text",
+  ];
+  const win = run(new Window({ origin: ORIGIN }), "?file=main.go&line=2", { "desk.codeRecent": JSON.stringify(legacy) });
+  await tick();
+  const read = () => JSON.parse(win.store.get("desk.codeRecent"));
+  let got = read();
+  const x = (file, line) => ({ id: ROOT, name: "api", branch: "feat/x", file, line });
+  assert.deepEqual(got, W.addRecent(legacy, x("main.go", 2), got[0].at));
+  assert.deepEqual(got.map((e) => [e.id, e.file, e.line]), [[ROOT, "main.go", 2], [OTHER, "src/app.js", 3]]);
+  assert.ok(got[0].at > T);
+
+  // A line clicked: the same file's entry, at its new line.
+  let before = got;
+  $(win, "code").querySelector('a[data-n="3"]').click();
+  got = read();
+  assert.deepEqual(got, W.addRecent(before, x("main.go", 3), got[0].at));
+  assert.equal(got.filter((e) => e.id === ROOT && e.file === "main.go").length, 1);
+
+  // The root at no file: nothing new, the root has a file.
+  before = got;
+  $(win, "rootName").click();
+  assert.deepEqual(read(), before);
 });
