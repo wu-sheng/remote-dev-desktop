@@ -10,7 +10,7 @@ import (
 
 func TestServesDesktopPage(t *testing.T) {
 	mux := http.NewServeMux()
-	New().Register(mux)
+	New("Sheng").Register(mux)
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
 	resp, err := http.Get(srv.URL + "/desktop")
@@ -19,7 +19,7 @@ func TestServesDesktopPage(t *testing.T) {
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "Sheng's Remote Development Desktop") {
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), "<title>Sheng&#39;s Remote Development Desktop</title>") {
 		t.Fatalf("status %d, body %.80q", resp.StatusCode, body)
 	}
 	for k, want := range map[string]string{"X-Frame-Options": "DENY", "Cache-Control": "no-store"} {

@@ -14,16 +14,18 @@ const csp = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-i
 	"img-src 'self' data:; frame-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
 
 // Module serves the desktop page.
-type Module struct{}
+type Module struct {
+	page []byte
+}
 
-// New returns the desktop page module.
-func New() *Module { return &Module{} }
+// New returns the desktop page module; owner names whose desktop it is ("" for none).
+func New(owner string) *Module { return &Module{page: web.Render(web.Desktop, owner)} }
 
 // Name is the module name on the platform.
 func (*Module) Name() string { return "desktop" }
 
 // Register serves GET /desktop.
-func (*Module) Register(mux *http.ServeMux) {
+func (m *Module) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /desktop", func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("Content-Type", "text/html; charset=utf-8")
@@ -34,7 +36,7 @@ func (*Module) Register(mux *http.ServeMux) {
 		if r.Method == http.MethodHead {
 			return
 		}
-		_, _ = w.Write(web.Desktop)
+		_, _ = w.Write(m.page)
 	})
 }
 

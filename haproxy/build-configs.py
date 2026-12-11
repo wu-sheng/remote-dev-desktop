@@ -9,7 +9,8 @@ they hold the password hash and session secrets):
                          (idempotent: running it on its own output changes nothing)
   haproxy.cfg.test       the same frontend on 127.0.0.1:18443 only, with a throwaway
                          password, its own session cookie and secret (test-*.map), the
-                         login page from ../web, and Host (and the test Origin) rewritten
+                         login page from ../web (test-login.html, untitled: no owner's
+                         name), and Host (and the test Origin) rewritten
                          to the live domain, the first name in the host allowlist, so aoe
                          accepts the test port; it proxies to the same aoe and
                          desktop-server as the live config
@@ -163,7 +164,10 @@ check(allow, "host allowlist not found")
 domain = next((h for h in allow.group(1).split() if ":" not in h and not re.fullmatch(r"[0-9.]+", h)), None)
 check(domain, "no domain name in the host allowlist")
 t = t.replace(allow.group(0), allow.group(0)[:-1] + f"{domain}:18443 }}")
-t = t.replace("/etc/haproxy/aoe/login.html", str(here.parent / "web" / "login.html"))
+# The login page from this tree, with the owner's name left out (desktop-server
+# --print-login-page fills it in for the live page).
+test_login = (here.parent / "web" / "login.html").read_text().replace("<!--owner-->", "")
+t = t.replace("/etc/haproxy/aoe/login.html", str(out.resolve() / "test-login.html"))
 # Its own session: cookies are not port-scoped, so the test instance must neither accept the
 # live cookie nor hand out the live secret.
 secret = secrets.token_hex(24)
@@ -190,6 +194,7 @@ check(maps <= allowed, f"the test instance references other maps: {sorted(maps -
 # Everything checked: write.
 for path, text in test_maps.items():
     write_private(path, text)
+write_private(out / "test-login.html", test_login)
 write_private(out / "haproxy.cfg.candidate", s)
 write_private(out / "haproxy.cfg.test", t)
 print("wrote", out / "haproxy.cfg.candidate", "and", out / "haproxy.cfg.test")

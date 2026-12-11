@@ -33,7 +33,8 @@ cmd/desktop-server/     the platform server (flags, wiring, graceful shutdown)
 internal/platform/      Module interface, /desk-api/healthz, JSON helpers
 internal/desktop/       module: serves the /desktop page
 internal/usage/         module: agent account discovery, log readers, quota CLIs, /desk-api/usage
-web/                    login.html (installed for HAProxy) and desktop.html (embedded in the binary)
+web/                    desktop.html and login.html, embedded in the binary; login.html is rendered
+                        for HAProxy at install
 haproxy/                build-configs.py: adds the desktop and platform rules to the live config
 deploy/                 systemd user unit for desktop-server
 ```
@@ -141,9 +142,16 @@ aoe (see `haproxy/build-configs.py` for the rules it expects to find):
 
 ```sh
 loginctl enable-linger "$USER"   # once: start the user's services at boot, without a login
+echo 'OWNER = Sheng' > local.mk  # once, optional: whose desktop it is (see below)
 make install                     # desktop-server as a systemd user service on 127.0.0.1:8090
 make install-web                 # login page to /etc/haproxy/aoe/, check and reload HAProxy (sudo)
 ```
+
+`OWNER` names the desktop: both pages are titled "Sheng's Remote Development Desktop", or
+plainly "Remote Development Desktop" without it. `make install` passes it to desktop-server
+(`--owner`), and `make install-web` renders the login page with it
+(`desktop-server --owner … --print-login-page`). Set it in the git-ignored `local.mk`, or per
+run (`make install install-web OWNER=Sheng`); it may not contain `" \ % $ |` or `&`.
 
 desktop-server restarts whenever it exits and starts at boot. While it is down, HAProxy sends
 `/desktop` to the plain dashboard.

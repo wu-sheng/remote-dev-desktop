@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#0b0d12">
-<title>Sheng's Remote Development Desktop</title>
+<title><!--owner-->Remote Development Desktop</title>
 <link rel="icon" href="/favicon.ico">
 <style>
 :root{color-scheme:dark;--orange:#ff8a3d;--bg:#0b0d12;--line:#20252e;--text:#e8eaef;--muted:#8a91a0;--accent:#e3a447;--ok:#3fbfa9;--warn:#e3a447;--bad:#f07a80;--panel:#10131a}
@@ -83,7 +83,7 @@ a.sname:hover{color:var(--accent)}
 <header>
   <div class="brand">
     <svg width="24" height="24" viewBox="0 0 34 34" aria-hidden="true"><rect x="1" y="1" width="32" height="32" rx="9" fill="#151922" stroke="#2c3340"/><path d="M9.5 12.5l5 4.5-5 4.5" fill="none" stroke="#e3a447" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M17 22h7.5" stroke="#e8eaef" stroke-width="2.4" stroke-linecap="round"/><circle cx="25.5" cy="10" r="2.6" fill="#3fbfa9"/></svg>
-    <b><span class="full">Sheng's Remote Development Desktop</span><span class="short">Sheng's Desktop</span></b>
+    <b><span class="full"><!--owner-->Remote Development Desktop</span><span class="short"><!--owner-->Desktop</span></b>
     <span class="tag">AI agent workstation</span>
   </div>
   <div class="spacer"></div>
@@ -104,7 +104,7 @@ a.sname:hover{color:var(--accent)}
 <script>
 (function () {
   var frame = document.getElementById("app"), unframe = document.getElementById("unframe");
-  var base = "Sheng's Remote Development Desktop";
+  var base = document.title; // the page's own title, with its owner's name
   document.getElementById("hostname").textContent = location.host;
 
   // ---- dashboard frame -------------------------------------------------------------

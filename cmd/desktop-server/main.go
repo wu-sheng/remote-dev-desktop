@@ -18,6 +18,7 @@ import (
 	"github.com/wu-sheng/remote-dev-desktop/internal/desktop"
 	"github.com/wu-sheng/remote-dev-desktop/internal/platform"
 	"github.com/wu-sheng/remote-dev-desktop/internal/usage"
+	"github.com/wu-sheng/remote-dev-desktop/web"
 )
 
 func main() {
@@ -32,8 +33,16 @@ func main() {
 	quotaEvery := flag.Duration("quota-every", 20*time.Minute, "how often to ask each account's CLI for its plan limits")
 	watchModels := flag.String("watch-models", "*fable-5*", "comma-separated model patterns to use only on demand; sessions using them are flagged")
 	watchEfforts := flag.String("watch-efforts", "ultra", "comma-separated effort levels to use only on demand; sessions using them are flagged")
+	owner := flag.String("owner", "", "whose desktop it is: the pages are titled \"<owner>'s Remote Development Desktop\"")
+	printLogin := flag.Bool("print-login-page", false, "write the sign-in page, titled for --owner, to stdout and exit (HAProxy serves it)")
 	debug := flag.Bool("debug", false, "log debug messages")
 	flag.Parse()
+	if *printLogin {
+		if _, err := os.Stdout.Write(web.Render(web.Login, *owner)); err != nil {
+			os.Exit(1)
+		}
+		return
+	}
 	if *scanEvery <= 0 || *quotaEvery <= 0 {
 		slog.Error("--scan-every and --quota-every must be positive")
 		os.Exit(2)
@@ -49,7 +58,7 @@ func main() {
 	defer stop()
 
 	plat := platform.New(
-		desktop.New(),
+		desktop.New(*owner),
 		usage.New(usage.Options{Home: home, AOEConfig: *aoeConfig, ScanEvery: *scanEvery, QuotaEvery: *quotaEvery,
 			Watch: usage.Watch{Models: list(*watchModels), Efforts: list(*watchEfforts)}, Logger: log}),
 	)

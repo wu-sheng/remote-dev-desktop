@@ -3,8 +3,16 @@ GOFMT  ?= $(shell $(GO) env GOROOT)/bin/gofmt
 BIN    := bin/desktop-server
 PREFIX ?= $(HOME)/.local
 UNIT   := $(HOME)/.config/systemd/user/desktop-server.service
+LOGIN  := build/login.html
 
-.PHONY: all build test lint install install-web clean
+# Whose desktop it is: the pages are titled "<OWNER>'s Remote Development Desktop" (plain
+# "Remote Development Desktop" when empty). Set it once in local.mk (OWNER = Sheng) or per
+# run (make install install-web OWNER=Sheng). It may not contain " \ % $ | or &.
+-include local.mk
+OWNER  ?=
+export OWNER
+
+.PHONY: all build test lint install install-web check-owner clean
 
 all: lint test build
 
@@ -20,10 +28,11 @@ lint:
 
 # Install the platform server as a systemd user service that starts at boot, and
 # (re)start it. Boot start needs lingering: loginctl enable-linger $(USER).
-install: build
+install: check-owner build
 	install -D -m 755 $(BIN) $(PREFIX)/bin/desktop-server
 	mkdir -p $(dir $(UNIT))
-	sed 's|%h/.local/bin/desktop-server|$(PREFIX)/bin/desktop-server|' deploy/desktop-server.service > $(UNIT)
+	sed -e 's|%h/.local/bin/desktop-server|$(PREFIX)/bin/desktop-server|' \
+	    -e "/^ExecStart=/s|\$$|$${OWNER:+ --owner \"$$OWNER\"}|" deploy/desktop-server.service > $(UNIT)
 	chmod 644 $(UNIT)
 	@loginctl show-user "$$(id -un)" -p Linger 2>/dev/null | grep -q yes || \
 		echo "note: lingering is off, so the service starts at login, not at boot: loginctl enable-linger $$(id -un)"
@@ -31,12 +40,18 @@ install: build
 	systemctl --user enable desktop-server.service
 	systemctl --user restart desktop-server.service
 
-# Install the login page that HAProxy serves, then reload it (needs sudo). The desktop page
-# is embedded in desktop-server, so `make install` ships it.
-install-web:
-	sudo install -o root -g root -m 644 web/login.html /etc/haproxy/aoe/
+# Install the login page that HAProxy serves, titled for OWNER, then reload HAProxy (needs
+# sudo). The desktop page is embedded in desktop-server, so `make install` ships it.
+install-web: check-owner build
+	mkdir -p $(dir $(LOGIN))
+	$(BIN) --owner "$$OWNER" --print-login-page > $(LOGIN)
+	sudo install -o root -g root -m 644 $(LOGIN) /etc/haproxy/aoe/login.html
 	sudo haproxy -c -q -f /etc/haproxy/haproxy.cfg
 	sudo systemctl reload haproxy
 
+# OWNER goes into the systemd unit inside double quotes: keep out what systemd or sed reads.
+check-owner:
+	@case "$$OWNER" in *[\"\\%\$$\|\&]*) echo 'OWNER may not contain " \ % $$ | or &' >&2; exit 1;; esac
+
 clean:
-	rm -f $(BIN) haproxy/build/haproxy.cfg.candidate haproxy/build/haproxy.cfg.test
+	rm -f $(BIN) $(LOGIN) haproxy/build/haproxy.cfg.candidate haproxy/build/haproxy.cfg.test
