@@ -351,6 +351,8 @@ SOFTWARE.
   }
 
   function sessionTitle(s) { return String(s.title || "").trim() || s.branch || s.id; }
+  // A session as Recent names it, as a worktree's owner: its title, else its branch; never its id.
+  function ownerTitle(s) { return String(s.title || "").trim() || s.branch || "Untitled session"; }
   function activityLabel(s, now) {
     if (live(s)) return s.status;
     var t = lastActivity(s), state = typeof s.status === "string" ? s.status : "";
@@ -449,9 +451,10 @@ SOFTWARE.
       file: x.file, line: x.line, at: x.at };
   }
   // Recent as File Workspaces shows it: the entries of the listed worktrees (roots, a Map by
-  // id, as their sessions list them now), by worktree, the one viewed last first. Each group is
-  // its root, shown once, and its files, newest first; a root viewed at no file yet carries the
-  // time it was opened instead.
+  // id, as their sessions list them now, with root.owners the titles of their sessions), by
+  // worktree, the one viewed last first. Each group is its root, shown once with its owners,
+  // and its files, newest first; a root viewed at no file yet carries the time it was opened
+  // instead.
   function recentGroups(entries, roots) {
     var groups = [], byID = new Map();
     cleanRecent(entries).forEach(function (x) {
@@ -460,6 +463,7 @@ SOFTWARE.
       var g = byID.get(x.id);
       if (!g) {
         g = { root: joinRecent({ id: x.id, file: "", line: 0, at: 0 }, root), files: [] };
+        g.root.owners = Array.isArray(root.owners) ? root.owners.slice() : [];
         byID.set(x.id, g);
         groups.push(g);
       }
@@ -508,19 +512,29 @@ SOFTWARE.
     e.title = "Last viewed in this browser " + when;
     return e;
   }
-  // Fills a worktree link of File Workspaces: the root's kind (icon), its name, its branch or
-  // detached commit, and its full path on this machine, all in full; for a Recent root viewed at
-  // no file, when (when: "23 min ago"). The root's id is in the link only.
+  // Fills a worktree link of File Workspaces: the root's kind (icon), its name, its branch
+  // (left out when it reads the same as the name) or detached commit, for a Recent heading the
+  // AoE sessions it belongs to (x.owners), and its full path on this machine, all in full; for a
+  // Recent root viewed at no file, when (when: "23 min ago"). The root's id is in the link only.
   function rootRow(doc, a, x, when) {
     a.appendChild(rootIcon(doc, x, 14));
     var main = makeEl(doc, "span", "cmain"), head = makeEl(doc, "span", "chead");
     head.appendChild(makeEl(doc, "span", "cname", x.name));
-    if (x.branch) {
+    if (x.branch && (x.detached || x.branch !== x.name)) {
       var br = makeEl(doc, "span", "br", x.detached ? "detached at " + x.branch : x.branch);
       br.title = x.detached ? "Detached HEAD at commit " + x.branch : "Branch " + x.branch;
       head.appendChild(br);
     }
     main.appendChild(head);
+    var owners = Array.isArray(x.owners) ? x.owners : [];
+    if (owners.length) {
+      var own = makeEl(doc, "span", "cowner", owners.length === 1 ? "AoE session: " : "AoE sessions: ");
+      owners.forEach(function (t, i) {
+        if (i) own.appendChild(doc.createTextNode(", "));
+        own.appendChild(makeEl(doc, "span", "oname", t));
+      });
+      main.appendChild(own);
+    }
     if (x.path) main.appendChild(pathText(doc, "cpath", x.path));
     a.appendChild(main);
     if (when) a.appendChild(viewedAt(doc, when));
@@ -701,6 +715,7 @@ SOFTWARE.
     var doc = o.doc, box = o.container;
     var seq = 0, isOpen = false, reads = 0, list = null, roots = new Map(), nodes = new Map(), expanded = new Set();
     var recentBox = null, listBox = null, recentKeys = new Map();
+    var shownSessions = []; // the listed sessions, in the menu's order: {id, title}
     // The scheduler: queue holds this generation's waiting reads in order, waiting maps each
     // of their sessions to its read, and inflight maps each session being read to the
     // generation that asked. close() and open() leave inflight be: until those reads end they
@@ -833,6 +848,7 @@ SOFTWARE.
 
     function render(now) {
       var focused = doc.activeElement, scroll = box.scrollTop, parts = [], listed = new Set();
+      shownSessions = [];
       parts.push(el("div", "cnote", "Sessions active in the last hour, " +
         (list.groupBy === "group" ? "by group" : "by repository") + " as in AoE"));
       list.groups.forEach(function (g) {
@@ -845,7 +861,11 @@ SOFTWARE.
             sh.title = sec.title;
             parts.push(sh);
           }
-          sec.sessions.forEach(function (s) { listed.add(s.id); parts.push(sessionNode(s, now, !!sec.title)); });
+          sec.sessions.forEach(function (s) {
+            if (!listed.has(s.id)) shownSessions.push({ id: s.id, title: ownerTitle(s) });
+            listed.add(s.id);
+            parts.push(sessionNode(s, now, !!sec.title));
+          });
         });
       });
       if (!list.groups.length) parts.push(el("div", "cnote", "No sessions were active in the last hour."));
@@ -863,12 +883,22 @@ SOFTWARE.
     }
 
     // The worktrees of the listed sessions, the only ones Recent may show, by id, as their
-    // sessions list them now.
+    // sessions list them now, each with the titles of the listed sessions it belongs to (owners),
+    // once per session, in the menu's order. A rename or a move shows on the next read.
     function eligibleRoots() {
-      var byID = new Map();
-      nodes.forEach(function (_, id) {
-        var r = roots.get(id);
-        if (r && r.state === "ok") r.roots.forEach(function (x) { if (!byID.has(x.id)) byID.set(x.id, x); });
+      var byID = new Map(), seen = new Map();
+      shownSessions.forEach(function (s) {
+        var r = roots.get(s.id);
+        if (!r || r.state !== "ok") return;
+        r.roots.forEach(function (x) {
+          var root = byID.get(x.id);
+          if (!root) {
+            root = Object.assign({}, x, { owners: [] });
+            byID.set(x.id, root);
+            seen.set(x.id, new Set());
+          }
+          if (!seen.get(x.id).has(s.id)) { seen.get(x.id).add(s.id); root.owners.push(s.title); }
+        });
       });
       return byID;
     }

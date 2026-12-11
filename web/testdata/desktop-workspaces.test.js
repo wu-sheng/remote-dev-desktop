@@ -218,7 +218,7 @@ test("the recent list reads and writes this browser's storage, and survives one 
 
 test("Recent groups the listed worktrees' entries by worktree, as their sessions list them now", () => {
   const roots = new Map([
-    [A, { id: A, name: "api-now", branch: "feat", git: true, detached: false, primary: true, path: "/src/api" }],
+    [A, { id: A, name: "api-now", branch: "feat", git: true, detached: false, primary: true, path: "/src/api", owners: ["API work", "API tests"] }],
     [B, { id: B, name: "notes", branch: "", git: false, detached: false, primary: false, path: "/notes" }],
   ]);
   const groups = W.recentGroups([
@@ -231,8 +231,9 @@ test("Recent groups the listed worktrees' entries by worktree, as their sessions
   const root = (x, at) => ({ id: x.id, name: x.name, branch: x.branch, git: x.git, detached: x.detached, path: x.path, file: "", line: 0, at });
   const file = (x, f, line, at) => Object.assign(root(x, at), { file: f, line });
   assert.deepEqual(groups, [
-    { root: root(roots.get(A), 0), files: [file(roots.get(A), "a.go", 3, 50), file(roots.get(A), "b.go", 0, 30)] },
-    { root: root(roots.get(B), 40), files: [] },
+    { root: Object.assign(root(roots.get(A), 0), { owners: ["API work", "API tests"] }),
+      files: [file(roots.get(A), "a.go", 3, 50), file(roots.get(A), "b.go", 0, 30)] },
+    { root: Object.assign(root(roots.get(B), 40), { owners: [] }), files: [] },
   ]);
   assert.deepEqual(W.recentGroups([{ id: Z, file: "z.go", at: 1 }], roots), []);
 });
@@ -271,6 +272,28 @@ test("a worktree row shows its kind, name, branch and full path, and no id", () 
   // The three kinds draw three different shapes.
   const shapes = [git, det, dir].map((a) => a.children[0].querySelector("path").getAttribute("d"));
   assert.equal(new Set(shapes).size, 3);
+});
+
+test("a branch named like its worktree folder shows once; other labels stay", () => {
+  const doc = new Window({ origin: ORIGIN }).document;
+  const row = (x) => W.rootRow(doc, doc.createElement("a"), x, "");
+  const same = row({ id: A, name: "eval-state", branch: "eval-state", git: true, path: "/w/ai/eval-state", owners: ["ai-agent-observability"] });
+  assert.equal(same.querySelector(".chead").textContent, "eval-state", "the name once, no branch label");
+  assert.equal(same.querySelector(".br"), null);
+  assert.equal(same.children[0].getAttribute("aria-label"), "Git worktree");
+  assert.equal(same.querySelector(".cowner").textContent, "AoE session: ai-agent-observability");
+  assert.equal(same.querySelector(".cpath").textContent, "/w/ai/eval-state");
+
+  const other = row({ id: B, name: "ai", branch: "main", git: true, path: "/w/ai", owners: ["ai-agent-observability"] });
+  assert.equal(other.querySelector(".br").textContent, "main", "a different branch is shown");
+  assert.equal(row({ id: B, name: "Eval-State", branch: "eval-state", git: true }).querySelector(".br").textContent, "eval-state",
+    "only an exact match is left out");
+  assert.equal(row({ id: B, name: "1a2b3c4", branch: "1a2b3c4", git: true, detached: true }).querySelector(".br").textContent,
+    "detached at 1a2b3c4", "a detached commit always says so");
+  const dir = row({ id: C, name: "notes", branch: "", git: false, path: "/w/notes" });
+  assert.equal(dir.children[0].getAttribute("aria-label"), "Directory, not Git");
+  assert.equal(dir.querySelector(".cpath").textContent, "/w/notes");
+  assert.equal(dir.querySelector(".cowner"), null, "no owners given, no owner line");
 });
 
 test("a Recent file row shows the file in its worktree, at its line", () => {
@@ -457,6 +480,47 @@ test("Recent hides code of sessions that left the last hour", async () => {
   await m.menu.open();
   await tick(5);
   assert.deepEqual(recentRoots(m.box), ["cccccccccccccccc", "dddddddddddddddd"]);
+});
+
+// Each Recent worktree says which listed AoE sessions it belongs to, from the session list and
+// root lists read now: two checkouts of one session both name it, a checkout two sessions
+// share names both, once each, and a rename or a session leaving the hour shows on the next read.
+test("Recent names the AoE sessions each worktree belongs to, as listed now", async () => {
+  const recent = [
+    { id: "aaaaaaaaaaaaaaaa", name: "feat-x", file: "main.go", line: 4, at: NOW - 60000 },
+    { id: "eeeeeeeeeeeeeeee", name: "api", file: "", at: NOW - 120000 }, // no file yet
+    { id: "ffffffffffffffff", name: "web", file: "app.js", at: NOW - 180000 },
+    { id: "cccccccccccccccc", name: "stale name", file: "x.go", at: NOW - 240000 },
+  ];
+  const m = menuEnv({ recent });
+  await m.menu.open();
+  await tick(5);
+  const owners = () => m.box.children[0].querySelectorAll("div.rgroup").map((g) => {
+    const o = g.children[0].querySelector(".cowner");
+    return [g.children[0].getAttribute("data-root"), o ? o.textContent : null];
+  });
+  assert.deepEqual(owners(), [
+    ["aaaaaaaaaaaaaaaa", "AoE sessions: API refactor, API tests"], // one checkout, two sessions
+    ["eeeeeeeeeeeeeeee", "AoE session: Multi"], // two checkouts of one session
+    ["ffffffffffffffff", "AoE session: Multi"],
+    ["cccccccccccccccc", "AoE session: API refactor"],
+  ]);
+  const shared = m.box.children[0].querySelector("div.rgroup").children[0];
+  assert.deepEqual(shared.querySelectorAll(".oname").map((e) => e.textContent), ["API refactor", "API tests"]);
+  assert.equal(m.box.children[0].querySelectorAll("div.rfiles .cowner").length, 0, "once per group, on its heading");
+  assert.equal(details(m.box, "a1a1a1a1a1a1a1a1").querySelector(".cowner"), null, "not under the sessions themselves");
+  assert.ok(!/a1a1a1a1a1a1a1a1|a2a2a2a2a2a2a2a2|e8e8e8e8e8e8e8e8/.test(m.box.textContent), "titles, not ids");
+
+  const env = fixture();
+  env.sessions.find((s) => s && s.id === "a2a2a2a2a2a2a2a2").title = "API tests, renamed";
+  env.sessions.find((s) => s && s.id === "e8e8e8e8e8e8e8e8").status = "Idle"; // last active Dec 9: out of the hour
+  m.env = env;
+  await m.menu.refresh();
+  await tick(5);
+  assert.deepEqual(owners(), [
+    ["aaaaaaaaaaaaaaaa", "AoE sessions: API refactor, API tests, renamed"],
+    ["cccccccccccccccc", "AoE session: API refactor"],
+  ]);
 });
 
 test("a refresh follows aoe's list and keeps open sessions open", async () => {
