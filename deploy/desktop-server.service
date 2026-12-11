@@ -1,11 +1,12 @@
+# systemd user unit. With lingering enabled (loginctl enable-linger <user>) the user's
+# service manager starts at boot, and this service with it, without anyone logging in.
 [Unit]
 Description=Remote development desktop platform (desktop-server)
-After=network-online.target
 
 [Service]
 ExecStart=%h/.local/bin/desktop-server --listen 127.0.0.1:8090
-Restart=on-failure
-RestartSec=5
+Restart=always
+RestartSec=3
 # The agent CLIs it runs for quota numbers (claude, agy) are found on this PATH.
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 

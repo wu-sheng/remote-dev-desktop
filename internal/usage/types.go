@@ -12,13 +12,32 @@ type Report struct {
 
 // Account is one login of one agent, e.g. the `claude-company` Claude Code account.
 type Account struct {
-	ID     string `json:"id"`     // unique, e.g. "claude-company"
-	Agent  string `json:"agent"`  // claude, codex, kiro, antigravity
-	Tool   string `json:"tool"`   // aoe tool name
-	Label  string `json:"label"`  // display name, e.g. "Claude · Team"
-	Detail string `json:"detail"` // organization or account hint
-	Quota  *Quota `json:"quota,omitempty"`
-	Usage  *Usage `json:"usage,omitempty"`
+	ID     string  `json:"id"`     // unique, e.g. "claude-company"
+	Agent  string  `json:"agent"`  // claude, codex, kiro, antigravity
+	Tool   string  `json:"tool"`   // aoe tool name
+	Label  string  `json:"label"`  // display name, e.g. "Claude · Team"
+	Detail string  `json:"detail"` // organization or account hint
+	Quota  *Quota  `json:"quota,omitempty"`
+	Usage  *Usage  `json:"usage,omitempty"`
+	Active *Active `json:"active,omitempty"` // absent when the agent keeps no local log
+}
+
+// Active lists the sessions that used an account recently.
+type Active struct {
+	Window   string          `json:"window"`   // e.g. "15m"
+	Sessions []ActiveSession `json:"sessions"` // most recently active first
+}
+
+// ActiveSession is one session's use of an account within the Active window. Sessions
+// aoe runs carry its id, title and group; any other run (a script, a review CLI) is
+// named after its working directory, with Via saying what started it.
+type ActiveSession struct {
+	ID    string    `json:"id,omitempty"` // aoe session id
+	Name  string    `json:"name"`
+	Group string    `json:"group,omitempty"`
+	Via   string    `json:"via,omitempty"` // set outside aoe, e.g. "codex exec review"
+	Last  time.Time `json:"last"`
+	Totals
 }
 
 // Quota is the provider's view of the plan limits, as last fetched.

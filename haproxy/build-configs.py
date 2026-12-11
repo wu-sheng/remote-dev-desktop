@@ -3,20 +3,29 @@
 
 Usage: sudo cat /etc/haproxy/haproxy.cfg | python3 -I build-configs.py <out-dir> <test-password-hash>
 
-Reads the live config on stdin and writes two files to <out-dir>:
+Reads the live config on stdin and writes to <out-dir> (created private, files mode 600:
+they hold the password hash and session secrets):
   haproxy.cfg.candidate  the live config with the desktop and platform rules added
                          (idempotent: running it on its own output changes nothing)
-  haproxy.cfg.test       the same frontend on 127.0.0.1:18443 with a throwaway password,
-                         the login page from ../web, and Host/Origin rewritten to the
-                         live domain (the first name in the host allowlist) so aoe
-                         accepts the test port; it uses the desktop-server on
-                         127.0.0.1:8090 like the live config
+  haproxy.cfg.test       the same frontend on 127.0.0.1:18443 only, with a throwaway
+                         password, its own session cookie and secret (test-*.map), the
+                         login page from ../web, and Host (and the test Origin) rewritten
+                         to the live domain, the first name in the host allowlist, so aoe
+                         accepts the test port; it proxies to the same aoe and
+                         desktop-server as the live config
+
+Both results are checked rule by rule before anything is written; the script stops with
+an error rather than emit a config whose routing or headers are not the intended ones.
 """
+import os
 import pathlib
 import re
+import secrets
 import sys
 
+os.umask(0o077)
 out = pathlib.Path(sys.argv[1])
+out.mkdir(mode=0o700, parents=True, exist_ok=True)
 test_hash = sys.argv[2]
 here = pathlib.Path(__file__).resolve().parent
 s = sys.stdin.read()
@@ -27,6 +36,51 @@ def once(text, old, new):
         return text
     assert text.count(old) == 1, f"expected exactly one match for: {old[:70]!r}"
     return text.replace(old, new)
+
+
+def sections(text):
+    """Map each section header ("frontend aoe_https") to its active lines, comments dropped."""
+    secs, cur = {}, None
+    for line in text.splitlines():
+        if line and not line[0].isspace() and not line.startswith("#"):
+            cur = line.split("#")[0].strip()
+            assert cur not in secs, f"duplicate section: {cur}"
+            secs[cur] = []
+        elif cur is not None and line.strip() and not line.strip().startswith("#"):
+            secs[cur].append(line.strip())
+    return secs
+
+
+def check(cond, what):
+    if not cond:
+        sys.exit(f"build-configs: refusing to write: {what}")
+
+
+FRAME_RULES = ("http-response set-header X-Frame-Options", "http-response replace-header Content-Security-Policy")
+
+
+def verify(text):
+    """The routing and header rules this script is responsible for, as HAProxy will see them."""
+    sec = sections(text)
+    fe, aoe, desk = sec.get("frontend aoe_https"), sec.get("backend aoe_dashboard"), sec.get("backend desk_platform")
+    check(fe is not None and aoe is not None and desk is not None, "frontend aoe_https or a backend is missing")
+    for rule in ("acl desk_path path /desktop", "acl desk_path path_beg /desk-api/",
+                 "use_backend desk_platform if desk_path", "default_backend aoe_dashboard"):
+        check(fe.count(rule) == 1, f"frontend needs exactly one '{rule}'")
+    check(fe.index("use_backend desk_platform if desk_path") < fe.index("default_backend aoe_dashboard"),
+          "use_backend desk_platform must come before default_backend")
+    unauth = [i for i, l in enumerate(fe) if l.startswith('http-request return status 401') and "Sign in at /login" in l]
+    fallback = [i for i, l in enumerate(fe) if l.startswith("http-request redirect location / code 302 if { path /desktop }")]
+    check(len(unauth) == 1 and len(fallback) == 1 and fallback[0] > unauth[0],
+          "the /desktop fallback must come once, after the sign-in check")
+    check(not any(l.startswith(FRAME_RULES) for l in fe), "the frontend still relaxes framing for every response")
+    check(all(sum(l.startswith(r) for l in aoe) == 1 for r in FRAME_RULES), "aoe's backend must relax framing once")
+    check(not any(l.startswith(FRAME_RULES) for l in desk), "the platform's pages must keep their framing headers")
+    check("http-request del-header Authorization" in desk, "the platform backend must drop the aoe token")
+    servers = [l for l in desk if l.startswith("server ")]
+    check(len(servers) == 1 and servers[0].split()[2] == "127.0.0.1:8090", "the platform backend must be 127.0.0.1:8090 only")
+    check("desktop.html" not in text, "a rule still serves the old static desktop page")
+    return sec
 
 
 # The login page may be framed by the desktop page (it then signs in at the top level).
@@ -72,22 +126,41 @@ if "\nbackend desk_platform\n" not in s:
         "    option httpchk GET /desk-api/healthz\n"
         "    http-request del-header Authorization\n"
         "    server local 127.0.0.1:8090 check inter 5s\n")
-(out / "haproxy.cfg.candidate").write_text(s)
+live = verify(s)
 
-# Test instance.
-t = "global\n    log stdout format raw local0\n" + s[s.index("\ndefaults"):]
+# Test instance: the live global section's privilege drop, then everything from defaults on.
+drop = [l for l in live.get("global", []) if l.split()[0] in ("user", "group")]
+t = "global\n    log stdout format raw local0\n" + "".join(f"    {l}\n" for l in drop) + s[s.index("\ndefaults"):]
 t = re.sub(r"(?m)^\s*errorfile .*\n", "", t)
-t = re.sub(r"(?m)^(\s*user \S+ password )\S+", lambda m: m.group(1) + test_hash, t)
-t = t.replace("bind :443 ssl", "bind 127.0.0.1:18443 ssl")
+t, n = re.subn(r"(?m)^(\s*user \S+ password )\S+", lambda m: m.group(1) + test_hash, t)
+check(n == 1, "expected exactly one userlist user")
+t, n = re.subn(r"(?m)^(\s*bind\s+)\S+(\s.*)?$", lambda m: m.group(1) + "127.0.0.1:18443" + (m.group(2) or ""), t)
+check(n == 1, "expected exactly one bind line")
 allow = re.search(r"(?m)^    http-request deny unless \{ hdr\(host\) -i ([^}]*)\}", t)
-assert allow, "host allowlist not found"
-hosts = allow.group(1).split()
-domain = next(h for h in hosts if ":" not in h and not re.fullmatch(r"[0-9.]+", h))
+check(allow, "host allowlist not found")
+domain = next((h for h in allow.group(1).split() if ":" not in h and not re.fullmatch(r"[0-9.]+", h)), None)
+check(domain, "no domain name in the host allowlist")
 t = t.replace(allow.group(0), allow.group(0)[:-1] + f"{domain}:18443 }}")
 t = t.replace("/etc/haproxy/aoe/login.html", str(here.parent / "web" / "login.html"))
+# Its own session: cookies are not port-scoped, so the test instance must neither accept the
+# live cookie nor hand out the live secret.
+secret = secrets.token_hex(24)
+(out / "test-session.map").write_text(f"{secret} 1\n")
+(out / "test-cookie.map").write_text(f"aoe_test_sess {secret}\n")
+t = t.replace("aoe_sess", "aoe_test_sess")
+t = t.replace("/etc/haproxy/aoe/session.map", str(out.resolve() / "test-session.map"))
+t = t.replace("/etc/haproxy/aoe/cookie.map", str(out.resolve() / "test-cookie.map"))
 t = t.replace("    use_backend desk_platform if desk_path\n",
               f"    http-request set-header Host {domain}\n"
-              f"    http-request set-header Origin https://{domain} if {{ req.hdr(origin) -m found }}\n"
+              f"    http-request set-header Origin https://{domain} if {{ req.hdr(origin) -m str https://{domain}:18443 }}\n"
               "    use_backend desk_platform if desk_path\n", 1)
+test = verify(t)
+binds = [l for sec in test.values() for l in sec if l.startswith("bind ")]
+check(binds and all(l.startswith("bind 127.0.0.1:18443 ") for l in binds), "the test instance must listen on 127.0.0.1:18443 only")
+check(any(h.startswith("userlist ") for h in test), "the test instance lost its userlist")
+check("aoe_sess" not in t.replace("aoe_test_sess", "") and "/etc/haproxy/aoe/session.map" not in t,
+      "the test instance still uses the live session")
+
+(out / "haproxy.cfg.candidate").write_text(s)
 (out / "haproxy.cfg.test").write_text(t)
 print("wrote", out / "haproxy.cfg.candidate", "and", out / "haproxy.cfg.test")

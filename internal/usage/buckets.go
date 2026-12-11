@@ -29,11 +29,12 @@ func (b buckets) add(at time.Time, model string, t Totals) {
 	cur.add(t)
 }
 
-// prune drops hours older than the retention period.
+// prune drops hours that ended before the retention period; an hour that straddles its
+// start still counts in the 30-day window.
 func (b buckets) prune(now time.Time) {
 	cut := now.Add(-retention).Unix()
 	for h := range b {
-		if h < cut {
+		if h+3600 <= cut {
 			delete(b, h)
 		}
 	}
@@ -47,6 +48,9 @@ func summarize(now time.Time, unit string, sources []buckets, last time.Time) *U
 	days := map[string]*Totals{}
 	for _, b := range sources {
 		for h, m := range b {
+			if time.Unix(h, 0).After(now) {
+				continue // dated in the future (clock skew); the current hour still counts
+			}
 			hourEnd := time.Unix(h, 0).Add(time.Hour)
 			age := now.Sub(hourEnd)
 			for model, t := range m {

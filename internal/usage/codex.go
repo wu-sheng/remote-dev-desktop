@@ -17,16 +17,19 @@ import (
 type codexSource struct {
 	dir   string
 	files map[string]*codexFile
-	seen  map[string]string // event key -> file that counted it
-	rate  *codexRate
+	seen  seenSet
+	now   time.Time // of the scan in progress
 }
 
 type codexFile struct {
-	tail  tailFile
-	b     buckets
-	keys  []string
-	model string
-	last  time.Time
+	tail   tailFile
+	b      buckets
+	model  string
+	last   time.Time
+	rate   *codexRate // the newest rate-limit snapshot in this file
+	recent []recentEvent
+	// From the session_meta header.
+	session, cwd, via string
 }
 
 type codexTokens struct {
@@ -56,6 +59,11 @@ type codexRate struct {
 	PlanType string `json:"plan_type"`
 }
 
+// meaningful tells whether a snapshot says anything: a window, a credit balance or a plan.
+func (r *codexRate) meaningful() bool {
+	return r != nil && (r.Primary != nil || r.Secondary != nil || r.Credits != nil || r.PlanType != "")
+}
+
 type codexLine struct {
 	Timestamp time.Time `json:"timestamp"`
 	Type      string    `json:"type"`
@@ -67,28 +75,40 @@ type codexLine struct {
 			Last  codexTokens `json:"last_token_usage"`
 		} `json:"info"`
 		RateLimits *codexRate `json:"rate_limits"`
+		// session_meta
+		ID         string          `json:"id"`
+		CWD        string          `json:"cwd"`
+		Originator string          `json:"originator"`
+		Source     json.RawMessage `json:"source"`
 	} `json:"payload"`
 }
 
 var (
 	markTokenCount  = []byte(`"token_count"`)
 	markTurnContext = []byte(`"turn_context"`)
+	markSessionMeta = []byte(`"session_meta"`)
 )
 
 func newCodexSource(dir string) *codexSource {
-	return &codexSource{dir: dir, files: map[string]*codexFile{}, seen: map[string]string{}}
+	return &codexSource{dir: dir, files: map[string]*codexFile{}, seen: seenSet{}}
 }
 
 func (s *codexSource) scan(now time.Time) {
-	present := map[string]bool{}
+	s.now = now
+	for path := range s.files {
+		if gone(path, now) {
+			s.forget(path, s.files[path])
+			delete(s.files, path)
+		}
+	}
+	s.seen.expire(now)
 	_ = filepath.WalkDir(filepath.Join(s.dir, "sessions"), func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".jsonl") {
 			return nil
 		}
-		if info, err := d.Info(); err != nil || info.ModTime().Before(now.Add(-retention)) {
+		if info, err := d.Info(); err != nil || tooOld(info.ModTime(), now) {
 			return nil
 		}
-		present[path] = true
 		f := s.files[path]
 		if f == nil {
 			f = &codexFile{tail: tailFile{path: path}, b: buckets{}}
@@ -102,66 +122,95 @@ func (s *codexSource) scan(now time.Time) {
 		}
 		return nil
 	})
-	for path, f := range s.files {
-		if !present[path] {
-			s.forget(path, f)
-			delete(s.files, path)
-		}
-	}
 	for _, f := range s.files {
 		f.b.prune(now)
+		f.recent = pruneRecent(f.recent, now)
 	}
 }
 
 func (s *codexSource) forget(path string, f *codexFile) {
-	for _, k := range f.keys {
-		if s.seen[k] == path {
-			delete(s.seen, k)
-		}
-	}
-	f.keys, f.b, f.model, f.last = nil, buckets{}, "", time.Time{}
+	s.seen.forgetFile(path)
+	*f = codexFile{tail: f.tail, b: buckets{}}
 }
 
 func (s *codexSource) line(path string, f *codexFile, line []byte) {
 	isTokens := bytes.Contains(line, markTokenCount)
-	if !isTokens && !bytes.Contains(line, markTurnContext) {
+	if !isTokens && !bytes.Contains(line, markTurnContext) && !bytes.Contains(line, markSessionMeta) {
 		return
 	}
 	var l codexLine
 	if json.Unmarshal(line, &l) != nil {
 		return
 	}
-	if l.Type == "turn_context" {
+	switch l.Type {
+	case "session_meta":
+		f.session, f.cwd, f.via = l.Payload.ID, l.Payload.CWD, codexVia(l.Payload.Originator, l.Payload.Source)
+		return
+	case "turn_context":
 		if l.Payload.Model != "" {
 			f.model = l.Payload.Model
 		}
 		return
 	}
-	if l.Payload.Type != "token_count" {
+	if l.Payload.Type != "token_count" || tooOld(l.Timestamp, s.now) {
 		return
 	}
-	if r := l.Payload.RateLimits; r != nil && (r.Primary != nil || r.Secondary != nil) && (s.rate == nil || !l.Timestamp.Before(s.rate.at)) {
+	if r := l.Payload.RateLimits; r.meaningful() && (f.rate == nil || !l.Timestamp.Before(f.rate.at)) {
 		r.at = l.Timestamp
-		s.rate = r
+		f.rate = r
 	}
 	info := l.Payload.Info
 	if info == nil || info.Last.Total == 0 {
 		return
 	}
-	key := fmt.Sprintf("%d/%d/%d/%d", info.Total.Total, info.Total.Input, info.Total.Output, info.Last.Total)
+	// Every field of the running total and of the last call: a replayed event matches all of
+	// them, two independent calls practically never do.
+	key := fmt.Sprintf("%v/%v", info.Total, info.Last)
 	if _, dup := s.seen[key]; dup {
 		return
 	}
-	s.seen[key] = path
-	f.keys = append(f.keys, key)
+	s.seen[key] = &seenEntry{file: path, at: l.Timestamp}
 	last := info.Last
-	f.b.add(l.Timestamp, f.model, Totals{
+	t := Totals{
 		Input: max(0, last.Input-last.Cached), CacheRead: last.Cached, CacheWrite: last.CacheWrite,
 		Output: last.Output, Reasoning: last.Reasoning, Requests: 1,
-	})
+	}
+	f.b.add(l.Timestamp, f.model, t)
 	if l.Timestamp.After(f.last) {
 		f.last = l.Timestamp
 	}
+	if inWindow(l.Timestamp, s.now) {
+		session := f.session
+		if session == "" {
+			session = path
+		}
+		f.recent = append(f.recent, recentEvent{at: l.Timestamp, session: session, cwd: f.cwd, via: f.via, t: t})
+	}
+}
+
+// codexVia names what started a Codex session: "codex", "codex exec", "codex exec review".
+func codexVia(originator string, source json.RawMessage) string {
+	via := originator
+	switch originator {
+	case "codex_cli_rs":
+		via = "codex"
+	case "codex_exec":
+		via = "codex exec"
+	}
+	var sub struct {
+		Subagent string `json:"subagent"`
+	}
+	if json.Unmarshal(source, &sub) == nil && sub.Subagent != "" {
+		via = joinWords(via, sub.Subagent)
+	}
+	return via
+}
+
+func joinWords(a, b string) string {
+	if a == "" {
+		return b
+	}
+	return a + " " + b
 }
 
 func (s *codexSource) usage(now time.Time) *Usage {
@@ -178,11 +227,24 @@ func (s *codexSource) usage(now time.Time) *Usage {
 	return u
 }
 
-// quota reports the newest rate-limit snapshot. Codex only records one when it is used,
-// so a window that has reset since then is shown as unused.
+func (s *codexSource) recent(now time.Time) []recentEvent {
+	var evs []recentEvent
+	for _, f := range s.files {
+		evs = append(evs, f.recent...)
+	}
+	return evs
+}
+
+// quota reports the newest rate-limit snapshot in the logs still kept. Codex only records
+// one when it is used, so a window that has reset since then is shown as unused.
 func (s *codexSource) quota(now time.Time) *Quota {
 	q := &Quota{Source: "codex session logs", FetchedAt: now}
-	r := s.rate
+	var r *codexRate
+	for _, f := range s.files {
+		if f.rate != nil && !tooOld(f.rate.at, now) && (r == nil || f.rate.at.After(r.at)) {
+			r = f.rate
+		}
+	}
 	if r == nil {
 		q.Error = "no rate-limit snapshot in the last 30 days of Codex sessions"
 		return q

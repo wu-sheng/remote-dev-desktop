@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -21,30 +20,29 @@ import (
 type claudeSource struct {
 	dir   string
 	files map[string]*claudeFile
-	seen  map[string]*claudeSeen
+	seen  seenSet
+	now   time.Time // of the scan in progress
 }
 
 type claudeFile struct {
-	tail tailFile
-	b    buckets
-	keys []string
-	last time.Time
-}
-
-type claudeSeen struct {
-	file string
-	t    Totals
+	tail   tailFile
+	b      buckets
+	last   time.Time
+	recent []recentEvent
 }
 
 func newClaudeSource(dir string) *claudeSource {
-	return &claudeSource{dir: dir, files: map[string]*claudeFile{}, seen: map[string]*claudeSeen{}}
+	return &claudeSource{dir: dir, files: map[string]*claudeFile{}, seen: seenSet{}}
 }
 
 type claudeLine struct {
-	Type      string    `json:"type"`
-	Timestamp time.Time `json:"timestamp"`
-	RequestID string    `json:"requestId"`
-	Message   *struct {
+	Type       string    `json:"type"`
+	Timestamp  time.Time `json:"timestamp"`
+	RequestID  string    `json:"requestId"`
+	SessionID  string    `json:"sessionId"` // a subagent's lines carry its parent's
+	CWD        string    `json:"cwd"`
+	Entrypoint string    `json:"entrypoint"`
+	Message    *struct {
 		ID    string `json:"id"`
 		Model string `json:"model"`
 		Usage *struct {
@@ -65,16 +63,21 @@ var (
 )
 
 func (s *claudeSource) scan(now time.Time) {
-	present := map[string]bool{}
-	root := filepath.Join(s.dir, "projects")
-	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+	s.now = now
+	for path := range s.files {
+		if gone(path, now) {
+			s.forget(path, s.files[path])
+			delete(s.files, path)
+		}
+	}
+	s.seen.expire(now)
+	_ = filepath.WalkDir(filepath.Join(s.dir, "projects"), func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".jsonl") {
 			return nil
 		}
-		if info, err := d.Info(); err != nil || info.ModTime().Before(now.Add(-retention)) {
+		if info, err := d.Info(); err != nil || tooOld(info.ModTime(), now) {
 			return nil // nothing in it is recent enough to report
 		}
-		present[path] = true
 		f := s.files[path]
 		if f == nil {
 			f = &claudeFile{tail: tailFile{path: path}, b: buckets{}}
@@ -88,25 +91,16 @@ func (s *claudeSource) scan(now time.Time) {
 		}
 		return nil
 	})
-	for path, f := range s.files {
-		if !present[path] {
-			s.forget(path, f)
-			delete(s.files, path)
-		}
-	}
 	for _, f := range s.files {
 		f.b.prune(now)
+		f.recent = pruneRecent(f.recent, now)
 	}
 }
 
 // forget drops what a file contributed, before it is re-read or after it is gone.
 func (s *claudeSource) forget(path string, f *claudeFile) {
-	for _, k := range f.keys {
-		if e := s.seen[k]; e != nil && e.file == path {
-			delete(s.seen, k)
-		}
-	}
-	f.keys, f.b, f.last = nil, buckets{}, time.Time{}
+	s.seen.forgetFile(path)
+	f.b, f.last, f.recent = buckets{}, time.Time{}, nil
 }
 
 func (s *claudeSource) line(path string, f *claudeFile, line []byte) {
@@ -120,17 +114,20 @@ func (s *claudeSource) line(path string, f *claudeFile, line []byte) {
 	if l.Message.Model == "" || strings.HasPrefix(l.Message.Model, "<") { // "<synthetic>" local messages
 		return
 	}
+	if tooOld(l.Timestamp, s.now) {
+		return
+	}
 	u := l.Message.Usage
 	t := Totals{Input: u.Input, Output: u.Output, CacheRead: u.CacheRead, CacheWrite: u.CacheCreate, Reasoning: u.OutputDetails.Thinking, Requests: 1}
 	key := l.Message.ID
 	if key == "" {
 		key = l.RequestID
 	}
+	owner := f
 	if key != "" {
 		prev := s.seen[key]
 		if prev == nil {
-			s.seen[key] = &claudeSeen{file: path, t: t}
-			f.keys = append(f.keys, key)
+			s.seen[key] = &seenEntry{file: path, at: l.Timestamp, t: t}
 		} else {
 			// Count only what this line adds over the copy already counted.
 			d := Totals{
@@ -146,20 +143,33 @@ func (s *claudeSource) line(path string, f *claudeFile, line []byte) {
 				CacheRead: max(t.CacheRead, prev.t.CacheRead), CacheWrite: max(t.CacheWrite, prev.t.CacheWrite),
 				Reasoning: max(t.Reasoning, prev.t.Reasoning), Requests: 1,
 			}
-			if prev.file != path {
-				// The message belongs to the file that first had it.
-				if owner := s.files[prev.file]; owner != nil {
-					owner.b.add(l.Timestamp, l.Message.Model, d)
-				}
-				return
-			}
 			t = d
+			// The tokens belong to the file that first had the message.
+			if prev.file != path {
+				if owner = s.files[prev.file]; owner == nil {
+					owner = f
+				}
+			}
 		}
 	}
-	f.b.add(l.Timestamp, l.Message.Model, t)
+	owner.b.add(l.Timestamp, l.Message.Model, t)
 	if l.Timestamp.After(f.last) {
 		f.last = l.Timestamp
 	}
+	// The use belongs to the session writing it now.
+	s.noteRecent(path, f, &l, t)
+}
+
+// noteRecent keeps a use inside the active window, for "which sessions use this account".
+func (s *claudeSource) noteRecent(path string, f *claudeFile, l *claudeLine, t Totals) {
+	if !inWindow(l.Timestamp, s.now) {
+		return
+	}
+	session := l.SessionID
+	if session == "" {
+		session = strings.TrimSuffix(filepath.Base(path), ".jsonl")
+	}
+	f.recent = append(f.recent, recentEvent{at: l.Timestamp, session: session, cwd: l.CWD, via: claudeVia(l.Entrypoint), t: t})
 }
 
 func (s *claudeSource) usage(now time.Time) *Usage {
@@ -176,7 +186,16 @@ func (s *claudeSource) usage(now time.Time) *Usage {
 	return u
 }
 
-// claudeAccountInfo is the non-secret part of a Claude Code login.
+func (s *claudeSource) recent(now time.Time) []recentEvent {
+	var evs []recentEvent
+	for _, f := range s.files {
+		evs = append(evs, f.recent...)
+	}
+	return evs
+}
+
+// claudeAccountInfo is the non-secret part of a Claude Code login. The login files are read
+// whole, but only these fields are decoded; tokens are never decoded, kept or sent.
 type claudeAccountInfo struct {
 	Plan, Tier, Org string
 }
@@ -192,10 +211,7 @@ func readClaudeAccount(dir string, isDefault bool) claudeAccountInfo {
 	if b, err := os.ReadFile(filepath.Join(dir, ".credentials.json")); err == nil && json.Unmarshal(b, &creds) == nil {
 		info.Plan, info.Tier = creds.OAuth.SubscriptionType, creds.OAuth.RateLimitTier
 	}
-	cfg := filepath.Join(dir, ".claude.json")
-	if isDefault {
-		cfg = filepath.Join(filepath.Dir(dir), ".claude.json")
-	}
+	cfg := claudeConfigFile(dir, isDefault)
 	var acct struct {
 		OAuthAccount struct {
 			OrganizationName string `json:"organizationName"`
@@ -211,6 +227,15 @@ func readClaudeAccount(dir string, isDefault bool) claudeAccountInfo {
 	return info
 }
 
+// claudeConfigFile is where Claude Code keeps an account's settings and login details:
+// ~/.claude.json for the default login, <config dir>/.claude.json for any other.
+func claudeConfigFile(dir string, isDefault bool) string {
+	if isDefault {
+		return filepath.Join(filepath.Dir(dir), ".claude.json")
+	}
+	return filepath.Join(dir, ".claude.json")
+}
+
 // planLabel turns "max" + "default_claude_max_20x" into "Max 20x".
 func planLabel(plan, tier string) string {
 	if plan == "" {
@@ -223,17 +248,16 @@ func planLabel(plan, tier string) string {
 	return label
 }
 
-// fetchClaudeQuota runs Claude Code's own /usage command for one account. It loads no
-// user settings (so no hooks run) and keeps no session on disk.
+// fetchClaudeQuota runs Claude Code's own /usage command for one account. It loads only
+// project settings, from an empty private directory, so no user or project hooks run, and
+// keeps no session on disk.
 func fetchClaudeQuota(ctx context.Context, bin, dir string, isDefault bool, now func() time.Time) *Quota {
 	q := &Quota{Source: "claude /usage", FetchedAt: now()}
-	cmd := exec.CommandContext(ctx, bin, "-p", "/usage", "--output-format", "json", "--no-session-persistence", "--setting-sources", "project")
-	cmd.Dir = os.TempDir()
-	cmd.Env = cleanEnv()
+	var env []string
 	if !isDefault {
-		cmd.Env = append(cmd.Env, "CLAUDE_CONFIG_DIR="+dir)
+		env = append(env, "CLAUDE_CONFIG_DIR="+dir)
 	}
-	out, err := cmd.Output()
+	out, err := runCLI(ctx, bin, []string{"-p", "/usage", "--output-format", "json", "--no-session-persistence", "--setting-sources", "project"}, env...)
 	var res struct {
 		IsError bool   `json:"is_error"`
 		Result  string `json:"result"`
@@ -285,10 +309,11 @@ func parseResetText(s string, now time.Time) *time.Time {
 	}
 	loc := time.UTC
 	if i := strings.LastIndex(s, "("); i >= 0 && strings.HasSuffix(s, ")") {
-		if l, err := time.LoadLocation(s[i+1 : len(s)-1]); err == nil {
-			loc = l
+		l, err := time.LoadLocation(s[i+1 : len(s)-1])
+		if err != nil {
+			return nil // an unknown zone: better the CLI's own text than a wrong countdown
 		}
-		s = strings.TrimSpace(s[:i])
+		loc, s = l, strings.TrimSpace(s[:i])
 	}
 	s = strings.Replace(s, " at ", ", ", 1)
 	s = strings.ToLower(s)

@@ -21,9 +21,12 @@ type kiroFile struct {
 	modTime time.Time
 	b       buckets
 	last    time.Time
+	recent  []recentEvent
 }
 
 type kiroSession struct {
+	SessionID    string `json:"session_id"`
+	CWD          string `json:"cwd"`
 	SessionState struct {
 		ConversationMetadata struct {
 			Turns []struct {
@@ -52,7 +55,7 @@ func (s *kiroSource) scan(now time.Time) {
 	paths, _ := filepath.Glob(filepath.Join(s.dir, "sessions", "cli", "*.json"))
 	for _, path := range paths {
 		st, err := os.Stat(path)
-		if err != nil || st.ModTime().Before(now.Add(-retention)) {
+		if err != nil || tooOld(st.ModTime(), now) {
 			continue
 		}
 		present[path] = true
@@ -83,6 +86,13 @@ func (s *kiroSource) scan(now time.Time) {
 			if t.EndTimestamp.After(f.last) {
 				f.last = t.EndTimestamp
 			}
+			if inWindow(t.EndTimestamp, now) {
+				session := sess.SessionID
+				if session == "" {
+					session = strings.TrimSuffix(filepath.Base(path), ".json")
+				}
+				f.recent = append(f.recent, recentEvent{at: t.EndTimestamp, session: session, cwd: sess.CWD, via: "kiro-cli", t: tot})
+			}
 		}
 		s.files[path] = f
 	}
@@ -93,7 +103,16 @@ func (s *kiroSource) scan(now time.Time) {
 	}
 	for _, f := range s.files {
 		f.b.prune(now)
+		f.recent = pruneRecent(f.recent, now)
 	}
+}
+
+func (s *kiroSource) recent(now time.Time) []recentEvent {
+	var evs []recentEvent
+	for _, f := range s.files {
+		evs = append(evs, f.recent...)
+	}
+	return evs
 }
 
 func (s *kiroSource) usage(now time.Time) *Usage {

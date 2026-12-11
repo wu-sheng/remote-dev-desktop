@@ -10,8 +10,8 @@ import (
 	"strings"
 )
 
-// readTOMLStrings reads the `key = "string"` entries of a TOML file by section. It is
-// enough for aoe's agent tables and skips everything else.
+// readTOMLStrings reads the string entries (`key = "basic"` or `key = 'literal'`) of a
+// TOML file by table. It is enough for aoe's agent tables and skips everything else.
 func readTOMLStrings(path string) map[string]map[string]string {
 	out := map[string]map[string]string{}
 	f, err := os.Open(path)
@@ -28,23 +28,35 @@ func readTOMLStrings(path string) map[string]map[string]string {
 			continue
 		}
 		if line[0] == '[' {
-			section = strings.Trim(line, "[] ")
+			// [table] or [[array]], optionally followed by a comment.
+			if end := strings.Index(line, "]"); end > 0 {
+				section = strings.TrimSpace(strings.Trim(line[:end], "[ "))
+			}
 			continue
 		}
 		k, v, ok := strings.Cut(line, "=")
 		if !ok {
 			continue
 		}
-		k = strings.Trim(strings.TrimSpace(k), `"`)
+		k = strings.Trim(strings.TrimSpace(k), `"'`)
 		v = strings.TrimSpace(v)
-		if !strings.HasPrefix(v, `"`) {
-			continue
-		}
-		s, err := strconv.QuotedPrefix(v)
-		if err != nil {
-			continue
-		}
-		if s, err = strconv.Unquote(s); err != nil {
+		var s string
+		switch {
+		case strings.HasPrefix(v, "'"): // literal string: no escapes
+			end := strings.Index(v[1:], "'")
+			if end < 0 {
+				continue
+			}
+			s = v[1 : 1+end]
+		case strings.HasPrefix(v, `"`):
+			q, err := strconv.QuotedPrefix(v)
+			if err != nil {
+				continue
+			}
+			if s, err = strconv.Unquote(q); err != nil {
+				continue
+			}
+		default:
 			continue
 		}
 		if out[section] == nil {
@@ -70,9 +82,9 @@ func discoverAccounts(home, aoeConfig string) []accountSpec {
 	if d := filepath.Join(home, ".claude"); exists(d) {
 		specs = append(specs, accountSpec{id: "claude", agent: "claude", tool: "claude", dir: d, isDefault: true})
 	}
-	codexHome := os.Getenv("CODEX_HOME")
-	if codexHome == "" {
-		codexHome = filepath.Join(home, ".codex")
+	codexHome := filepath.Join(home, ".codex")
+	if v := os.Getenv("CODEX_HOME"); v != "" {
+		codexHome = expandHome(v, home)
 	}
 	if exists(codexHome) {
 		specs = append(specs, accountSpec{id: "codex", agent: "codex", tool: "codex", dir: codexHome, isDefault: true})
@@ -103,7 +115,14 @@ func discoverAccounts(home, aoeConfig string) []accountSpec {
 		if !exists(dir) {
 			continue
 		}
-		specs = append(specs, accountSpec{id: tool, agent: agent, tool: tool, dir: dir})
+		spec := accountSpec{id: tool, agent: agent, tool: tool, dir: dir}
+		if i := indexSpec(specs, spec); i >= 0 {
+			if specs[i].dir == dir {
+				continue // the same login under another name
+			}
+			spec.id = tool + ":" + filepath.Base(dir) // keep ids unique
+		}
+		specs = append(specs, spec)
 	}
 	// Keep each agent's accounts together, the default login first.
 	rank := map[string]int{"claude": 0, "codex": 1, "kiro": 2, "antigravity": 3}
@@ -111,23 +130,42 @@ func discoverAccounts(home, aoeConfig string) []accountSpec {
 	return specs
 }
 
-func expandHome(p, home string) string {
-	if p == "~" {
-		return home
+// indexSpec finds an account with the same id or the same directory.
+func indexSpec(specs []accountSpec, s accountSpec) int {
+	for i, o := range specs {
+		if o.id == s.id || (o.dir != "" && o.dir == s.dir) {
+			return i
+		}
 	}
-	if strings.HasPrefix(p, "~/") {
-		return filepath.Join(home, p[2:])
-	}
-	return p
+	return -1
 }
 
-// lookPath finds a CLI on PATH or in the usual per-user bin directories, since a
-// systemd user service often runs with a short PATH.
+// expandHome resolves "~" and relative paths against the home directory, so the log
+// readers and the CLIs (which run in a temporary directory) see the same absolute path.
+func expandHome(p, home string) string {
+	switch {
+	case p == "~":
+		return home
+	case strings.HasPrefix(p, "~/"):
+		return filepath.Join(home, p[2:])
+	case !filepath.IsAbs(p):
+		return filepath.Join(home, p)
+	}
+	return filepath.Clean(p)
+}
+
+// extraBinDirs are searched after PATH, since a systemd user service often runs with a
+// short PATH. Tests replace it.
+var extraBinDirs = func(home string) []string {
+	return []string{filepath.Join(home, ".local", "bin"), "/usr/local/bin", filepath.Join(home, "bin")}
+}
+
+// lookPath finds a CLI on PATH or in the usual per-user bin directories.
 func lookPath(name, home string) (string, error) {
 	if p, err := exec.LookPath(name); err == nil {
 		return p, nil
 	}
-	for _, d := range []string{filepath.Join(home, ".local", "bin"), "/usr/local/bin", filepath.Join(home, "bin")} {
+	for _, d := range extraBinDirs(home) {
 		p := filepath.Join(d, name)
 		if st, err := os.Stat(p); err == nil && !st.IsDir() && st.Mode()&0o111 != 0 {
 			return p, nil

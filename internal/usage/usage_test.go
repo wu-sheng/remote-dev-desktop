@@ -227,7 +227,7 @@ claude-company = "claude"
 claude-company = "~/.claude-company"
 "missing" = "~/.nope"
 `)
-	t.Setenv("PATH", "")
+	noBins(t)
 	t.Setenv("CODEX_HOME", "")
 	var ids []string
 	for _, s := range discoverAccounts(home, cfg) {

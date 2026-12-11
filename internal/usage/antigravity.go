@@ -3,8 +3,6 @@ package usage
 import (
 	"context"
 	"encoding/json"
-	"os"
-	"os/exec"
 	"time"
 )
 
@@ -33,10 +31,7 @@ type agyUsage struct {
 // 5-hour limit; the CLI reports what remains, so used = 1 - remaining.
 func fetchAntigravityQuota(ctx context.Context, bin string, now func() time.Time) *Quota {
 	q := &Quota{Source: "agy usage", FetchedAt: now()}
-	cmd := exec.CommandContext(ctx, bin, "usage", "--json")
-	cmd.Dir = os.TempDir()
-	cmd.Env = cleanEnv()
-	out, err := cmd.Output()
+	out, err := runCLI(ctx, bin, []string{"usage", "--json"})
 	var u agyUsage
 	if jerr := json.Unmarshal(out, &u); jerr != nil {
 		q.Error = errText(err, jerr)

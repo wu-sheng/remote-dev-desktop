@@ -94,7 +94,8 @@ button:disabled{opacity:.6;cursor:default}
   var params = new URLSearchParams(location.search);
   // Inside the desktop frame: sign in at the top level, then come back to the same page in the frame.
   if (window.top !== window.self) {
-    top.location.replace("/login?next=" + encodeURIComponent("/desktop#" + (params.get("next") || "/")));
+    // The desktop keeps the dashboard path in its hash with "%" escaped (see desktop.html).
+    top.location.replace("/login?next=" + encodeURIComponent("/desktop#" + (params.get("next") || "/").replace(/%/g, "%25")));
     return;
   }
   var f = document.getElementById("f"), b = document.getElementById("b"), err = document.getElementById("err");
@@ -104,10 +105,12 @@ button:disabled{opacity:.6;cursor:default}
   // desktop frame by default; the installed iPhone app keeps the plain dashboard.
   function target() {
     var t;
-    try { t = new URL(params.get("next") || "/", location.origin); } catch (e) { return standalone ? "/" : "/desktop"; }
+    try { t = new URL(params.get("next") || "/", location.origin); } catch (e) { t = new URL("/", location.origin); }
     if (t.origin !== location.origin || /^\/log(in|out)(\/|$)/.test(t.pathname)) t = new URL("/", location.origin);
-    if (t.pathname === "/" && !t.search && !standalone) return "/desktop";
-    return t.pathname + t.search + t.hash;
+    if (t.pathname === "/" && !t.search && !standalone) return location.origin + "/desktop";
+    // The absolute URL, already checked to be on this site: a path such as "//host" must
+    // never be read again as a link to another host.
+    return t.href;
   }
   f.addEventListener("submit", function (e) {
     e.preventDefault();

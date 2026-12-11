@@ -64,6 +64,13 @@ All calls need a signed-in session (HAProxy returns 401 otherwise).
     "models_7d": [{"model": "…", …Totals}],
     "daily": [{"day": "2026-12-11", …Totals}],        // UTC days, oldest first
     "files": 12, "last_activity": "…"
+  },
+  "active": {                                         // who used the account in the last 15 minutes
+    "window": "15m",
+    "sessions": [                                     // most recently active first
+      {"id": "cd7e1d58e4ae4170", "name": "User Root", "group": "General", "last": "…", …Totals},
+      {"name": "remote-dev-desktop", "via": "outside aoe · codex exec review", "last": "…", …Totals}
+    ]
   }
 }
 ```
@@ -71,6 +78,13 @@ All calls need a signed-in session (HAProxy returns 401 otherwise).
 `Totals` is `{input, output, cache_read, cache_write, reasoning, requests, credits}`; `input`
 excludes cached input. A quota with `"source": "pending"` is still being fetched, right after
 the server starts.
+
+`active` names the sessions behind recent use. aoe records the id each agent gives its
+session (Claude Code's session id, Codex's thread id, Kiro's session id) in
+`profiles/*/sessions.json`; the same id is in every log line or file name, so each use maps to
+the aoe session's title and group. A Claude subagent's use counts for its parent session. A run
+aoe did not start (a script, `codex exec review`) is named after its working directory, with
+`via` saying what started it. Antigravity keeps no local log, so it has no `active` block.
 
 ## Where the numbers come from
 
@@ -87,10 +101,11 @@ own account.
 | Antigravity | none recorded locally | `agy usage --json` |
 
 Logs are read incrementally (every minute by default) and kept as hourly buckets for 30
-days. Limit CLIs run every 10 minutes per account, with a clean environment (no aoe session
-variables); a failed fetch keeps the last good numbers and shows the error beside them.
-From the login files only the plan, rate-limit tier and organization name are read, never a
-token.
+days; accounts registered in aoe later are picked up on the next read. Limit CLIs run every
+10 minutes per account, with a clean environment (no aoe session variables) in a fresh
+private directory; failed fetches keep the last good numbers and show the error beside them.
+From the login files only the plan, rate-limit tier and organization name are decoded; tokens
+are never decoded, kept or sent.
 
 ## Build and test
 
@@ -106,25 +121,34 @@ On the VM that runs aoe, behind an HAProxy that already serves the sign-in page 
 aoe (see `haproxy/build-configs.py` for the rules it expects to find):
 
 ```sh
-make install          # desktop-server as a systemd user service on 127.0.0.1:8090
-make install-web      # login page to /etc/haproxy/aoe/, check and reload HAProxy (sudo)
+loginctl enable-linger "$USER"   # once: start the user's services at boot, without a login
+make install                     # desktop-server as a systemd user service on 127.0.0.1:8090
+make install-web                 # login page to /etc/haproxy/aoe/, check and reload HAProxy (sudo)
 ```
+
+desktop-server restarts whenever it exits and starts at boot. While it is down, HAProxy sends
+`/desktop` to the plain dashboard.
 
 To add the desktop and platform rules to the live HAProxy config, build a candidate and a
-throwaway test instance, try the test instance, then install the candidate:
+throwaway test instance, try the test instance, then check and install the candidate. The
+build directory is private: its files hold the password hash and session secrets.
 
 ```sh
-mkdir -p haproxy/build
-openssl rand -hex 12 > haproxy/build/.testpass                   # throwaway test password
-hash=$(openssl passwd -6 -stdin < haproxy/build/.testpass)
+(umask 077; mkdir -p haproxy/build && openssl rand -hex 12 > haproxy/build/.testpass)
+hash=$(openssl passwd -6 -stdin < haproxy/build/.testpass)       # throwaway test password
 sudo cat /etc/haproxy/haproxy.cfg | python3 -I haproxy/build-configs.py haproxy/build "$hash"
 sudo haproxy -f haproxy/build/haproxy.cfg.test -db               # https://<domain>:18443
-sudo cp /etc/haproxy/haproxy.cfg /etc/haproxy/haproxy.cfg.bak-$(date +%Y%m%d%H%M%S)
-sudo install -m 644 haproxy/build/haproxy.cfg.candidate /etc/haproxy/haproxy.cfg
-sudo haproxy -c -f /etc/haproxy/haproxy.cfg && sudo systemctl reload haproxy
+sudo haproxy -c -f haproxy/build/haproxy.cfg.candidate           # check before installing
+sudo cp -p /etc/haproxy/haproxy.cfg /etc/haproxy/haproxy.cfg.bak-$(date +%Y%m%d%H%M%S)
+sudo install -m 600 haproxy/build/haproxy.cfg.candidate /etc/haproxy/haproxy.cfg
+sudo systemctl reload haproxy
 ```
 
-The builder is idempotent: running it on its own output changes nothing.
+The builder checks both results rule by rule (routing, the platform backend, framing headers,
+the test listener) and refuses to write a config that fails. It is idempotent: running it on
+its own output changes nothing. The test instance listens on loopback only and has its own
+session cookie (`aoe_test_sess`) and secret, so it neither accepts nor hands out the live
+session; it still proxies to the real aoe and desktop-server.
 
 ## Security notes
 

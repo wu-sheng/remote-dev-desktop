@@ -31,6 +31,10 @@ func main() {
 	quotaEvery := flag.Duration("quota-every", 10*time.Minute, "how often to ask each account's CLI for its quota")
 	debug := flag.Bool("debug", false, "log debug messages")
 	flag.Parse()
+	if *scanEvery <= 0 || *quotaEvery <= 0 {
+		slog.Error("--scan-every and --quota-every must be positive")
+		os.Exit(2)
+	}
 
 	level := slog.LevelInfo
 	if *debug {
@@ -48,7 +52,9 @@ func main() {
 	go plat.Run(ctx)
 
 	srv := &http.Server{Addr: *listen, Handler: plat.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	drained := make(chan struct{})
 	go func() {
+		defer close(drained)
 		<-ctx.Done()
 		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -59,4 +65,5 @@ func main() {
 		log.Error("server stopped", "error", err)
 		os.Exit(1)
 	}
+	<-drained // Shutdown returns once in-flight requests finish (or after 5s)
 }

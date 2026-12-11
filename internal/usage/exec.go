@@ -1,12 +1,28 @@
 package usage
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
 	"strings"
 	"unicode/utf8"
 )
+
+// runCLI runs an agent CLI for the server with a clean environment plus extraEnv, in a
+// fresh private working directory: nothing in a shared directory such as /tmp (project
+// settings, hooks, files) can affect the run.
+func runCLI(ctx context.Context, bin string, args []string, extraEnv ...string) ([]byte, error) {
+	dir, err := os.MkdirTemp("", "desktop-server-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(dir)
+	cmd := exec.CommandContext(ctx, bin, args...)
+	cmd.Dir = dir
+	cmd.Env = append(cleanEnv(), extraEnv...)
+	return cmd.Output()
+}
 
 // cleanEnv is the environment for agent CLIs run by the server: enough to find the
 // binaries and the logins, and none of the aoe session variables that agent hooks key on.
