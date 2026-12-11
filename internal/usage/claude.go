@@ -42,6 +42,7 @@ type claudeLine struct {
 	SessionID  string    `json:"sessionId"` // a subagent's lines carry its parent's
 	CWD        string    `json:"cwd"`
 	Entrypoint string    `json:"entrypoint"`
+	Effort     string    `json:"effort"`
 	Message    *struct {
 		ID    string `json:"id"`
 		Model string `json:"model"`
@@ -169,7 +170,8 @@ func (s *claudeSource) noteRecent(path string, f *claudeFile, l *claudeLine, t T
 	if session == "" {
 		session = strings.TrimSuffix(filepath.Base(path), ".jsonl")
 	}
-	f.recent = append(f.recent, recentEvent{at: l.Timestamp, session: session, cwd: l.CWD, via: claudeVia(l.Entrypoint), t: t})
+	f.recent = append(f.recent, recentEvent{at: l.Timestamp, session: session, cwd: l.CWD, via: claudeVia(l.Entrypoint),
+		model: l.Message.Model, effort: l.Effort, t: t})
 }
 
 func (s *claudeSource) usage(now time.Time) *Usage {

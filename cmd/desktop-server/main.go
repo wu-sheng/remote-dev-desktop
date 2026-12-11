@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -28,7 +29,9 @@ func main() {
 	listen := flag.String("listen", "127.0.0.1:8090", "address to serve the API on (keep it on loopback: there is no auth here)")
 	aoeConfig := flag.String("aoe-config", usage.DefaultAOEConfig(home), "aoe config.toml, for per-tool account directories")
 	scanEvery := flag.Duration("scan-every", time.Minute, "how often to read the agents' local logs")
-	quotaEvery := flag.Duration("quota-every", 10*time.Minute, "how often to ask each account's CLI for its quota")
+	quotaEvery := flag.Duration("quota-every", 20*time.Minute, "how often to ask each account's CLI for its plan limits")
+	watchModels := flag.String("watch-models", "*fable-5*", "comma-separated model patterns to use only on demand; sessions using them are flagged")
+	watchEfforts := flag.String("watch-efforts", "ultra", "comma-separated effort levels to use only on demand; sessions using them are flagged")
 	debug := flag.Bool("debug", false, "log debug messages")
 	flag.Parse()
 	if *scanEvery <= 0 || *quotaEvery <= 0 {
@@ -47,7 +50,8 @@ func main() {
 
 	plat := platform.New(
 		desktop.New(),
-		usage.New(usage.Options{Home: home, AOEConfig: *aoeConfig, ScanEvery: *scanEvery, QuotaEvery: *quotaEvery, Logger: log}),
+		usage.New(usage.Options{Home: home, AOEConfig: *aoeConfig, ScanEvery: *scanEvery, QuotaEvery: *quotaEvery,
+			Watch: usage.Watch{Models: list(*watchModels), Efforts: list(*watchEfforts)}, Logger: log}),
 	)
 	go plat.Run(ctx)
 
@@ -66,4 +70,15 @@ func main() {
 		os.Exit(1)
 	}
 	<-drained // Shutdown returns once in-flight requests finish (or after 5s)
+}
+
+// list splits a comma-separated flag value, dropping blanks.
+func list(s string) []string {
+	var out []string
+	for _, p := range strings.Split(s, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }

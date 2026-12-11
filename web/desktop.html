@@ -8,7 +8,7 @@
 <title>Sheng's Remote Development Desktop</title>
 <link rel="icon" href="/favicon.ico">
 <style>
-:root{color-scheme:dark;--bg:#0b0d12;--line:#20252e;--text:#e8eaef;--muted:#8a91a0;--accent:#e3a447;--ok:#3fbfa9;--warn:#e3a447;--bad:#f07a80;--panel:#10131a}
+:root{color-scheme:dark;--orange:#ff8a3d;--bg:#0b0d12;--line:#20252e;--text:#e8eaef;--muted:#8a91a0;--accent:#e3a447;--ok:#3fbfa9;--warn:#e3a447;--bad:#f07a80;--panel:#10131a}
 *{box-sizing:border-box}
 html,body{height:100%;margin:0;background:var(--bg);color:var(--text);font:14px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",sans-serif;-webkit-font-smoothing:antialiased}
 body{display:flex;flex-direction:column;height:100vh;height:100dvh;overflow:hidden}
@@ -21,6 +21,8 @@ header{position:relative;z-index:2;flex:none;display:flex;align-items:center;gap
 .usage{display:flex;align-items:center;gap:6px;min-width:0;overflow:hidden;border:0;background:none;color:inherit;font:inherit;cursor:pointer;padding:0}
 .pill{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 9px;border-radius:999px;border:1px solid var(--line);background:#121620;font-size:12px;white-space:nowrap;color:#c9cdd6}
 .usage:hover .pill{border-color:#2f3643}
+.usage.alert{box-shadow:0 0 0 1.5px var(--orange);border-radius:999px;padding:2px}
+.upd{color:var(--muted);font-size:11.5px;white-space:nowrap}
 .pill i,.dot{width:7px;height:7px;border-radius:50%;background:var(--muted);flex:none}
 .pill b{font-weight:600;font-variant-numeric:tabular-nums;color:var(--text)}
 .lv-ok{background:var(--ok)!important}.lv-warn{background:var(--warn)!important}.lv-bad{background:var(--bad)!important}
@@ -61,10 +63,17 @@ a.sname:hover{color:var(--accent)}
 .sother{margin-top:5px;color:var(--muted)}
 .sname small{color:var(--muted);margin-left:6px}
 .samt{flex:none;color:var(--muted);font-variant-numeric:tabular-nums}
-.foot{display:flex;align-items:center;gap:10px;padding:10px 16px 6px;font-size:12px;color:var(--muted)}
-.foot .btn{height:24px;font-size:12px;margin-left:auto}
+.phead{display:flex;align-items:center;gap:10px;padding:6px 16px 10px;font-size:12px;color:var(--muted);border-bottom:1px solid #1b2029}
+.phead .btn{height:24px;font-size:12px;margin-left:auto}
+.watch{padding:12px 16px;border-bottom:1px solid #1b2029;background:rgba(255,138,61,.06);font-size:12px}
+.watch .sname{white-space:normal}
+.watch h3{margin:0;font-size:13px;font-weight:650;color:var(--orange)}
+.watch h3 b{color:var(--text);margin-left:4px}
+.watch .srow small{color:var(--muted);margin-left:6px}
+.wtag{color:var(--orange);font-size:11.5px;margin-left:6px}
 @media (max-width:1600px){.tag{display:none}}
 @media (max-width:1250px){.host span{display:none}}
+@media (max-width:1100px){.upd{display:none}}
 @media (max-width:900px){.brand .full,.btn .label-wide{display:none}.brand .short{display:inline}.usage{flex:none}.usage .pill:not(.all){display:none}.pill.all{display:inline-flex}}
 @media (max-width:520px){.host,#unframe{display:none}header{gap:8px}}
 </style>
@@ -78,6 +87,7 @@ a.sname:hover{color:var(--accent)}
   </div>
   <div class="spacer"></div>
   <button class="usage" id="usage" type="button" title="Agent usage" aria-expanded="false" aria-controls="panel"><span class="pill"><i></i>Usage…</span></button>
+  <span class="upd" id="upd"></span>
   <div class="host" id="host" title="Connection"><i></i><span id="hostname"></span></div>
   <a class="btn" id="unframe" href="/" target="_top" title="Open the dashboard without this frame">
     <svg width="13" height="13" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M19 14v5a1 1 0 01-1 1H5a1 1 0 01-1-1V6a1 1 0 011-1h5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -210,11 +220,102 @@ a.sname:hover{color:var(--accent)}
     all.title = "Accounts by their most-used limit: " + counts["lv-ok"] + " under 70%, " + counts["lv-warn"] +
       " at 70–90%, " + counts["lv-bad"] + " at 90% or more";
     usageBtn.appendChild(all);
+    // An orange ring while any session uses a model or effort meant only for specific demand.
+    var hot = watchedSessions().length;
+    usageBtn.classList.toggle("alert", hot > 0);
+    usageBtn.title = hot ? hot + " session(s) using a watched model or effort" : "Agent usage";
+    renderUpdated();
+  }
+
+  // Sessions using a watched model or effort, across accounts, most recent first.
+  function watchedSessions() {
+    var out = [];
+    (report ? report.accounts : []).forEach(function (a) {
+      ((a.active && a.active.sessions) || []).forEach(function (x) {
+        if (x.watched && x.watched.length) out.push({ s: x, a: a });
+      });
+    });
+    return out.sort(function (p, q) { return Date.parse(q.s.last) - Date.parse(p.s.last); });
+  }
+
+  // When the plan limits were last checked: the oldest successful check among the accounts
+  // whose limits come from a CLI (Codex's come from its logs, read every minute).
+  function limitsChecked() {
+    var t = null;
+    (report ? report.accounts : []).forEach(function (a) {
+      var q = a.quota;
+      if (!q || !q.fetched_at || q.source === "pending" || q.source === "codex session logs" || !(q.windows && q.windows.length)) return;
+      var at = Date.parse(q.fetched_at);
+      if (t == null || at < t) t = at;
+    });
+    return t;
+  }
+  function agoShort(ms) {
+    var s = (Date.now() - ms) / 1000;
+    if (s < 90) return "just now";
+    if (s < 5400) return Math.round(s / 60) + "m ago";
+    return Math.round(s / 3600) + "h ago";
+  }
+  function every(sec) { return sec >= 3600 ? Math.round(sec / 3600) + " h" : Math.round(sec / 60) + " min"; }
+  function renderUpdated() {
+    var upd = document.getElementById("upd"), t = limitsChecked();
+    if (!report || t == null) { upd.textContent = ""; return; }
+    upd.textContent = "updated " + agoShort(t);
+    upd.title = "Plan limits checked " + agoShort(t) + ", every " + every(report.schedule.limits_seconds) +
+      "; tokens and sessions read every " + every(report.schedule.logs_seconds);
+  }
+
+  // A link that opens an aoe session in the frame (or, with a modifier key, in a new tab).
+  function sessionLink(x) {
+    var name = el("a", "sname", x.name);
+    name.href = "/desktop#" + enc(sessionPath(x.id));
+    name.title = "Open " + x.name + (x.group ? " · " + x.group : "");
+    name.addEventListener("click", function (e) {
+      if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; // new tab or window
+      e.preventDefault();
+      openSession(x.id);
+    });
+    return name;
   }
 
   function renderPanel() {
     panel.textContent = "";
     if (!report) { panel.appendChild(el("div", "acct", "Loading usage…")); return; }
+    var head = el("div", "phead"), t = limitsChecked();
+    head.appendChild(el("span", null, (t == null ? "Limits not checked yet" : "Updated " + agoShort(t)) +
+      " · limits every " + every(report.schedule.limits_seconds)));
+    var btn = el("button", "btn", "Refresh limits");
+    btn.type = "button";
+    btn.onclick = function () {
+      btn.disabled = true; btn.textContent = "Refreshing…";
+      fetch("/desk-api/usage/refresh", { method: "POST", credentials: "same-origin" })
+        .then(function (r) {
+          if (r.status === 401) return signedOut();
+          setTimeout(load, 8000); setTimeout(load, 25000);
+        })
+        .catch(function () { btn.disabled = false; btn.textContent = "Refresh limits"; });
+    };
+    head.appendChild(btn);
+    panel.appendChild(head);
+
+    // Watched models and efforts first: these are for specific demand only.
+    var hot = watchedSessions();
+    if (hot.length) {
+      var w = el("div", "watch"), wh = el("h3", null, "Watched model or effort in use");
+      wh.appendChild(el("b", null, String(hot.length)));
+      w.appendChild(wh);
+      hot.forEach(function (p) {
+        var x = p.s, row = el("div", "srow"), name = x.id ? sessionLink(x) : el("span", "sname", x.name);
+        name.appendChild(el("small", null, x.id ? short(p.a) : (x.via || "outside aoe")));
+        name.appendChild(el("span", "wtag", x.watched.join(" · ")));
+        row.appendChild(name);
+        row.appendChild(el("span", "samt", ago(x.last)));
+        w.appendChild(row);
+      });
+      w.title = "Watching " + report.watch.models.concat(report.watch.efforts.map(function (e) { return e + " effort"; })).join(", ");
+      panel.appendChild(w);
+    }
+
     report.accounts.forEach(function (a) {
       var box = el("div", "acct"), h = el("h3"), w = worst(a);
       h.appendChild(el("i", "dot " + level(w)));
@@ -267,15 +368,9 @@ a.sname:hover{color:var(--accent)}
         head.appendChild(el("b", null, String(mine.length)));
         sec.appendChild(head);
         mine.forEach(function (x) {
-          var row = el("div", "srow"), name = el("a", "sname", x.name);
-          name.href = "/desktop#" + enc(sessionPath(x.id));
-          name.title = "Open " + x.name + (x.group ? " · " + x.group : "");
-          name.addEventListener("click", function (e) {
-            if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; // new tab or window
-            e.preventDefault();
-            openSession(x.id);
-          });
+          var row = el("div", "srow"), name = sessionLink(x);
           if (x.group) name.appendChild(el("small", null, x.group));
+          if (x.watched && x.watched.length) name.appendChild(el("span", "wtag", x.watched.join(" · ")));
           var amount = u && u.unit === "credits" ? x.credits.toFixed(1) + " cr" : num(tokens(x)) + " tokens";
           row.appendChild(name);
           row.appendChild(el("span", "samt", amount + " · " + ago(x.last)));
@@ -292,20 +387,6 @@ a.sname:hover{color:var(--accent)}
       if (q && q.error) box.appendChild(el("div", "err", q.error));
       panel.appendChild(box);
     });
-    var foot = el("div", "foot"), upd = el("span", null, "Updated " + ago(report.generated_at));
-    var btn = el("button", "btn", "Refresh limits");
-    btn.type = "button";
-    btn.onclick = function () {
-      btn.disabled = true; btn.textContent = "Refreshing…";
-      fetch("/desk-api/usage/refresh", { method: "POST", credentials: "same-origin" })
-        .then(function (r) {
-          if (r.status === 401) return signedOut();
-          setTimeout(load, 8000); setTimeout(load, 25000);
-        })
-        .catch(function () { btn.disabled = false; btn.textContent = "Refresh limits"; });
-    };
-    foot.appendChild(upd); foot.appendChild(btn);
-    panel.appendChild(foot);
   }
 
   function load() {
@@ -345,6 +426,7 @@ a.sname:hover{color:var(--accent)}
   window.addEventListener("blur", closePanel);
 
   load();
+  setInterval(renderUpdated, 30000);
   // The usage call doubles as the login check: a 401 means the login expired.
   setInterval(function () { load(); }, 60000);
   addEventListener("online", load);

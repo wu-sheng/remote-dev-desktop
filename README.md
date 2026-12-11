@@ -46,7 +46,8 @@ All calls need a signed-in session (HAProxy returns 401 otherwise).
 | `GET /desk-api/usage` | the latest usage report for every account (below) |
 | `POST /desk-api/usage/refresh` | asks for fresh plan limits now, except those fetched under a minute ago; `202 {"refreshing":["claude", …]}` |
 
-`GET /desk-api/usage` returns `{"generated_at": …, "accounts": [Account…]}`. Each account:
+`GET /desk-api/usage` returns `{"generated_at": …, "watch": {"models": […], "efforts": […]},
+"schedule": {"logs_seconds": 60, "limits_seconds": 1200}, "accounts": [Account…]}`. Each account:
 
 ```jsonc
 {
@@ -68,7 +69,8 @@ All calls need a signed-in session (HAProxy returns 401 otherwise).
   "active": {                                         // who used the account in the last 15 minutes
     "window": "15m",
     "sessions": [                                     // most recently active first
-      {"id": "cd7e1d58e4ae4170", "name": "User Root", "group": "General", "last": "…", …Totals},
+      {"id": "cd7e1d58e4ae4170", "name": "User Root", "group": "General", "last": "…",
+       "models": ["claude-fable-5-1"], "efforts": ["xhigh"], "watched": ["claude-fable-5-1"], …Totals},
       {"name": "remote-dev-desktop", "via": "outside aoe · codex exec review", "last": "…", …Totals}
     ]
   }
@@ -89,6 +91,16 @@ aoe did not start (a script, `codex exec review`) is named after its working dir
 The desktop's usage panel lists, per account, the aoe sessions that used it (count first) and
 opens one in the dashboard on click; runs outside aoe are summed up in one line.
 
+### Watched models and efforts
+
+Some models and effort levels are for specific demand only. desktop-server flags every session
+that used one in the last 15 minutes (`watched`); the desktop lists those sessions at the top of
+the usage panel and rings the usage button in orange while there are any. The watch list is
+set by flags: `--watch-models` takes glob patterns over model ids, matched case-insensitively
+with `.` and `-` alike (default `*fable-5*`: Fable 5, 5.1 and 5.2), and `--watch-efforts` takes
+effort levels (default `ultra`). Claude Code records the effort on each transcript line and Codex
+in each turn's context; Kiro records none.
+
 ## Where the numbers come from
 
 Accounts are each installed agent's default login plus every aoe tool with its own config
@@ -105,8 +117,8 @@ own account.
 
 Logs are read incrementally (every minute by default) and kept as hourly buckets for 30
 days; accounts registered in aoe later are picked up on the next read. Limit CLIs run every
-10 minutes per account, with a clean environment (no aoe session variables) in a fresh
-private directory; failed fetches keep the last good numbers and show the error beside them.
+20 minutes per account (`--quota-every`; the desktop shows when they last ran), with a clean
+environment (no aoe session variables) in a fresh private directory; failed fetches keep the last good numbers and show the error beside them.
 From the login files only the plan, rate-limit tier and organization name are decoded; tokens
 are never decoded, kept or sent.
 

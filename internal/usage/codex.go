@@ -25,6 +25,7 @@ type codexFile struct {
 	tail   tailFile
 	b      buckets
 	model  string
+	effort string
 	last   time.Time
 	rate   *codexRate // the newest rate-limit snapshot in this file
 	recent []recentEvent
@@ -68,9 +69,10 @@ type codexLine struct {
 	Timestamp time.Time `json:"timestamp"`
 	Type      string    `json:"type"`
 	Payload   struct {
-		Type  string `json:"type"`
-		Model string `json:"model"`
-		Info  *struct {
+		Type   string `json:"type"`
+		Model  string `json:"model"`
+		Effort string `json:"effort"` // turn_context: the turn's reasoning effort
+		Info   *struct {
 			Total codexTokens `json:"total_token_usage"`
 			Last  codexTokens `json:"last_token_usage"`
 		} `json:"info"`
@@ -150,6 +152,9 @@ func (s *codexSource) line(path string, f *codexFile, line []byte) {
 		if l.Payload.Model != "" {
 			f.model = l.Payload.Model
 		}
+		if l.Payload.Effort != "" {
+			f.effort = l.Payload.Effort
+		}
 		return
 	}
 	if l.Payload.Type != "token_count" || tooOld(l.Timestamp, s.now) {
@@ -184,7 +189,7 @@ func (s *codexSource) line(path string, f *codexFile, line []byte) {
 		if session == "" {
 			session = path
 		}
-		f.recent = append(f.recent, recentEvent{at: l.Timestamp, session: session, cwd: f.cwd, via: f.via, t: t})
+		f.recent = append(f.recent, recentEvent{at: l.Timestamp, session: session, cwd: f.cwd, via: f.via, model: f.model, effort: f.effort, t: t})
 	}
 }
 

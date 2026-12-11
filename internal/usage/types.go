@@ -7,6 +7,8 @@ import "time"
 // Report is the payload of GET /desk-api/usage.
 type Report struct {
 	GeneratedAt time.Time `json:"generated_at"`
+	Watch       Watch     `json:"watch"`    // the models and efforts flagged when used
+	Schedule    Schedule  `json:"schedule"` // how often the numbers are refreshed
 	Accounts    []Account `json:"accounts"`
 }
 
@@ -32,12 +34,29 @@ type Active struct {
 // aoe runs carry its id, title and group; any other run (a script, a review CLI) is
 // named after its working directory, with Via saying what started it.
 type ActiveSession struct {
-	ID    string    `json:"id,omitempty"` // aoe session id
-	Name  string    `json:"name"`
-	Group string    `json:"group,omitempty"`
-	Via   string    `json:"via,omitempty"` // set outside aoe, e.g. "codex exec review"
-	Last  time.Time `json:"last"`
+	ID      string    `json:"id,omitempty"` // aoe session id
+	Name    string    `json:"name"`
+	Group   string    `json:"group,omitempty"`
+	Via     string    `json:"via,omitempty"` // set outside aoe, e.g. "codex exec review"
+	Last    time.Time `json:"last"`
+	Models  []string  `json:"models,omitempty"`  // models it used in the window
+	Efforts []string  `json:"efforts,omitempty"` // effort levels it used in the window
+	Watched []string  `json:"watched,omitempty"` // which of those are on the watch list
 	Totals
+}
+
+// Watch lists the models and effort levels to use only on demand; a session using one is
+// flagged. Models are glob patterns over the model id, matched case-insensitively with "."
+// and "-" treated alike ("*fable-5*" matches claude-fable-5-2); efforts match exactly.
+type Watch struct {
+	Models  []string `json:"models"`
+	Efforts []string `json:"efforts"`
+}
+
+// Schedule says how often the server re-reads logs and asks the CLIs for plan limits.
+type Schedule struct {
+	LogsSeconds   int `json:"logs_seconds"`
+	LimitsSeconds int `json:"limits_seconds"`
 }
 
 // Quota is the provider's view of the plan limits, as last fetched.

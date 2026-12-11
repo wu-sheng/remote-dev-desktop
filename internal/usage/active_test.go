@@ -3,6 +3,7 @@ package usage
 import (
 	"encoding/json"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -55,7 +56,7 @@ func TestClaudeActiveSessions(t *testing.T) {
 
 	s := newClaudeSource(dir)
 	s.scan(now)
-	act := summarizeActive(now, s.recent(now), aoe)
+	act := summarizeActive(now, s.recent(now), aoe, Watch{})
 	if act.Window != "15m" || len(act.Sessions) != 2 {
 		t.Fatalf("active = %+v", act)
 	}
@@ -73,7 +74,7 @@ func TestClaudeActiveSessions(t *testing.T) {
 	// Fifteen minutes on, everything has left the window.
 	later := now.Add(16 * time.Minute)
 	s.scan(later)
-	if act := summarizeActive(later, s.recent(later), aoe); len(act.Sessions) != 0 {
+	if act := summarizeActive(later, s.recent(later), aoe, Watch{}); len(act.Sessions) != 0 {
 		t.Errorf("after the window: %+v", act.Sessions)
 	}
 }
@@ -84,7 +85,7 @@ func TestCodexActiveSessionOutsideAOE(t *testing.T) {
 	write(t, filepath.Join(dir, "sessions", "2026", "12", "11", "rollout-x.jsonl"), meta+codexEvent("2026-12-11T07:59:00Z", 120, 100, 120, 100, 80, 20))
 	s := newCodexSource(dir)
 	s.scan(now)
-	act := summarizeActive(now, s.recent(now), readAOESessions(writeAOESessions(t, t.TempDir())))
+	act := summarizeActive(now, s.recent(now), readAOESessions(writeAOESessions(t, t.TempDir())), Watch{})
 	if len(act.Sessions) != 1 {
 		t.Fatalf("active = %+v", act)
 	}
@@ -100,8 +101,36 @@ func TestKiroActiveSession(t *testing.T) {
 	  {"end_timestamp":"2026-12-11T07:00:00Z","model":"claude-opus-5.5","input_token_count":5,"output_token_count":2,"metering_usage":[{"value":9,"unit":"credit"}]}]}}}`)
 	s := newKiroSource(dir)
 	s.scan(now)
-	act := summarizeActive(now, s.recent(now), readAOESessions(writeAOESessions(t, t.TempDir())))
+	act := summarizeActive(now, s.recent(now), readAOESessions(writeAOESessions(t, t.TempDir())), Watch{})
 	if len(act.Sessions) != 1 || act.Sessions[0].Name != "graalvm sync" || act.Sessions[0].Credits != 1.5 {
 		t.Fatalf("active = %+v", act.Sessions)
+	}
+}
+
+func TestWatchMatchesModelsAndEfforts(t *testing.T) {
+	w := Watch{Models: []string{"*fable-5*"}, Efforts: []string{"ultra"}}
+	got := w.watched([]string{"claude-fable-5-1", "claude-opus-5-5", "Claude-Fable-5.2"}, []string{"high", "ULTRA"})
+	if strings.Join(got, ",") != "claude-fable-5-1,Claude-Fable-5.2,ULTRA effort" {
+		t.Fatalf("watched = %q", got)
+	}
+	if got := (Watch{Models: []string{"claude-fable-5.2"}}).watched([]string{"claude-fable-5-2", "claude-fable-5-1"}, nil); strings.Join(got, ",") != "claude-fable-5-2" {
+		t.Fatalf("exact pattern = %q", got)
+	}
+}
+
+func TestCodexSessionFlaggedForWatchedEffort(t *testing.T) {
+	dir := t.TempDir()
+	turn := `{"timestamp":"2026-12-11T07:58:30Z","type":"turn_context","payload":{"model":"gpt-6.2-astra","effort":"ultra"}}` + "\n"
+	meta := `{"timestamp":"2026-12-11T07:58:00Z","type":"session_meta","payload":{"id":"th-aoe","cwd":"/home/u","originator":"codex-acp"}}` + "\n"
+	write(t, filepath.Join(dir, "sessions", "2026", "12", "11", "rollout-y.jsonl"), meta+turn+codexEvent("2026-12-11T07:59:00Z", 120, 100, 120, 100, 80, 20))
+	s := newCodexSource(dir)
+	s.scan(now)
+	act := summarizeActive(now, s.recent(now), readAOESessions(writeAOESessions(t, t.TempDir())), Watch{Models: []string{"*fable-5*"}, Efforts: []string{"ultra"}})
+	if len(act.Sessions) != 1 {
+		t.Fatalf("active = %+v", act)
+	}
+	x := act.Sessions[0]
+	if x.ID != "aoe3" || strings.Join(x.Models, ",") != "gpt-6.2-astra" || strings.Join(x.Efforts, ",") != "ultra" || strings.Join(x.Watched, ",") != "ultra effort" {
+		t.Fatalf("session = %+v", x)
 	}
 }

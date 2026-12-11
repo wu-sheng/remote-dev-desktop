@@ -91,7 +91,7 @@ func (s *kiroSource) scan(now time.Time) {
 				if session == "" {
 					session = strings.TrimSuffix(filepath.Base(path), ".json")
 				}
-				f.recent = append(f.recent, recentEvent{at: t.EndTimestamp, session: session, cwd: sess.CWD, via: "kiro-cli", t: tot})
+				f.recent = append(f.recent, recentEvent{at: t.EndTimestamp, session: session, cwd: sess.CWD, via: "kiro-cli", model: t.Model, t: tot})
 			}
 		}
 		s.files[path] = f

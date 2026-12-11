@@ -20,6 +20,7 @@ type Options struct {
 	AOEConfig  string        // aoe's config.toml, for per-tool account dirs and its sessions
 	ScanEvery  time.Duration // how often local logs are read
 	QuotaEvery time.Duration // how often quota CLIs are run per account
+	Watch      Watch         // models and efforts to flag when a session uses them
 	Logger     *slog.Logger
 	Now        func() time.Time
 }
@@ -212,7 +213,7 @@ func (s *Service) scan() {
 		now := s.opt.Now()
 		a.src.scan(now)
 		results[i].u = a.src.usage(now)
-		results[i].act = summarizeActive(now, a.src.recent(now), sessions)
+		results[i].act = summarizeActive(now, a.src.recent(now), sessions, s.opt.Watch)
 		if a.codex != nil {
 			results[i].q = a.codex.quota(now)
 		}
@@ -286,7 +287,12 @@ func (s *Service) Refresh() []string {
 }
 
 func (s *Service) rebuildLocked() {
-	r := Report{GeneratedAt: s.opt.Now(), Accounts: make([]Account, 0, len(s.accounts))}
+	r := Report{
+		GeneratedAt: s.opt.Now(),
+		Watch:       Watch{Models: nonNil(s.opt.Watch.Models), Efforts: nonNil(s.opt.Watch.Efforts)},
+		Schedule:    Schedule{LogsSeconds: int(s.opt.ScanEvery.Seconds()), LimitsSeconds: int(s.opt.QuotaEvery.Seconds())},
+		Accounts:    make([]Account, 0, len(s.accounts)),
+	}
 	for _, a := range s.accounts {
 		acc := a.info
 		acc.Usage, acc.Active = a.usage, a.active
