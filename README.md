@@ -86,6 +86,9 @@ the aoe session's title and group. A Claude subagent's use counts for its parent
 aoe did not start (a script, `codex exec review`) is named after its working directory, with
 `via` saying what started it. Antigravity keeps no local log, so it has no `active` block.
 
+The desktop's usage panel lists, per account, the aoe sessions that used it (count first) and
+opens one in the dashboard on click; runs outside aoe are summed up in one line.
+
 ## Where the numbers come from
 
 Accounts are each installed agent's default login plus every aoe tool with its own config

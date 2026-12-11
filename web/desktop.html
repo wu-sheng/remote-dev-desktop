@@ -56,6 +56,9 @@ iframe{flex:1;width:100%;border:0;display:block;background:var(--bg)}
 .sess-head b{color:var(--text);font-weight:600;font-variant-numeric:tabular-nums}
 .srow{display:flex;align-items:baseline;gap:10px;margin-top:5px;color:#c4c9d3}
 .sname{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+a.sname{color:var(--text);text-decoration:none;cursor:pointer}
+a.sname:hover{color:var(--accent)}
+.sother{margin-top:5px;color:var(--muted)}
 .sname small{color:var(--muted);margin-left:6px}
 .samt{flex:none;color:var(--muted);font-variant-numeric:tabular-nums}
 .foot{display:flex;align-items:center;gap:10px;padding:10px 16px 6px;font-size:12px;color:var(--muted)}
@@ -124,6 +127,19 @@ iframe{flex:1;width:100%;border:0;display:block;background:var(--bg)}
   }, 500);
 
   var host = document.getElementById("host");
+  // Open an aoe session in the frame: through the dashboard's own router when it is loaded
+  // (no reload), otherwise by loading the session page.
+  function sessionPath(id) { return "/session/" + encodeURIComponent(id); }
+  function openSession(id) {
+    var path = sessionPath(id);
+    closePanel();
+    try {
+      var w = frame.contentWindow;
+      if (w.location.pathname === path) return;
+      w.history.pushState({}, "", path);
+      w.dispatchEvent(new w.PopStateEvent("popstate"));
+    } catch (e) { frame.src = path; }
+  }
   function signedOut() { location.replace("/login?next=" + encodeURIComponent("/desktop#" + enc(last))); }
 
   // ---- agent usage (desktop platform: GET /desk-api/usage) -------------------------
@@ -181,7 +197,7 @@ iframe{flex:1;width:100%;border:0;display:block;background:var(--bg)}
       else if (a.usage && a.usage.unit === "credits") pill.appendChild(el("b", null, a.usage.windows["7d"].credits.toFixed(1) + " cr"));
       else pill.appendChild(el("b", null, "—"));
       pill.title = a.label + (a.detail ? " · " + a.detail : "") +
-        (a.active ? " · " + a.active.sessions.length + " session(s) in the last " + a.active.window : "");
+        (a.active ? " · " + a.active.sessions.filter(function (x) { return x.id; }).length + " session(s) in the last " + a.active.window : "");
       usageBtn.appendChild(pill);
     });
     // On narrow screens one pill sums up the accounts with limits: how many are green, yellow, red.
@@ -242,21 +258,34 @@ iframe{flex:1;width:100%;border:0;display:block;background:var(--bg)}
         });
         box.appendChild(m);
       }
-      // Which sessions used the account recently: the count, then each session.
+      // Which aoe sessions used the account recently: the count, then each session, which
+      // opens in the dashboard. Runs aoe did not start are summed up in one line.
       if (a.active) {
+        var mine = a.active.sessions.filter(function (x) { return x.id; });
+        var others = a.active.sessions.filter(function (x) { return !x.id; });
         var sec = el("div", "sess"), head = el("div", "sess-head", "Sessions in the last " + a.active.window + " ");
-        head.appendChild(el("b", null, String(a.active.sessions.length)));
+        head.appendChild(el("b", null, String(mine.length)));
         sec.appendChild(head);
-        a.active.sessions.forEach(function (x) {
-          var row = el("div", "srow"), name = el("span", "sname", x.name);
+        mine.forEach(function (x) {
+          var row = el("div", "srow"), name = el("a", "sname", x.name);
+          name.href = "/desktop#" + enc(sessionPath(x.id));
+          name.title = "Open " + x.name + (x.group ? " · " + x.group : "");
+          name.addEventListener("click", function (e) {
+            if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; // new tab or window
+            e.preventDefault();
+            openSession(x.id);
+          });
           if (x.group) name.appendChild(el("small", null, x.group));
-          if (x.via) name.appendChild(el("small", null, x.via));
-          name.title = [x.name, x.group, x.via].filter(Boolean).join(" · ");
           var amount = u && u.unit === "credits" ? x.credits.toFixed(1) + " cr" : num(tokens(x)) + " tokens";
           row.appendChild(name);
           row.appendChild(el("span", "samt", amount + " · " + ago(x.last)));
           sec.appendChild(row);
         });
+        if (others.length) {
+          var o = el("div", "sother", "+ " + others.length + (others.length === 1 ? " run" : " runs") + " outside aoe");
+          o.title = others.map(function (x) { return x.name + (x.via ? " (" + x.via.replace(/^outside aoe · /, "") + ")" : ""); }).join("\n");
+          sec.appendChild(o);
+        }
         box.appendChild(sec);
       }
       if (q && q.note && !(q.windows && q.windows.length)) box.appendChild(el("div", "meta", q.note));
