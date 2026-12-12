@@ -158,6 +158,24 @@ a.sname:hover{color:var(--accent)}
  .vbar{height:46px}.vbar .btn{height:34px}
 }
 @media (max-width:520px){.host,#unframe,.btn.logout span{display:none}header{gap:8px}}
+/* The phone Send message bar (desktop-sendbar.js): under the dashboard, outside its frame, so
+   the dashboard's composer sits above it. Its button, 60% of the screen's width in portrait and
+   landscape, presses the composer's own Send message (while a turn runs, its Queue follow-up or
+   Send into the current turn). */
+.sendbar{flex:none;display:flex;justify-content:center;padding:8px max(12px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));border-top:1px solid var(--line);background:linear-gradient(180deg,#0d1016,#10131a)}
+.sendbar[hidden]{display:none}
+.sendbtn{display:inline-flex;align-items:center;justify-content:center;gap:8px;width:60vw;max-width:100%;min-height:48px;padding:0 16px;border:0;border-radius:12px;background:var(--accent);color:#0b0d12;font:inherit;font-size:16px;font-weight:650;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none}
+.sendbtn svg{flex:none}
+.sendbtn:active{background:#d1913a}
+.sendbtn:focus-visible{outline:2px solid var(--text);outline-offset:3px}
+.sendbtn[aria-disabled="true"]{background:#1d222c;color:var(--muted);cursor:default}
+.vh{position:absolute;width:1px;height:1px;margin:-1px;padding:0;border:0;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap}
+/* a phone turned to landscape: a lower bar, the button still a full touch target */
+@media (orientation:landscape) and (max-height:500px){.sendbar{padding-top:5px;padding-bottom:max(5px,env(safe-area-inset-bottom))}.sendbtn{min-height:44px}}
+/* An on-screen keyboard is up: the page takes the visual viewport, so the bar sits on the
+   keyboard and the composer above it; the keyboard covers the home indicator. */
+html.desk-kb body{position:fixed;left:0;right:0;top:var(--desk-kb-top,0px);height:var(--desk-kb-h,100dvh)}
+html.desk-kb .sendbar{padding-bottom:6px}
 </style>
 </head>
 <body>
@@ -201,7 +219,15 @@ a.sname:hover{color:var(--accent)}
     </div>
   </section>
 </div>
+<div class="sendbar" id="sendBar" role="toolbar" aria-label="Message" hidden>
+  <button class="sendbtn" id="sendBarBtn" type="button" aria-disabled="true" aria-describedby="sendBarNote">
+    <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 2 11 13M22 2 15 22l-4-9-9-4 20-7z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <span id="sendBarLabel">Send message</span>
+  </button>
+  <span class="vh" id="sendBarNote"></span>
+</div>
 <script>/*desktop-workspaces.js*/</script>
+<script>/*desktop-sendbar.js*/</script>
 <script>
 (function () {
   var frame = document.getElementById("app"), unframe = document.getElementById("unframe");
@@ -256,6 +282,7 @@ a.sname:hover{color:var(--accent)}
       document.title = t && t !== "Agent of Empires" ? t + " · " + base : base;
     } catch (e) {}
     viewer.sync();
+    sendBar.sync();
   }, 500);
 
   var host = document.getElementById("host");
@@ -624,6 +651,7 @@ a.sname:hover{color:var(--accent)}
   function showCode(href, from) {
     closePanel(); closeCode(); closeMenu();
     viewer.open(href, from);
+    sendBar.sync();
   }
   // Code view links in the dashboard (an agent's link in a conversation) open in the panel too.
   function watchFrameLinks() {
@@ -744,6 +772,26 @@ a.sname:hover{color:var(--accent)}
   addEventListener("storage", function (e) { if (e.key === W.RECENT_KEY && codePanel.classList.contains("open")) workspaces.showRecent(); });
   // An open File Workspaces menu follows aoe's list, and the last hour moves on.
   setInterval(function () { if (codePanel.classList.contains("open")) workspaces.refresh(); }, 30000);
+
+  // ---- the phone Send message bar (desktop-sendbar.js) -------------------------------
+  // On phones, a large button under the dashboard presses its composer's own Send message (or,
+  // while a turn runs, its Queue follow-up or Send into the current turn). It stands aside while
+  // the code panel or a panel or menu of the desktop shows: a dialog on screen, or a control on
+  // screen that has its menu open. A control hidden with its dropdown says nothing.
+  function overlayOpen() {
+    if (viewer.isOpen()) return true;
+    var open = document.querySelectorAll('[role="dialog"], [aria-expanded="true"]');
+    for (var i = 0; i < open.length; i++) if (shown(open[i])) return true;
+    return false;
+  }
+  var sendBar = window.DeskSendBar.createSendBar({
+    win: window, doc: document, frame: function () { return document.getElementById("app"); },
+    stage: document.getElementById("stage"), bar: document.getElementById("sendBar"),
+    button: document.getElementById("sendBarBtn"), label: document.getElementById("sendBarLabel"),
+    note: document.getElementById("sendBarNote"), blocked: overlayOpen
+  });
+  frame.addEventListener("load", function () { sendBar.sync(); });
+  sendBar.sync();
 
   load();
   followSession(sessionOf(last));
