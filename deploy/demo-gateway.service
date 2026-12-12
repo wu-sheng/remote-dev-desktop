@@ -1,0 +1,23 @@
+# systemd user unit for the demo gateway. With lingering enabled (loginctl enable-linger
+# <user>) it starts at boot. HAProxy proxies demo traffic to its loopback listener;
+# desktop-server and the MCP tool register demos on the private control socket under the
+# user's runtime directory (%t is $XDG_RUNTIME_DIR). Demos live in memory: a restart
+# unpublishes them all.
+#
+# A demo is a listener of this user's on 127.0.0.1. To also allow root's listener on given
+# ports (docker-proxy for a container published on 127.0.0.1), set DEMO_ROOT_PORTS in a
+# drop-in on that host, not here: systemctl --user edit demo-gateway.service, then
+#   [Service]
+#   Environment=DEMO_ROOT_PORTS=<port>[,<port>...]
+[Unit]
+Description=Remote development desktop demo gateway (demo-gateway)
+
+[Service]
+ExecStart=%h/.local/bin/demo-gateway --listen 127.0.0.1:8091 --socket %t/remote-dev-desktop/demo.sock
+Restart=always
+RestartSec=3
+UMask=0077
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target
