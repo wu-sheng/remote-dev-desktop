@@ -1,49 +1,84 @@
 # Remote Development Desktop
 
-A small web desktop for an AI agent workstation: a remote VM that runs coding agents
-(Claude Code, Codex, Kiro, Antigravity) under [Agent of Empires](https://github.com/agent-of-empires/agent-of-empires)
-(aoe). It puts a sign-in page in front of the aoe web dashboard, wraps the dashboard in a
-desktop frame, and gives that frame a top bar fed by a platform server. The platform's
-features are usage (the token, credit and plan-limit usage of every agent account aoe has
-registered on the machine, in one call), a read-only code view of the agents' worktrees,
-System, the machine's CPU, memory, disks and network as live charts, and Published Sites, the
-web apps agents run on the machine, each at an https link of its own.
+A small web desktop for an AI agent workstation. The workstation is a remote VM where coding
+agents (Claude Code, Codex, Kiro, Antigravity) run under
+[Agent of Empires](https://github.com/agent-of-empires/agent-of-empires) (aoe). The desktop puts
+a sign-in page in front of the aoe web dashboard and wraps the dashboard in a frame with a top
+bar. A platform server, desktop-server, feeds the top bar's features.
+
+- **Usage** shows the token, credit and plan-limit usage of every agent account aoe has
+  registered on the machine, in one call.
+- **File Workspaces** and the **code view** show the agents' worktrees, read-only.
+- **System** charts the machine's CPU, memory, disks and network over the last 15 minutes.
+- **Published Sites** gives web apps that agents run on the machine an https link each.
+
+It works in a desktop browser, on a phone and as an installed home-screen app.
+
+## Documentation
+
+| Page | What it covers |
+| --- | --- |
+| [docs/architecture.md](docs/architecture.md) | the processes, network and account boundaries, boot and lifecycles, with a diagram |
+| this README | each feature, the API, build and test, deploy and security notes |
+| [haproxy/demo-setup.md](haproxy/demo-setup.md) | HAProxy routing, DNS and certificate for Published Sites |
+| [deploy/demo-renewal.md](deploy/demo-renewal.md) | renewing the wildcard demo certificate |
+| [docs/aoe-channels.md](docs/aoe-channels.md) | the optional AoE Channels plugin, for agent questions answered in Slack |
+| [.agents/skills/remote-dev-desktop/SKILL.md](.agents/skills/remote-dev-desktop/SKILL.md) | install, deploy and test steps for agents working on this repository |
+
+## Overview
 
 ```
 browser ──https──▶ HAProxy ─┬─ /login                    sign-in page (static, served by HAProxy)
-                   (login,  ├─ /desktop, /code-view/,     ─▶ desktop-server  127.0.0.1:8090
-                   session  │  /desk-api/
-                   cookie)  ├─ /demo/… (signed in),       ─▶ demo-gateway    127.0.0.1:8091
-                            │  <id>.demo.<domain>              (opt-in; desktop-server and the
-                            │                                   MCP tools reach it on its socket)
-                            └─ everything else            ─▶ aoe dashboard   127.0.0.1:8080
+(computer, phone,  (sign-in, ├─ /desktop, /code-view/,    ─▶ desktop-server  127.0.0.1:8090
+ home-screen app)  session   │  /desk-api/
+                   cookie)   ├─ /demo/… (signed in),      ─▶ demo-gateway    127.0.0.1:8091
+                             │  <label>.demo.<domain>          (optional)
+                             └─ everything else           ─▶ aoe dashboard   127.0.0.1:8080
+
+aoe ──starts──▶ agent sessions ──stdio──▶ desktop-server mcp ──▶ code view registry,
+                                                                demo gateway socket
 ```
 
-- **HAProxy** does all the authentication: one user in a userlist, a session cookie after
-  sign-in, rate-limited failed attempts. Nothing behind it is reachable without a session.
+[docs/architecture.md](docs/architecture.md) has the full diagram, with the agents' outbound
+connections, SSO for demo apps, token sync, certificate renewal and AoE Channels.
+
+- **HAProxy** handles desktop authentication. It has one user in a userlist, sets a session
+  cookie after sign-in and rate-limits failed attempts. The demo gateway checks each demo's
+  own session. A demo app can also require its own login.
 - **`/login`** is a static page HAProxy serves itself, so signing in works even when
   desktop-server is down.
-- **`/desktop`** is the desktop frame: a top bar (usage, connection, full screen, log out)
-  above the dashboard in a same-origin iframe. desktop-server serves it. If desktop-server is
-  down, HAProxy sends `/desktop` to the plain dashboard instead. A browser that opens the
-  site's root (`/`) itself is sent to `/desktop`; the dashboard in the frame, the "Full screen"
-  button (`/?plain`) and the installed home-screen app (which the desktop page marks with a
-  `desk_plain` cookie) get the plain dashboard. The desktop page links the dashboard's web app
-  manifest, so the app can be installed from it too. One usage pill sums up all accounts at
-  every screen width: how many are under 70% of their most-used weekly limit (Kiro: monthly
-  credits), at 70–90% and at 90% or more; its tooltip and the usage panel give each account's
-  numbers, and 5-hour session limits are in the panel. The top bar's File Workspaces menu lists
-  the code of the sessions active in the last hour, and code links in the dashboard's
-  conversations open there too; code opens in a panel over the dashboard (see
-  [On the desktop](#on-the-desktop)). The System button opens charts of the machine's health
-  and its top processes (see [System](#system)). Published Sites lists the web apps agents
+- **`/desktop`** is the desktop frame. desktop-server serves it. Its top bar (usage, File
+  Workspaces, System, Published Sites, connection, full screen, log out) sits above the
+  dashboard in a same-origin iframe. If desktop-server is down, HAProxy sends `/desktop` to the
+  plain dashboard instead. A browser that opens the site's root (`/`) itself is sent to
+  `/desktop`. The dashboard in the frame, the "Full screen" button (`/?plain`) and the installed
+  home-screen app (which the desktop page marks with a `desk_plain` cookie) get the plain
+  dashboard. The desktop page links the dashboard's web app manifest, so the app can be
+  installed from it too. On phones the top bar's controls move into **Menu**, and a large Send
+  button under the dashboard presses the dashboard's own send button once.
+- **Usage.** One usage pill sums up all accounts at every screen width. It counts the accounts
+  under 70% of their most-used weekly limit (for Kiro, monthly credits), at 70–90% and at 90% or
+  more. Its tooltip and the usage panel give each account's numbers, and 5-hour session limits
+  are in the panel.
+- **File Workspaces** lists the code of the sessions active in the last hour, and code links in
+  the dashboard's conversations open there too. Code opens in a panel over the dashboard (see
+  [On the desktop](#on-the-desktop)). **System** opens charts of the machine's health and its
+  top processes (see [System](#system)). **Published Sites** lists the web apps agents
   published, with their links (see [Published Sites](#published-sites)).
-- **desktop-server** is the platform: one Go binary on loopback, standard library only. Each
-  feature is a module that registers its own handlers; API calls live under `/desk-api/`.
-- **demo-gateway** serves Published Sites: a separate Go service on loopback, installed only on
-  hosts that serve demos. It keeps the published demos in memory and gives each its own host,
-  `<id>.demo.<domain>`. desktop-server and the agents' MCP tools reach it only on its private
-  control socket. HAProxy's demo routing is in [haproxy/demo-setup.md](haproxy/demo-setup.md).
+- **desktop-server** is the platform, one Go binary on loopback, standard library only. Each
+  feature is a module that registers its own handlers. API calls live under `/desk-api/`.
+- **`desktop-server mcp`** is the same binary as a stdio MCP server that each agent starts for
+  itself. It serves `code_view_link` and the Published Sites tools (see
+  [The code_view_link MCP tool](#the-code_view_link-mcp-tool)).
+- **demo-gateway** serves Published Sites. It is a separate Go service on loopback, installed
+  only on hosts that serve demos. It keeps the published demos in memory and gives each its own
+  host, `<id>.demo.<domain>` or a fixed `<environment>.demo.<domain>`. desktop-server and the
+  agents' MCP tools reach it only on its private control socket. HAProxy's demo routing is in
+  [haproxy/demo-setup.md](haproxy/demo-setup.md).
+- **aoe** runs as its own user service, `aoe-dashboard.service`, and starts the agent sessions.
+  The optional [AoE Channels](docs/aoe-channels.md) plugin can
+  [give you two minutes to answer on the website](docs/aoe-channels.md#give-the-website-two-minutes)
+  before posting an unanswered question to Slack. Each thread belongs to the session that asked.
 
 ## Layout
 
@@ -66,9 +101,14 @@ web/                    desktop.html (with desktop-workspaces.js, desktop-system
                         install; testdata/ has the page scripts' tests (Node) and their fixtures
 haproxy/                build-configs.py: adds the desktop, code view and platform rules to the live
                         config; test_build_configs.py checks it on a made-up config;
-                        demo-setup.md: the opt-in demo routing
+                        test_demo_auth.py checks the certificate hooks; demo-setup.md: the opt-in
+                        demo routing
 deploy/                 systemd user units: desktop-server's and the demo gateway's services, and
-                        the test slice
+                        the test slice; the demo certificate's Certbot hooks (aoe-demos-auth,
+                        52-aoe-haproxy-demos) and demo-renewal.md
+docs/                   architecture.md: processes, network and boot; aoe-channels.md: the optional
+                        Slack plugin
+scripts/                bounded (the test runner), register-code-view-mcp.py, check-boot.sh
 ```
 
 ## API
@@ -743,6 +783,10 @@ server on demand and its registration persists across boots. The token-sync path
 certificate-renewal timer are also enabled. Run the boot check as the workstation user to
 verify lingering and those five units; where the demo gateway is installed it also checks that
 unit and its `/healthz`, and elsewhere it says the gateway is not installed and still passes.
+It does not check the optional AoE Channels plugin or Slack. Those checks are in
+[docs/aoe-channels.md](docs/aoe-channels.md#verify), and
+[docs/architecture.md](docs/architecture.md#boot-and-lifecycles) lists every unit and what
+restarts it.
 
 To add the desktop, code view and platform rules to the live HAProxy config (`/desktop`,
 `/code-view/` and `/desk-api/` go to desktop-server, after the sign-in checks), build a candidate and a
