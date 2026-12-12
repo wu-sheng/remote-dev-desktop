@@ -3,6 +3,10 @@ GOFMT  ?= $(shell $(GO) env GOROOT)/bin/gofmt
 BIN    := bin/desktop-server
 PREFIX ?= $(HOME)/.local
 UNIT   := $(HOME)/.config/systemd/user/desktop-server.service
+SLICE  := $(HOME)/.config/systemd/user/rddtests.slice
+# Go commands run through scripts/bounded: memory-bounded on a host with the test slice or
+# desktop-server's unit installed, plain elsewhere (CI).
+RUN    := scripts/bounded
 LOGIN  := build/login.html
 
 # Whose desktop it is: the pages are titled "<OWNER>'s Remote Development Desktop" (plain
@@ -12,19 +16,19 @@ LOGIN  := build/login.html
 OWNER  ?=
 export OWNER
 
-.PHONY: all build test lint install install-web check-owner clean
+.PHONY: all build test lint install install-web install-test-slice check-owner clean
 
 all: lint test build
 
 build:
-	$(GO) build -trimpath -o $(BIN) ./cmd/desktop-server
+	$(RUN) $(GO) build -trimpath -o $(BIN) ./cmd/desktop-server
 
 test:
-	$(GO) test -race -count=1 ./...
+	$(RUN) $(GO) test -race -count=1 ./...
 
 lint:
-	$(GO) vet ./...
-	@out="$$($(GOFMT) -l .)"; if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi
+	$(RUN) $(GO) vet ./...
+	@out="$$($(RUN) $(GOFMT) -l .)" || exit 1; if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi
 
 # Install the platform server as a systemd user service that starts at boot, and
 # (re)start it. Boot start needs lingering: loginctl enable-linger $(USER).
@@ -48,6 +52,13 @@ install-web: check-owner build
 	sudo install -o root -g root -m 644 $(LOGIN) /etc/haproxy/aoe/login.html
 	sudo haproxy -c -q -f /etc/haproxy/haproxy.cfg
 	sudo systemctl reload haproxy
+
+# Install the slice that bounds this repository's tests and checks on this host (6 GiB for
+# all of them, 2 GiB each: scripts/bounded), then run one command in it. Restarts nothing.
+install-test-slice:
+	install -D -m 644 deploy/rddtests.slice $(SLICE)
+	systemctl --user daemon-reload
+	$(RUN) cat /proc/self/cgroup
 
 # OWNER goes into the systemd unit inside double quotes: keep out what systemd or sed reads.
 check-owner:

@@ -53,7 +53,7 @@ web/                    desktop.html (with desktop-workspaces.js and desktop-sys
                         install; testdata/ has the page scripts' tests (Node) and their fixtures
 haproxy/                build-configs.py: adds the desktop, code view and platform rules to the live
                         config; test_build_configs.py checks it on a made-up config
-deploy/                 systemd user unit for desktop-server
+deploy/                 systemd user units: desktop-server's service and the test slice
 ```
 
 ## API
@@ -494,9 +494,19 @@ small fake DOM, with nothing fetched; without Node they are skipped, except in C
 
 ```sh
 make            # vet, gofmt check, tests with -race, build bin/desktop-server
-node --test web/testdata/*.test.js                       # the page scripts' tests alone
-python3 -m unittest discover -s haproxy -p 'test_*.py'   # the HAProxy config builder
+scripts/bounded node --test web/testdata/*.test.js       # the page scripts' tests alone
+scripts/bounded python3 -m unittest discover -s haproxy -p 'test_*.py'
 ```
+
+On a shared host, `make install-test-slice` installs `rddtests.slice` (once; it restarts
+nothing). From then on `scripts/bounded COMMAND [ARG...]` runs a command in its own 2 GiB scope
+without swap in that slice. All jobs for the same Unix user share a 6 GiB cap, across agents
+and worktrees. The desktop and AoE services run separately in `app.slice`. The command keeps its arguments, environment, working directory, stdin and exit
+status. `make lint`, `make test` and `make build` run Go through it; run other checks (Node,
+Python, browsers) through it too. Where neither the slice nor desktop-server's unit is
+installed, such as in CI, it just runs the command. Where either is, it runs the command
+only after verifying the limits. See the [shared agent skill](.agents/skills/remote-dev-desktop/SKILL.md)
+for the installation, deployment and test workflows.
 
 ## Deploy
 

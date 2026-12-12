@@ -1,0 +1,71 @@
+#!/bin/sh
+# Run one command under this repository's memory bounds:
+#
+#   scripts/bounded COMMAND [ARG...]
+#
+# On a host with the test slice (deploy/rddtests.slice, make install-test-slice), the command
+# runs in its own systemd scope of at most 2 GiB in that slice, which holds every bounded
+# command for this user to 6 GiB together. It keeps its arguments, working directory, stdin,
+# exit status and environment (the shell sets PWD to the working directory if it was missing
+# or stale). Already inside such a scope, the command runs there, under the same cap.
+#
+# Where neither the slice nor desktop-server's user unit is installed (CI, other machines),
+# the command just runs. Where either is, it runs bounded or not at all: if the limits cannot
+# be set and verified, this prints why and exits 125 (systemd-run's own errors exit 1).
+set -u
+
+slice=rddtests.slice
+job_max=2147483648 # 2 GiB, MemoryMax=2G below
+all_max=6442450944 # 6 GiB, MemoryMax=6G in deploy/rddtests.slice
+
+die() {
+    echo "bounded: $*" >&2
+    exit 125
+}
+
+# limited returns 0 in a scope of the slice whose limits hold, 1 outside the slice, and 2 in
+# the slice without them; it leaves what it read in $found.
+limited() {
+    cg=$(sed -n 's/^0:://p' /proc/self/cgroup 2>/dev/null)
+    job=? swap=? all=?
+    found="cgroup ${cg:-?}"
+    case ${cg%/*} in */"$slice") ;; *) return 1 ;; esac
+    case ${cg##*/} in *.scope) ;; *) return 2 ;; esac
+    { read -r job <"/sys/fs/cgroup$cg/memory.max"; read -r swap <"/sys/fs/cgroup$cg/memory.swap.max"
+      read -r all <"/sys/fs/cgroup${cg%/*}/memory.max"; } 2>/dev/null
+    found="$found: memory.max $job, memory.swap.max $swap, $slice memory.max $all"
+    for n in "$job" "$swap" "$all"; do
+        case $n in '' | *[!0-9]*) return 2 ;; esac
+    done
+    [ "$job" -le "$job_max" ] && [ "$swap" -eq 0 ] && [ "$all" -le "$all_max" ] || return 2
+}
+
+[ $# -gt 0 ] || die "usage: scripts/bounded COMMAND [ARG...]"
+
+if [ "$1" = --in-scope ]; then
+    # Started by systemd-run below, in the new scope: check it, give the command back the
+    # caller's INVOCATION_ID (the scope sets its own), and run it.
+    limited || die "memory limits not in place ($found); install $slice: make install-test-slice"
+    if [ "$2" = 1 ]; then
+        INVOCATION_ID=$3
+        export INVOCATION_ID
+    else
+        unset INVOCATION_ID
+    fi
+    shift 3
+    exec "$@"
+fi
+
+limited
+case $? in
+0) exec "$@" ;;
+2) die "in $slice without its memory limits ($found)" ;;
+esac
+
+home=$(getent passwd "$(id -u)" 2>/dev/null | cut -d: -f6)
+units=${home:-${HOME-}}/.config/systemd/user
+[ -e "$units/$slice" ] || [ -e "$units/desktop-server.service" ] || exec "$@"
+
+command -v systemd-run >/dev/null 2>&1 || die "systemd-run not found, but $units has $slice or desktop-server.service"
+exec systemd-run --user --scope --quiet --collect --expand-environment=no --slice="$slice" \
+    -p MemoryMax=2G -p MemorySwapMax=0 -- /bin/sh "$0" --in-scope "${INVOCATION_ID+1}" "${INVOCATION_ID-}" "$@"

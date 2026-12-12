@@ -1,0 +1,9 @@
+# systemd user slice for this repository's tests and verification (scripts/bounded), shared
+# by worktrees and agents running as this user: 6 GiB for all jobs together, each job 2 GiB.
+# Install with make install-test-slice. Keep services out of it.
+[Unit]
+Description=remote-dev-desktop tests and verification
+
+[Slice]
+MemoryMax=6G
+MemorySwapMax=0
