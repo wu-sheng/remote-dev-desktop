@@ -16,6 +16,12 @@
 // Choosing Leaving here, or taking Leaving from the server, drops a queued active heartbeat
 // and resets the throttle. Every answer carries the mode and a revision that grows with each
 // change, so an older answer never undoes a newer choice.
+//
+// Every answer also says whether the plugin is connected (connected: true). Until one says so,
+// and whenever one says otherwise, has no such field, or a heartbeat fails, the switch and its
+// hint are hidden and o.offline ("Slack Not Connected") shows instead; the server refuses a mode
+// change then, and so does this page. The next answer with connected: true brings the switch
+// back, whatever its mode and revision. The heartbeat is the only poll.
 (function (root, factory) {
   var api = factory();
   if (typeof module === "object" && module.exports) module.exports = api;
@@ -78,10 +84,29 @@
     var lastActive = -Infinity, activeTimer = 0, pendingActive = false;
     var timer = 0, gone = false, frameDoc = null;
     var bc = null;
+    var connected = false;
     var buttons = Array.prototype.slice.call(group.querySelectorAll("[data-mode]"));
 
     function now() { return o.now ? o.now() : Date.now(); }
     function shown() { return want || (best && best.mode) || "auto"; }
+
+    // renderConnection shows the switch or the offline note. Focus inside the hidden switch moves
+    // to the note, so it is never lost.
+    function renderConnection() {
+      var had = !connected && group.contains && group.contains(doc.activeElement);
+      group.hidden = !connected;
+      if (o.hint) o.hint.hidden = !connected;
+      if (o.offline) o.offline.hidden = connected;
+      if (had && o.offline) o.offline.focus();
+      if (o.onConnected) o.onConnected(connected, shown());
+    }
+    function setConnected(c) {
+      c = c === true;
+      if (c === connected) return;
+      connected = c;
+      if (!c) dropActive();
+      renderConnection();
+    }
 
     function render() {
       var m = shown();
@@ -103,7 +128,10 @@
     function say(text) { if (o.status && o.status.textContent !== text) o.status.textContent = text; }
 
     // take keeps an answer only if it is not older than what this page has.
-    function take(v) {
+    // An answer from the server (server true) also carries the connection; a missing one means
+    // not connected. A message from another tab carries no connection.
+    function take(v, server) {
+      if (server) setConnected(!!v && v.connected === true);
       if (!v || MODES.indexOf(v.mode) < 0 || typeof v.rev !== "number") return false;
       if (best && v.rev < best.rev) return false;
       var changed = !best || best.mode !== v.mode;
@@ -127,25 +155,31 @@
       if (gone) return Promise.resolve();
       watchFrame();
       return post(BEAT_URL, active ? { id: id, active: true } : { id: id }).then(function (r) {
-        return r.ok ? json(r).then(take) : null;
-      }, function () {});
+        if (!r.ok) { setConnected(false); return null; }
+        return json(r).then(function (v) { return take(v, true); });
+      }, function () { setConnected(false); });
     }
 
     function setMode(m) {
-      if (MODES.indexOf(m) < 0 || m === shown()) return Promise.resolve();
+      if (!connected || MODES.indexOf(m) < 0 || m === shown()) return Promise.resolve();
       if (m === "leaving") dropActive();
       want = m; posting++;
       say("");
       render();
       return post(MODE_URL, { mode: m }).then(function (r) {
         if (r.status === 401 && o.signedOut) o.signedOut();
-        return r.ok ? json(r) : null;
+        // A refusal still says whether the plugin is connected.
+        return json(r).then(function (v) {
+          if (!r.ok) { if (v && v.connected === false) setConnected(false); return null; }
+          return v;
+        });
       }, function () { return null; }).then(function (v) {
         posting--;
-        var ok = v && v.mode === m && take(v);
+        var ok = v && v.mode === m && take(v, true) && connected;
         if (ok && bc) try { bc.postMessage(best); } catch (e) {}
         if (posting === 0) want = null;
-        if (!ok && want === null) say("Could not change the Slack mode; it is still " + label(shown()) + ".");
+        if (!connected) say("");
+        else if (!ok && want === null) say("Could not change the Slack mode; it is still " + label(shown()) + ".");
         else if (ok && posting === 0) say("Slack mode: " + label(m) + ".");
         render();
       });
@@ -197,6 +231,7 @@
     });
     // Arrow keys, Home and End move the choice, as in any radio group.
     group.addEventListener("keydown", function (e) {
+      if (!connected) return;
       var i = MODES.indexOf(shown()), n = i;
       if (e.key === "ArrowRight" || e.key === "ArrowDown") n = Math.min(i + 1, MODES.length - 1);
       else if (e.key === "ArrowLeft" || e.key === "ArrowUp") n = Math.max(i - 1, 0);
@@ -218,12 +253,14 @@
     doc.addEventListener("visibilitychange", function () { if (doc.visibilityState === "visible") beat(false); });
     try {
       bc = new win.BroadcastChannel("desk-channels");
-      bc.onmessage = function (e) { take(e.data); };
+      bc.onmessage = function (e) { take(e.data, false); };
     } catch (e) { bc = null; }
     render();
+    renderConnection();
 
     return {
       start: start, stop: stop, setMode: setMode, mode: shown, id: function () { return id; },
+      connected: function () { return connected; },
       watchFrame: watchFrame
     };
   }

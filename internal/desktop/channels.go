@@ -10,6 +10,14 @@ package desktop
 // explicit human input on a desktop tab, 0 before any) survive restarts; online is true while
 // at least one desktop window sends heartbeats; updatedAt is refreshed at least every
 // refreshEvery, so the plugin can tell a stopped server from an idle one.
+//
+// The plugin reports its Slack connection beside it, in SlackStatusFile, as
+//
+//	{"connected": bool, "updatedAt": <ms>, "pid": <pid>}
+//
+// refreshed every 10 seconds. Slack counts as connected only while that file is a small private
+// regular file of this user, says connected, is at most slackFreshFor old and names a live
+// process; anything else is disconnected. The mode can be changed only while connected.
 
 import (
 	"context"
@@ -26,6 +34,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/wu-sheng/remote-dev-desktop/internal/platform"
@@ -48,7 +57,60 @@ const (
 	// the plugin does not flush to Slack on a server restart alone.
 	restartGrace = 20 * time.Second
 	freshFor     = 3 * refreshEvery // how recent updatedAt must be for restartGrace
+
+	slackFreshFor = 30 * time.Second // how recent the plugin's Slack status must be
+	slackSkew     = 2 * time.Second  // how far in the future its updatedAt may be
+	slackMaxSize  = 1024             // bytes of the status file
 )
+
+// ErrSlackDisconnected refuses a mode change while Slack is not connected.
+var ErrSlackDisconnected = errors.New("Slack is not connected")
+
+// SlackStatusFile is the plugin's Slack status, beside the channels file.
+func SlackStatusFile(channelsFile string) string {
+	return filepath.Join(filepath.Dir(channelsFile), "slack-status.json")
+}
+
+// slackConnected reads the plugin's status file and fails closed: only a private regular file
+// (no symlink) owned by this user, small, with connected true, a fresh updatedAt and a live pid
+// counts. alive reports whether a pid is a live local process.
+func slackConnected(path string, now time.Time, alive func(int) bool) bool {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil || !fi.Mode().IsRegular() || fi.Mode().Perm() != 0o600 || fi.Size() > slackMaxSize {
+		return false
+	}
+	if st, ok := fi.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != os.Getuid() {
+		return false
+	}
+	b, err := io.ReadAll(io.LimitReader(f, slackMaxSize+1))
+	if err != nil || len(b) > slackMaxSize {
+		return false
+	}
+	var s struct {
+		Connected *bool  `json:"connected"`
+		UpdatedAt *int64 `json:"updatedAt"`
+		PID       *int64 `json:"pid"`
+	}
+	if json.Unmarshal(b, &s) != nil || s.Connected == nil || s.UpdatedAt == nil || s.PID == nil || !*s.Connected {
+		return false
+	}
+	age := now.UnixMilli() - *s.UpdatedAt
+	if age < -slackSkew.Milliseconds() || age > slackFreshFor.Milliseconds() {
+		return false
+	}
+	if *s.PID <= 0 || *s.PID > 1<<22 {
+		return false
+	}
+	return alive(int(*s.PID))
+}
+
+// processAlive is whether pid is a live process this user may signal.
+func processAlive(pid int) bool { return syscall.Kill(pid, 0) == nil }
 
 // ChannelsFile is the plugin's fixed state file under home. It deliberately ignores
 // $XDG_STATE_HOME: the plugin looks for it at this one path.
@@ -66,9 +128,10 @@ type channelsState struct {
 
 // Channels keeps the mode and presence and writes them to the plugin's file.
 type Channels struct {
-	path string
-	log  *slog.Logger
-	now  func() time.Time
+	path  string
+	log   *slog.Logger
+	now   func() time.Time
+	slack func(now time.Time) bool // whether the plugin is connected to Slack
 
 	mu      sync.Mutex // guards everything below and serializes writes
 	mode    string
@@ -86,6 +149,8 @@ func NewChannels(path string, log *slog.Logger) *Channels {
 		log = slog.Default()
 	}
 	c := &Channels{path: path, log: log, now: time.Now, mode: ModeAuto, windows: map[string]time.Time{}}
+	status := SlackStatusFile(path)
+	c.slack = func(now time.Time) bool { return slackConnected(status, now, processAlive) }
 	c.rev = c.now().UnixMilli()
 	if b, err := os.ReadFile(path); err == nil {
 		var s channelsState
@@ -162,23 +227,30 @@ func (c *Channels) refresh() {
 	}
 }
 
-// view is what every answer carries: the mode and its revision.
+// view is what every answer carries: the mode, its revision and whether Slack is connected.
 type view struct {
-	Mode string `json:"mode"`
-	Rev  int64  `json:"rev"`
+	Mode      string `json:"mode"`
+	Rev       int64  `json:"rev"`
+	Connected bool   `json:"connected"`
 }
 
-func (c *Channels) viewLocked() view { return view{Mode: c.mode, Rev: c.rev} }
+func (c *Channels) viewLocked() view {
+	return view{Mode: c.mode, Rev: c.rev, Connected: c.slack(c.now())}
+}
 
 // SetMode changes the mode; it is kept only once it is on disk. Choosing Auto from Leaving is
-// a return to the dashboard, so it also sets webAt.
+// a return to the dashboard, so it also sets webAt. While Slack is not connected it changes
+// nothing and returns ErrSlackDisconnected.
 func (c *Channels) SetMode(mode string) (view, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	now := c.now()
+	if !c.slack(now) {
+		return c.viewLocked(), ErrSlackDisconnected
+	}
 	if mode == c.mode {
 		return c.viewLocked(), nil
 	}
-	now := c.now()
 	c.sweep(now)
 	if err := c.switchLocked(mode, now); err != nil {
 		return c.viewLocked(), err
@@ -205,7 +277,8 @@ func (c *Channels) switchLocked(mode string, now time.Time) error {
 // Heartbeat records that window id is open (or, with gone, closed) and, with active, that a
 // person just used it. The file is written when that changes online or webAt; otherwise the
 // next refresh carries it. The first active heartbeat in Leaving is the person back on the
-// web: it switches to Auto in the same write.
+// web: it switches to Auto in the same write, while Slack is connected; otherwise the mode is
+// kept and only webAt moves.
 func (c *Channels) Heartbeat(id string, active, gone bool) view {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -226,7 +299,7 @@ func (c *Channels) Heartbeat(id string, active, gone bool) view {
 		}
 		c.windows[id] = now
 	}
-	if active && !gone && c.mode == ModeLeaving {
+	if active && !gone && c.mode == ModeLeaving && c.slack(now) {
 		if err := c.switchLocked(ModeAuto, now); err != nil {
 			c.log.Warn("channels state not written", "error", err)
 		}
@@ -288,6 +361,13 @@ func (c *Channels) register(mux *http.ServeMux) {
 			return
 		}
 		v, err := c.SetMode(req.Mode)
+		if errors.Is(err, ErrSlackDisconnected) {
+			reply(w, http.StatusConflict, struct {
+				view
+				Error string `json:"error"`
+			}{v, err.Error()})
+			return
+		}
 		if err != nil {
 			c.log.Warn("channels mode not saved", "error", err)
 			reply(w, http.StatusInternalServerError, map[string]string{"error": "the mode could not be saved"})

@@ -35,7 +35,14 @@ func newTestChannels(t *testing.T) (*Channels, *clock, string) {
 	clk := &clock{t: time.UnixMilli(1_800_000_000_000)}
 	c := NewChannels(path, nil)
 	c.now = clk.now
+	slackUp(c) // the plugin's status file is tested on its own
 	return c, clk, path
+}
+
+// slackUp makes c see Slack as connected, without a status file.
+func slackUp(c *Channels) *Channels {
+	c.slack = func(time.Time) bool { return true }
+	return c
 }
 
 func readState(t *testing.T, path string) channelsState {
@@ -97,7 +104,7 @@ func TestChannelsModeSurvivesRestart(t *testing.T) {
 	}
 
 	// A restart keeps mode and webAt; the fresh online=true holds through restartGrace.
-	c2 := NewChannels(path, nil)
+	c2 := slackUp(NewChannels(path, nil))
 	c2.now = clk.now
 	clk.add(time.Second)
 	c2.refresh()
@@ -113,7 +120,7 @@ func TestChannelsModeSurvivesRestart(t *testing.T) {
 		t.Fatalf("passive after restart %+v", s)
 	}
 	// A third start still reads Leaving.
-	c3 := NewChannels(path, nil)
+	c3 := slackUp(NewChannels(path, nil))
 	if c3.Mode().Mode != ModeLeaving {
 		t.Fatal("Leaving lost on a second restart")
 	}
@@ -148,7 +155,7 @@ func TestChannelsStaleOnlineHasNoGrace(t *testing.T) {
 	if _, err := c.SetMode(ModeLeaving); err != nil {
 		t.Fatal(err)
 	}
-	c2 := NewChannels(path, nil)
+	c2 := slackUp(NewChannels(path, nil))
 	c2.now = clk.now
 	c2.refresh()
 	if s := readState(t, path); s.Mode != ModeLeaving || s.Online {
@@ -174,6 +181,7 @@ func TestChannelsWriteFailureKeepsOldMode(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := NewChannels(filepath.Join(blocker, "channels.json"), nil) // its directory cannot be made
+	slackUp(c)
 	if _, err := c.SetMode(ModeLeaving); err == nil {
 		t.Fatal("SetMode reported success without a file")
 	}
@@ -363,5 +371,172 @@ func TestChannelsConcurrent(t *testing.T) {
 	c.refresh()
 	if s := readState(t, path); s.Mode != c.Mode().Mode || s.Online {
 		t.Fatalf("state %+v, mode %q", s, c.Mode().Mode)
+	}
+}
+
+// writeSlackStatus writes the plugin's status file beside path's channels file.
+func writeSlackStatus(t *testing.T, channels, body string, mode os.FileMode) string {
+	t.Helper()
+	p := SlackStatusFile(channels)
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove(p)
+	if err := os.WriteFile(p, []byte(body), mode); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(p, mode); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestSlackStatusFileIsBesideChannels(t *testing.T) {
+	if got := SlackStatusFile(ChannelsFile("/home/u")); got != "/home/u/.local/state/remote-dev-desktop/slack-status.json" {
+		t.Fatal(got)
+	}
+}
+
+func TestSlackConnectedFailsClosed(t *testing.T) {
+	channels := filepath.Join(t.TempDir(), "state", "channels.json")
+	now := time.UnixMilli(1_800_000_000_000)
+	me := os.Getpid()
+	alive := func(pid int) bool { return pid == me }
+	ok := fmt.Sprintf(`{"connected":true,"updatedAt":%d,"pid":%d}`, now.UnixMilli()-5000, me)
+	p := writeSlackStatus(t, channels, ok, 0o600)
+	if !slackConnected(p, now, alive) {
+		t.Fatal("a fresh, connected status from a live process must count")
+	}
+	if !slackConnected(p, now, processAlive) {
+		t.Fatal("this test's own process is alive")
+	}
+	cases := []struct {
+		name, body string
+		mode       os.FileMode
+	}{
+		{"not connected", fmt.Sprintf(`{"connected":false,"updatedAt":%d,"pid":%d}`, now.UnixMilli(), me), 0o600},
+		{"stale", fmt.Sprintf(`{"connected":true,"updatedAt":%d,"pid":%d}`, now.UnixMilli()-31000, me), 0o600},
+		{"future", fmt.Sprintf(`{"connected":true,"updatedAt":%d,"pid":%d}`, now.UnixMilli()+60000, me), 0o600},
+		{"dead process", fmt.Sprintf(`{"connected":true,"updatedAt":%d,"pid":%d}`, now.UnixMilli(), me+1), 0o600},
+		{"zero pid", fmt.Sprintf(`{"connected":true,"updatedAt":%d,"pid":0}`, now.UnixMilli()), 0o600},
+		{"negative pid", fmt.Sprintf(`{"connected":true,"updatedAt":%d,"pid":-1}`, now.UnixMilli()), 0o600},
+		{"no pid", fmt.Sprintf(`{"connected":true,"updatedAt":%d}`, now.UnixMilli()), 0o600},
+		{"no time", fmt.Sprintf(`{"connected":true,"pid":%d}`, me), 0o600},
+		{"string flag", fmt.Sprintf(`{"connected":"true","updatedAt":%d,"pid":%d}`, now.UnixMilli(), me), 0o600},
+		{"bad JSON", `{"connected":true`, 0o600},
+		{"readable by others", ok, 0o644},
+		{"too big", ok + strings.Repeat(" ", slackMaxSize), 0o600},
+	}
+	for _, tc := range cases {
+		p := writeSlackStatus(t, channels, tc.body, tc.mode)
+		if slackConnected(p, now, alive) {
+			t.Errorf("%s: counted as connected", tc.name)
+		}
+	}
+	// A symlink to a good file, a directory and a missing file are not connected either.
+	good := filepath.Join(t.TempDir(), "good.json")
+	if err := os.WriteFile(good, []byte(ok), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove(p)
+	if err := os.Symlink(good, p); err != nil {
+		t.Fatal(err)
+	}
+	if slackConnected(p, now, alive) {
+		t.Error("a symlink counted as connected")
+	}
+	_ = os.Remove(p)
+	if slackConnected(p, now, alive) {
+		t.Error("a missing file counted as connected")
+	}
+	if err := os.Mkdir(p, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if slackConnected(p, now, alive) {
+		t.Error("a directory counted as connected")
+	}
+}
+
+// Every answer says whether Slack is connected; while it is not, the mode cannot change and
+// stays as saved, heartbeats still count, and once it is connected again changes go through.
+func TestChannelsSlackGate(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "state", "channels.json")
+	clk := &clock{t: time.Now()}
+	c := NewChannels(path, nil)
+	c.now = clk.now
+	mux := http.NewServeMux()
+	c.register(mux)
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	decode := func(r *http.Response) view {
+		t.Helper()
+		defer r.Body.Close()
+		var v view
+		if err := json.NewDecoder(r.Body).Decode(&v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	status := func(connected bool, at time.Time) {
+		writeSlackStatus(t, path, fmt.Sprintf(`{"connected":%t,"updatedAt":%d,"pid":%d}`, connected, at.UnixMilli(), os.Getpid()), 0o600)
+	}
+
+	// No status file yet: disconnected, and a mode change is refused.
+	g, _ := http.Get(srv.URL + "/desk-api/channels")
+	if v := decode(g); v.Connected || v.Mode != ModeAuto {
+		t.Fatalf("GET without a status file: %+v", v)
+	}
+	r := post(t, srv, "/desk-api/channels/mode", `{"mode":"leaving"}`, nil)
+	if v := decode(r); r.StatusCode != http.StatusConflict || v.Connected || v.Mode != ModeAuto {
+		t.Fatalf("mode while disconnected: %d %+v", r.StatusCode, v)
+	}
+	if _, err := os.Stat(path); err == nil && readState(t, path).Mode != ModeAuto {
+		t.Fatal("a refused change was saved")
+	}
+
+	// Connected: the change goes through and is saved.
+	status(true, clk.now())
+	r = post(t, srv, "/desk-api/channels/mode", `{"mode":"leaving"}`, nil)
+	if v := decode(r); r.StatusCode != 200 || !v.Connected || v.Mode != ModeLeaving {
+		t.Fatalf("mode while connected: %d %+v", r.StatusCode, v)
+	}
+	r = post(t, srv, "/desk-api/channels/heartbeat", `{"id":"abcdefgh12345678"}`, nil)
+	if v := decode(r); !v.Connected || v.Mode != ModeLeaving {
+		t.Fatalf("heartbeat while connected: %+v", v)
+	}
+
+	// The status expires: heartbeats say so, keep Leaving, and still record activity.
+	clk.add(slackFreshFor + time.Second)
+	r = post(t, srv, "/desk-api/channels/heartbeat", `{"id":"abcdefgh12345678","active":true}`, nil)
+	if v := decode(r); r.StatusCode != 200 || v.Connected || v.Mode != ModeLeaving {
+		t.Fatalf("heartbeat after expiry: %d %+v", r.StatusCode, v)
+	}
+	if s := readState(t, path); s.Mode != ModeLeaving || s.WebAt == 0 || !s.Online {
+		t.Fatalf("state after expiry: %+v", s)
+	}
+	r = post(t, srv, "/desk-api/channels/mode", `{"mode":"auto"}`, nil)
+	if v := decode(r); r.StatusCode != http.StatusConflict || v.Mode != ModeLeaving {
+		t.Fatalf("mode after expiry: %d %+v", r.StatusCode, v)
+	}
+	if readState(t, path).Mode != ModeLeaving {
+		t.Fatal("the saved mode changed while disconnected")
+	}
+
+	// The plugin says disconnected: still refused.
+	status(false, clk.now())
+	if r := post(t, srv, "/desk-api/channels/mode", `{"mode":"auto"}`, nil); r.StatusCode != http.StatusConflict {
+		t.Fatalf("mode while the plugin is disconnected: %d", r.StatusCode)
+	}
+
+	// Recovery: connected again with the same mode and rev, and changes work.
+	status(true, clk.now())
+	g, _ = http.Get(srv.URL + "/desk-api/channels")
+	if v := decode(g); !v.Connected || v.Mode != ModeLeaving {
+		t.Fatalf("GET after recovery: %+v", v)
+	}
+	r = post(t, srv, "/desk-api/channels/mode", `{"mode":"auto"}`, nil)
+	if v := decode(r); r.StatusCode != 200 || !v.Connected || v.Mode != ModeAuto {
+		t.Fatalf("mode after recovery: %d %+v", r.StatusCode, v)
 	}
 }

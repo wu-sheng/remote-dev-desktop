@@ -59,6 +59,7 @@ flowchart TB
   aoe -->|"starts"| agents
   aoe -->|"starts plugin"| worker
   desk -.->|"mode and activity, channels.json"| worker
+  worker -.->|"Slack connection, slack-status.json"| desk
   worker -.->|"dashboard replies and pending choices"| files
   agents -.->|"AoE MCP endpoint,<br/>Claude Code"| aoe
   agents -->|"stdio"| mcp
@@ -223,7 +224,13 @@ this file by default. The server replaces it atomically. It contains the selecte
 whether any desktop tab is online, the time of the last explicit interaction and a freshness
 timestamp. It contains no messages or Slack credentials.
 
-With adaptive delivery enabled, the worker checks this file and reads event metadata from
+The plugin publishes `slack-status.json` in the same directory. It contains only the
+connection flag, worker process ID and timestamp. The desktop accepts a positive status
+from a live worker for 30 seconds. While connected, the worker refreshes it every ten
+seconds. With no valid report, the desktop hides the Slack controls and refuses mode
+changes. The desktop API reports only the connection flag alongside the mode and revision.
+
+With adaptive delivery enabled, the worker checks `channels.json` and reads event metadata from
 AoE’s local SQLite database. It uses the session and request IDs to match native questions
 and approvals to their resolutions. The worker sends reminders and handles Slack threads
 even when the browser is closed. See [Auto and Leaving](aoe-channels.md#auto-and-leaving).

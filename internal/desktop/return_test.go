@@ -33,11 +33,11 @@ const returnWin = "window-aaaa"
 
 func TestReturnLeavingSurvivesRestartAndPassiveHeartbeats(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "channels.json")
-	c := NewChannels(path, nil)
+	c := slackUp(NewChannels(path, nil))
 	if _, err := c.SetMode(ModeLeaving); err != nil {
 		t.Fatal(err)
 	}
-	c = NewChannels(path, nil) // restart
+	c = slackUp(NewChannels(path, nil)) // restart
 	c.Heartbeat(returnWin, false, false)
 	c.Heartbeat(returnWin, true, true) // gone is not a return
 	if m := c.Mode().Mode; m != ModeLeaving {
@@ -50,7 +50,7 @@ func TestReturnLeavingSurvivesRestartAndPassiveHeartbeats(t *testing.T) {
 
 func TestReturnActiveHeartbeatSwitchesToAuto(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "channels.json")
-	c := NewChannels(path, nil)
+	c := slackUp(NewChannels(path, nil))
 	now := time.UnixMilli(5_000_000_000_000)
 	c.now = func() time.Time { return now }
 	before, _ := c.SetMode(ModeLeaving)
@@ -67,7 +67,7 @@ func TestReturnActiveHeartbeatSwitchesToAuto(t *testing.T) {
 
 func TestReturnManualAutoSetsWebAt(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "channels.json")
-	c := NewChannels(path, nil)
+	c := slackUp(NewChannels(path, nil))
 	now := time.UnixMilli(5_000_000_000_000)
 	c.now = func() time.Time { return now }
 	c.SetMode(ModeLeaving)
@@ -83,7 +83,7 @@ func TestReturnManualAutoSetsWebAt(t *testing.T) {
 func TestReturnRollsBackOnWriteFailure(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "channels.json")
-	c := NewChannels(path, nil)
+	c := slackUp(NewChannels(path, nil))
 	before, _ := c.SetMode(ModeLeaving)
 	// A non-empty directory in the file's place makes every rename fail.
 	if err := os.Remove(path); err != nil {
@@ -109,7 +109,7 @@ func TestReturnRestartGrace(t *testing.T) {
 	start := time.Now()
 
 	returnSeed(t, path, channelsState{Mode: ModeAuto, Online: true, UpdatedAt: start.UnixMilli()})
-	c := NewChannels(path, nil)
+	c := slackUp(NewChannels(path, nil))
 	c.refresh()
 	if !returnReadState(t, path).Online {
 		t.Fatal("fresh online file lost online during the grace")
@@ -122,7 +122,7 @@ func TestReturnRestartGrace(t *testing.T) {
 
 	// A tab's report ends the grace at once.
 	returnSeed(t, path, channelsState{Mode: ModeAuto, Online: true, UpdatedAt: time.Now().UnixMilli()})
-	c = NewChannels(path, nil)
+	c = slackUp(NewChannels(path, nil))
 	c.Heartbeat(returnWin, false, true)
 	if returnReadState(t, path).Online {
 		t.Fatal("grace kept after a tab reported")
@@ -134,7 +134,7 @@ func TestReturnRestartGrace(t *testing.T) {
 		{Mode: ModeAuto, Online: false, UpdatedAt: time.Now().UnixMilli()},
 	} {
 		returnSeed(t, path, s)
-		c = NewChannels(path, nil)
+		c = slackUp(NewChannels(path, nil))
 		c.refresh()
 		if returnReadState(t, path).Online {
 			t.Fatalf("grace given for %+v", s)

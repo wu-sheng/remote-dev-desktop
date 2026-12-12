@@ -39,7 +39,7 @@ in a sandbox relies on AoE's native MCP routing. See
 1. **[Create AoE Channels in Slack][create-app]**. Choose the workspace and review the prefilled
    permissions. To enter the manifest manually, open [Your Apps](https://api.slack.com/apps),
    choose **Create New App → From a manifest** and paste
-   [slack-app-manifest.yaml](https://raw.githubusercontent.com/wu-sheng/aoe-plugin-channels/v0.3.0/slack-app-manifest.yaml).
+   [slack-app-manifest.yaml](https://raw.githubusercontent.com/wu-sheng/aoe-plugin-channels/v0.3.1/slack-app-manifest.yaml).
 2. Install the app to the workspace. Copy the **Bot User OAuth Token** (`xoxb-…`).
 3. Under **Basic Information → App-Level Tokens**, generate a token with the
    `connections:write` scope. Copy this app token (`xapp-…`).
@@ -149,10 +149,14 @@ reach those sessions in the meantime.
 
 ### Auto and Leaving
 
-Open the profile at the right of the desktop header. The current mode applies to **every
-session** on this workstation, across browsers and devices. The same menu contains **Log out**.
-The separate connection light opens the host name, desktop health and usage update times.
-A green light confirms that the desktop server responded. Check Slack separately.
+Open the profile at the right of the desktop header. **Slack Not Connected** means the
+desktop has no live connection report from the plugin. The mode controls appear once the
+plugin verifies the workspace, connects to Slack and has adaptive delivery enabled. The
+choice applies to **every session** on this workstation, across browsers and devices.
+The separate connection light reports desktop health. It can be green while Slack is offline.
+
+**Log out** is available in either state. Choose **Log out** a second time to sign out on
+this browser. Cancel, Escape or tapping outside the dialog keeps the session open.
 
 **Leaving** sends new questions straight to Slack and releases unanswered questions already
 waiting. Replies stay in their original threads. A background tab or a quiet period on Slack
@@ -236,7 +240,10 @@ Slack sees only what these tools post. Ordinary chat, progress and transcripts s
 `scripts/check-boot.sh` does not check AoE Channels or Slack. Check them by hand.
 
 1. Run `aoe plugin list`. Look for `ws.remotedev.aoe.channels` with state `enabled`.
-   Adaptive delivery requires version 0.3.0 or later.
+   The desktop connection indicator requires AoE Channels 0.3.1 or later. If you see
+   **Slack Not Connected**, check the plugin version, settings and worker log. With
+   `dashboard_activity_window_seconds` above zero, a successful Slack handshake enables
+   the controls on the next desktop heartbeat. No test message is needed.
 2. Run `aoe plugin logs ws.remotedev.aoe.channels`. It prints the path of the worker's latest
    log. These lines in that log point to a setup problem.
 

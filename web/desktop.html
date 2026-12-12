@@ -109,6 +109,10 @@ header{position:relative;z-index:2;flex:none;display:flex;align-items:center;gap
 .pop .who small{color:var(--muted);font-size:12px;overflow-wrap:anywhere}
 .pop .btn{width:100%;justify-content:flex-start;height:34px}
 .pop .slack{display:flex;width:100%;height:auto}
+.pop .slack[hidden],.pop .phint[hidden],.profile .pmode[hidden]{display:none}
+/* shown instead of the switch while the AoE Channels plugin is not connected */
+.pop .poff{margin:0;color:#c9cdd6;overflow-wrap:anywhere;min-width:0}
+.pop .poff:focus{outline:none}.pop .poff:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .pop .slack button{flex:1;min-height:30px}
 .btn{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:7px;border:1px solid var(--line);background:#141821;color:var(--text);font:inherit;font-size:12.5px;text-decoration:none;cursor:pointer;white-space:nowrap}
 .btn:hover{border-color:#343b48;background:#181d27}
@@ -366,7 +370,7 @@ html.desk-kb .sendbar{padding-bottom:6px}
     <svg width="13" height="13" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M19 14v5a1 1 0 01-1 1H5a1 1 0 01-1-1V6a1 1 0 011-1h5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
     <span class="label-wide">Full screen</span>
   </a>
-  <button class="profile" id="profileBtn" type="button" data-mode="auto" aria-haspopup="dialog" aria-expanded="false" aria-controls="profilepanel" title="Profile, Slack notifications and log out"><span class="avatar"><svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.5" r="3.6" fill="none" stroke="currentColor" stroke-width="2"/><path d="M5 19.5c1.3-3.3 4-4.8 7-4.8s5.7 1.5 7 4.8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span><span class="pmode" id="profileMode">Auto</span><span class="vh"> Slack notifications, profile menu</span><svg class="chev" width="10" height="10" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+  <button class="profile" id="profileBtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="profilepanel" aria-label="Profile" title="Profile"><span class="avatar"><svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.5" r="3.6" fill="none" stroke="currentColor" stroke-width="2"/><path d="M5 19.5c1.3-3.3 4-4.8 7-4.8s5.7 1.5 7 4.8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span><span class="pmode" id="profileMode" hidden>Auto</span><svg class="chev" width="10" height="10" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
 </header>
 <div id="panel" role="dialog" aria-label="Agent usage"></div>
 <div id="connpanel" class="pop" role="dialog" aria-labelledby="connTitle" tabindex="-1">
@@ -387,12 +391,13 @@ html.desk-kb .sendbar{padding-bottom:6px}
   <div class="psec who"><span class="avatar"><svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.5" r="3.6" fill="none" stroke="currentColor" stroke-width="2"/><path d="M5 19.5c1.3-3.3 4-4.8 7-4.8s5.7 1.5 7 4.8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span><span><b id="profileTitle">Desktop profile</b><small>Signed in on this browser</small><span id="ownerPrefix" hidden><!--owner--></span></span></div>
   <div class="psec">
     <p class="plabel" id="slackLbl">Slack notifications</p>
-    <div class="slack" id="slackMode" role="radiogroup" aria-labelledby="slackLbl" aria-describedby="slackNote">
+    <p class="poff" id="slackOffline" tabindex="-1">Slack Not Connected</p>
+    <div class="slack" id="slackMode" hidden role="radiogroup" aria-labelledby="slackLbl" aria-describedby="slackNote">
       <button type="button" role="radio" data-mode="auto" aria-checked="true">Auto</button><button type="button" role="radio" data-mode="leaving" aria-checked="false" tabindex="-1">Leaving</button>
       <span class="vh" id="slackNote">Auto adapts to your activity. Leaving sends questions to Slack until you use the dashboard again.</span>
       <span class="vh" id="slackStatus" role="status"></span>
     </div>
-    <p class="phint" aria-hidden="true"><b>Auto</b> adapts to your activity. <b>Leaving</b> sends questions to Slack until you use the dashboard again.</p>
+    <p class="phint" id="slackHint" hidden aria-hidden="true"><b>Auto</b> adapts to your activity. <b>Leaving</b> sends questions to Slack until you use the dashboard again.</p>
   </div>
   <div class="psec">
     <button class="btn logout" id="logoutBtn" type="button" aria-haspopup="dialog" aria-controls="logoutDlg">
@@ -927,7 +932,10 @@ html.desk-kb .sendbar{padding-bottom:6px}
   });
   profileBtn.addEventListener("click", function (e) {
     e.stopPropagation();
-    togglePop(profileBtn, profilePanel, e, function () { return profilePanel.querySelector('[role="radio"][aria-checked="true"]'); });
+    togglePop(profileBtn, profilePanel, e, function () {
+      // Not connected: the switch is hidden, and the note saying so takes the focus.
+      return slack.connected() ? profilePanel.querySelector('[role="radio"][aria-checked="true"]') : document.getElementById("slackOffline");
+    });
   });
   addEventListener("resize", function () {
     if (connPanel.classList.contains("open")) placePop(connBtn, connPanel);
@@ -1217,12 +1225,27 @@ html.desk-kb .sendbar{padding-bottom:6px}
   var slack = window.DeskChannels.createSlackMode({
     win: window, group: document.getElementById("slackMode"), status: document.getElementById("slackStatus"),
     fetch: function (url, init) { return fetch(url, init); }, frame: function () { return frame; }, signedOut: signedOut,
-    onMode: function (m) {
-      profileBtn.setAttribute("data-mode", m);
-      document.getElementById("profileMode").textContent = m === "leaving" ? "Leaving" : "Auto";
-      profileBtn.title = "Profile · Slack notifications: " + (m === "leaving" ? "Leaving" : "Auto") + " · Log out";
-    }
+    hint: document.getElementById("slackHint"), offline: document.getElementById("slackOffline"),
+    onMode: function (m) { renderProfile(slack ? slack.connected() : false, m); },
+    onConnected: renderProfile
   });
+  // The header shows the mode only while Slack is connected; otherwise a neutral Profile button.
+  function renderProfile(on, m) {
+    var pm = document.getElementById("profileMode"), name = m === "leaving" ? "Leaving" : "Auto";
+    pm.hidden = !on;
+    pm.textContent = name;
+    if (on) {
+      profileBtn.setAttribute("data-mode", m);
+      profileBtn.setAttribute("aria-label", "Profile, Slack notifications: " + name);
+      profileBtn.title = "Profile · Slack notifications: " + name + " · Log out";
+    } else {
+      profileBtn.removeAttribute("data-mode");
+      profileBtn.setAttribute("aria-label", "Profile");
+      profileBtn.title = "Profile";
+    }
+    if (profilePanel.classList.contains("open")) placePop(profileBtn, profilePanel);
+  }
+  renderProfile(slack.connected(), slack.mode());
   slack.start();
 
   load();

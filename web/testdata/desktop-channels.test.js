@@ -23,6 +23,7 @@ function setup(opt) {
   win.clearTimeout = (n) => { if (timeouts[n - 1]) timeouts[n - 1].on = false; };
   win.crypto = { getRandomValues: (a) => { for (let i = 0; i < a.length; i++) a[i] = (i * 37 + 11) & 255; return a; } };
   const group = doc.createElement("div"), status = doc.createElement("span");
+  const hint = doc.createElement("p"), offline = doc.createElement("p");
   ["auto", "leaving"].forEach((m) => {
     const b = doc.createElement("button");
     b.setAttribute("data-mode", m);
@@ -30,11 +31,13 @@ function setup(opt) {
   });
   doc.body.appendChild(group);
   doc.body.appendChild(status);
+  doc.body.appendChild(hint);
+  doc.body.appendChild(offline);
   const frame = doc.createElement("iframe");
   doc.body.appendChild(frame);
-  const t = { win, doc, group, status, frame, intervals, timeouts, reqs: [], clock: 1000, signedOut: 0 };
+  const t = { win, doc, group, status, hint, offline, conn: [], frame, intervals, timeouts, reqs: [], clock: 1000, signedOut: 0 };
   t.ctl = C.createSlackMode({
-    win, group, status, frame: () => frame, now: () => t.clock, signedOut: () => { t.signedOut++; },
+    win, group, status, hint, offline, onConnected: (c) => { t.conn.push(c); }, frame: () => frame, now: () => t.clock, signedOut: () => { t.signedOut++; },
     fetch: (url, init) => new Promise((resolve, reject) => {
       t.reqs.push({ url, init, body: JSON.parse(init.body), resolve, reject });
     })
@@ -43,6 +46,14 @@ function setup(opt) {
   t.answer = (req, status, body) => req.resolve({ ok: status >= 200 && status < 300, status, json: () => Promise.resolve(body) });
   t.beats = () => t.reqs.filter((r) => r.url === C.BEAT_URL);
   t.active = () => t.beats().filter((r) => r.body.active === true);
+  // connect starts the heartbeats and answers the first: the plugin is connected, on Auto.
+  t.connect = async () => {
+    t.ctl.start();
+    await tick();
+    t.answer(t.beats()[0], 200, { mode: "auto", rev: 0, connected: true });
+    await tick();
+  };
+  t.shows = () => (t.group.hidden ? "offline" : "switch");
   t.pending = () => t.timeouts.filter((x) => x.on);
   // runTimeouts fires the queued timeouts, as the browser would once their time has come.
   t.runTimeouts = () => { for (const x of t.pending()) { x.on = false; x.fn(); } };
@@ -68,7 +79,7 @@ test("starts on Auto and follows the server's mode from heartbeats", async () =>
   assert.equal(b.init.headers["Content-Type"], "application/json");
   assert.match(b.body.id, /^[0-9a-f]{32}$/);
   assert.equal(b.body.active, undefined, "a load alone is not activity");
-  t.answer(b, 200, { mode: "leaving", rev: 5 });
+  t.answer(b, 200, { mode: "leaving", rev: 5, connected: true });
   await tick();
   assert.equal(t.group.getAttribute("data-mode"), "leaving");
   assert.equal(t.btn("leaving").getAttribute("aria-checked"), "true");
@@ -77,24 +88,25 @@ test("starts on Auto and follows the server's mode from heartbeats", async () =>
 
 test("an older answer never undoes a newer choice", async () => {
   const t = setup();
-  t.ctl.start();
+  await t.connect();
+  t.intervals[0].fn();
   await tick();
-  const early = t.beats()[0];
+  const early = t.beats()[1];
   t.btn("leaving").dispatchEvent(makeEvent("click"));
   await tick();
   const set = t.reqs.find((r) => r.url === C.MODE_URL);
   assert.deepEqual(set.body, { mode: "leaving" });
   assert.equal(t.group.getAttribute("data-mode"), "leaving", "the choice shows at once");
-  t.answer(set, 200, { mode: "leaving", rev: 7 });
+  t.answer(set, 200, { mode: "leaving", rev: 7, connected: true });
   await tick();
-  t.answer(early, 200, { mode: "auto", rev: 6 }); // sent before the change, answered after
+  t.answer(early, 200, { mode: "auto", rev: 6, connected: true }); // sent before the change, answered after
   await tick();
   assert.equal(t.ctl.mode(), "leaving");
   assert.match(t.status.textContent, /Leaving/);
   // Another device's later change comes in with the next heartbeat.
   t.intervals[0].fn();
   await tick();
-  t.answer(t.beats()[1], 200, { mode: "auto", rev: 8 });
+  t.answer(t.beats()[2], 200, { mode: "auto", rev: 8, connected: true });
   await tick();
   assert.equal(t.ctl.mode(), "auto");
 });
@@ -103,7 +115,7 @@ test("a failed change goes back and says so", async () => {
   const t = setup();
   t.ctl.start();
   await tick();
-  t.answer(t.beats()[0], 200, { mode: "auto", rev: 1 });
+  t.answer(t.beats()[0], 200, { mode: "auto", rev: 1, connected: true });
   await tick();
   t.ctl.setMode("leaving");
   await tick();
@@ -121,6 +133,7 @@ test("a failed change goes back and says so", async () => {
 
 test("arrow keys move the choice", async () => {
   const t = setup();
+  await t.connect();
   t.group.dispatchEvent(makeEvent("keydown", { key: "ArrowRight" }));
   await tick();
   assert.equal(t.ctl.mode(), "leaving");
@@ -188,7 +201,7 @@ test("trusted clicks outside the frame never switch Leaving back", async () => {
   const t = setup();
   t.ctl.start();
   await tick();
-  t.answer(t.beats()[0], 200, { mode: "leaving", rev: 3 });
+  t.answer(t.beats()[0], 200, { mode: "leaving", rev: 3, connected: true });
   await tick();
   const bar = t.doc.createElement("button");
   t.doc.body.appendChild(bar);
@@ -207,7 +220,7 @@ test("choosing Leaving drops a queued active heartbeat and resets the throttle",
   const t = setup();
   t.ctl.start();
   await tick();
-  t.answer(t.beats()[0], 200, { mode: "auto", rev: 1 });
+  t.answer(t.beats()[0], 200, { mode: "auto", rev: 1, connected: true });
   await tick();
   const field = t.field();
   field.dispatchEvent(trusted("input"));
@@ -222,7 +235,7 @@ test("choosing Leaving drops a queued active heartbeat and resets the throttle",
   t.runTimeouts();
   await tick();
   assert.equal(t.active().length, 1, "input from before Leaving is not sent");
-  t.answer(t.reqs.find((r) => r.url === C.MODE_URL), 200, { mode: "leaving", rev: 2 });
+  t.answer(t.reqs.find((r) => r.url === C.MODE_URL), 200, { mode: "leaving", rev: 2, connected: true });
   await tick();
   assert.equal(t.ctl.mode(), "leaving");
   // New input after Leaving is sent at once: the throttle starts over.
@@ -236,7 +249,7 @@ test("Leaving from a heartbeat answer drops a queued active heartbeat", async ()
   const t = setup();
   t.ctl.start();
   await tick();
-  t.answer(t.beats()[0], 200, { mode: "auto", rev: 1 });
+  t.answer(t.beats()[0], 200, { mode: "auto", rev: 1, connected: true });
   await tick();
   const field = t.field();
   field.dispatchEvent(trusted("input"));
@@ -247,7 +260,7 @@ test("Leaving from a heartbeat answer drops a queued active heartbeat", async ()
   await tick();
   const periodic = t.beats()[t.beats().length - 1];
   assert.equal(periodic.body.active, undefined);
-  t.answer(periodic, 200, { mode: "leaving", rev: 2 }); // chosen on another device
+  t.answer(periodic, 200, { mode: "leaving", rev: 2, connected: true }); // chosen on another device
   await tick();
   assert.equal(t.ctl.mode(), "leaving");
   assert.equal(t.pending().length, 0, "the server's Leaving cancels it");
@@ -276,4 +289,92 @@ test("pagehide says goodbye with keepalive; pageshow comes back", async () => {
   assert.equal(t.beats()[2].body.gone, undefined);
   assert.equal(t.beats()[2].body.id, bye.body.id, "the same window id");
   assert.equal(t.intervals.filter((i) => i.on).length, 1);
+});
+
+test("starts not connected: the switch and hint are hidden, the note shows", async () => {
+  const t = setup();
+  assert.equal(t.ctl.connected(), false);
+  assert.equal(t.group.hidden, true);
+  assert.equal(t.hint.hidden, true);
+  assert.equal(t.offline.hidden, false);
+  t.ctl.start();
+  await tick();
+  t.answer(t.beats()[0], 200, { mode: "auto", rev: 1 }); // no connected field
+  await tick();
+  assert.equal(t.shows(), "offline", "a missing connected field is not connected");
+  t.ctl.setMode("leaving");
+  t.group.dispatchEvent(makeEvent("keydown", { key: "ArrowRight" }));
+  await tick();
+  assert.equal(t.reqs.filter((r) => r.url === C.MODE_URL).length, 0, "no mode change while not connected");
+  assert.equal(t.ctl.mode(), "auto");
+});
+
+test("connected: true shows the switch, even with mode and revision unchanged", async () => {
+  const t = setup();
+  t.ctl.start();
+  await tick();
+  t.answer(t.beats()[0], 200, { mode: "auto", rev: 4, connected: false });
+  await tick();
+  assert.equal(t.shows(), "offline");
+  t.intervals[0].fn();
+  await tick();
+  t.answer(t.beats()[1], 200, { mode: "auto", rev: 4, connected: true });
+  await tick();
+  assert.equal(t.shows(), "switch");
+  assert.equal(t.hint.hidden, false);
+  assert.equal(t.offline.hidden, true);
+  assert.equal(t.conn[t.conn.length - 1], true);
+  // And back off with the same mode and revision.
+  t.intervals[0].fn();
+  await tick();
+  t.answer(t.beats()[2], 200, { mode: "auto", rev: 4, connected: false });
+  await tick();
+  assert.equal(t.shows(), "offline");
+  assert.equal(t.conn[t.conn.length - 1], false);
+  assert.equal(t.intervals.filter((i) => i.on).length, 1, "no extra polling");
+});
+
+test("a failed heartbeat means not connected; the next good one reconnects", async () => {
+  const t = setup();
+  await t.connect();
+  assert.equal(t.shows(), "switch");
+  t.intervals[0].fn();
+  await tick();
+  t.beats()[1].reject(new Error("offline"));
+  await tick();
+  assert.equal(t.shows(), "offline", "a network failure");
+  t.intervals[0].fn();
+  await tick();
+  t.answer(t.beats()[2], 200, { mode: "leaving", rev: 2, connected: true });
+  await tick();
+  assert.equal(t.shows(), "switch");
+  assert.equal(t.ctl.mode(), "leaving");
+  t.intervals[0].fn();
+  await tick();
+  t.answer(t.beats()[3], 502, {});
+  await tick();
+  assert.equal(t.shows(), "offline", "an error status");
+});
+
+test("focus in the switch moves to the note when it hides", async () => {
+  const t = setup();
+  await t.connect();
+  t.btn("auto").focus();
+  t.intervals[0].fn();
+  await tick();
+  t.answer(t.beats()[1], 200, { mode: "auto", rev: 0, connected: false });
+  await tick();
+  assert.ok(t.doc.activeElement === t.offline);
+});
+
+test("a refused change while disconnected hides the switch and says nothing", async () => {
+  const t = setup();
+  await t.connect();
+  t.ctl.setMode("leaving");
+  await tick();
+  t.answer(t.reqs.find((r) => r.url === C.MODE_URL), 409, { mode: "auto", rev: 0, connected: false });
+  await tick();
+  assert.equal(t.shows(), "offline");
+  assert.equal(t.ctl.mode(), "auto");
+  assert.equal(t.status.textContent, "");
 });
