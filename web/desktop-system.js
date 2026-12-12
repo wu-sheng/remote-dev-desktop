@@ -16,6 +16,9 @@
 
   var SYSTEM_URL = "/desk-api/system", PROCESSES_URL = "/desk-api/system/processes";
   var PROCESS_LIMIT = 10;
+  // Lists asked for this close together share one reading on the server, so the refresh with
+  // the charts skips a list that was asked for this recently (by Refresh, say).
+  var PROCESS_SHARE_MS = 2000;
   var SVG_NS = "http://www.w3.org/2000/svg";
   var W = 300, H = 100; // a chart's drawing box; it stretches to the chart's size
 
@@ -305,7 +308,10 @@
     var setT = o.setTimeout || setTimeout, clearT = o.clearTimeout || clearTimeout;
     var isOpen = false, timer = null, inflight = false, failures = 0;
     var run = "", samples = [], report = null, receivedAt = 0;
-    var procs = { sort: "cpu", inflight: false, list: null, failed: false };
+    // The top processes: shown from Load until Hide; at is when the list shown came in; tell
+    // asks for the next list to be announced (it was asked for by hand), told is that
+    // announcement.
+    var procs = { sort: "cpu", shown: false, inflight: false, list: null, at: 0, failed: false, tell: false, told: "" };
     var v = null; // the panel's elements, made on first open
 
     function hidden() { return !!(o.hidden && o.hidden()); }
@@ -343,12 +349,16 @@
         if (!isOpen) return;
         render();
         later(nextDelay());
-        if (!failures && v.details.open) loadProcesses();
+        if (!failures && procs.shown) loadProcesses(true);
       });
     }
 
-    function loadProcesses() {
-      if (!isOpen || procs.inflight) return;
+    // Reads the top processes now: on Load, Refresh, Retry and a new sort, and with each new
+    // sample while the list is shown (auto). One read at a time; the refresh with the charts
+    // skips a list that came in under 2 seconds ago (after a Refresh, say).
+    function loadProcesses(auto) {
+      if (!isOpen || !procs.shown || procs.inflight) return;
+      if (auto && procs.list && procs.list.sort === procs.sort && o.now() - procs.at < PROCESS_SHARE_MS) return;
       var sort = procs.sort;
       procs.inflight = true;
       renderProcesses();
@@ -356,15 +366,33 @@
         if (!l || !Array.isArray(l.processes)) throw new Error("not a process list");
         return l;
       }).then(function (l) {
-        procs.list = l; procs.failed = false;
+        procs.list = l; procs.at = o.now(); procs.failed = false;
       }, function () {
         procs.failed = true;
       }).then(function () {
         procs.inflight = false;
-        if (!isOpen) return;
-        if (sort !== procs.sort && v.details.open) { loadProcesses(); return; } // the sort changed meanwhile
-        renderProcesses();
+        if (isOpen && procs.shown && sort !== procs.sort) { loadProcesses(); return; } // the sort changed meanwhile
+        // A list asked for by hand is announced; one refreshed with the charts is not.
+        if (!procs.failed) procs.told = procs.tell && isOpen ? "Top processes by " + sortName(sort) + ", updated " + formatClock(procs.at) : "";
+        procs.tell = false;
+        if (isOpen) renderProcesses();
       });
+    }
+    function sortName(sort) { return sort === "memory" ? "memory" : "CPU"; }
+    // Load, Refresh and Retry: show the list and read it now. With a read already out, that
+    // read's answer is the one asked for, so nothing is read twice.
+    function askProcesses() {
+      procs.shown = true;
+      procs.tell = true; procs.told = "";
+      renderProcesses();
+      loadProcesses();
+    }
+    // Hide: the list stops refreshing until it is loaded again.
+    function hideProcesses() {
+      procs.shown = false;
+      procs.tell = false; procs.told = "";
+      if (doc.activeElement === v.hide) v.load.focus();
+      renderProcesses();
     }
 
     // ---- building ----
@@ -401,13 +429,31 @@
       box.replaceChildren(head, v.state, v.grid);
     }
 
+    // The top processes card: its title, then a Load button (Refresh once loaded, Retry after
+    // a failure) with Hide and the time of the list, a status line screen readers hear, and
+    // the list with its sort buttons, shown from Load until Hide.
     function buildProcesses() {
-      var card = el(doc, "section", "syscard sysprocs"), d = el(doc, "details"), sum = el(doc, "summary");
+      var card = el(doc, "section", "syscard sysprocs");
       var h = el(doc, "h3", null, "Top processes");
       h.id = "sys-h-procs";
       card.setAttribute("aria-labelledby", h.id);
       card.setAttribute("data-card", "processes");
-      add(sum, h, el(doc, "span", "sysmeta", "by CPU or memory, on demand"));
+      var head = add(el(doc, "div", "syscardh"), h, el(doc, "span", "sysmeta", "by CPU or memory, on demand"));
+      var bar = el(doc, "div", "sysprocbar");
+      v.load = el(doc, "button", "btn sysload", "Load processes");
+      v.load.type = "button";
+      v.load.setAttribute("aria-controls", "sys-procs-list");
+      v.load.addEventListener("click", askProcesses);
+      v.hide = el(doc, "button", "btn", "Hide");
+      v.hide.type = "button";
+      v.hide.setAttribute("aria-controls", "sys-procs-list");
+      v.hide.addEventListener("click", hideProcesses);
+      v.procAt = el(doc, "span", "sysprocat");
+      add(bar, v.load, v.hide, v.procAt);
+      v.procState = el(doc, "p", "sysnote procstate");
+      v.procState.setAttribute("role", "status");
+      v.procBody = el(doc, "div", "sysprocbody");
+      v.procBody.id = "sys-procs-list";
       var tools = el(doc, "div", "systools");
       tools.setAttribute("role", "group");
       tools.setAttribute("aria-label", "Sort processes by");
@@ -419,13 +465,13 @@
         b.addEventListener("click", function () {
           if (procs.sort === s[0]) return;
           procs.sort = s[0];
+          procs.tell = true; procs.told = "";
           renderProcesses();
           loadProcesses();
         });
         tools.appendChild(b);
         return b;
       });
-      v.procState = el(doc, "p", "sysnote procstate");
       v.table = el(doc, "table", "systable");
       v.caption = el(doc, "caption", "vh");
       var thead = el(doc, "thead"), tr = el(doc, "tr");
@@ -437,10 +483,8 @@
       v.tbody = el(doc, "tbody");
       add(v.table, v.caption, add(thead, tr), v.tbody);
       v.procNote = el(doc, "p", "sysnote procnote");
-      add(d, sum, tools, v.procState, v.table, v.procNote);
-      d.addEventListener("toggle", function () { if (d.open) loadProcesses(); });
-      v.details = d;
-      card.appendChild(d);
+      add(v.procBody, tools, v.table, v.procNote);
+      add(card, head, bar, v.procState, v.procBody);
       return card;
     }
 
@@ -489,22 +533,42 @@
 
     function renderProcesses() {
       if (!v) return;
+      var l = procs.list, shown = procs.shown;
+      // A read asked for by hand, or the first one, shows on the button; a list refreshed with
+      // the charts does not, so the button does not flicker every few seconds.
+      var busy = shown && procs.inflight && (procs.tell || !l), failed = procs.failed && !busy;
+      var label = "Load processes";
+      if (busy) label = l ? "Refreshing…" : "Loading…";
+      else if (shown && failed) label = "Retry";
+      else if (shown && l) label = "Refresh processes";
+      v.load.textContent = label;
+      // aria-disabled rather than disabled, so the button keeps the focus while it reads
+      if (busy) v.load.setAttribute("aria-disabled", "true"); else v.load.removeAttribute("aria-disabled");
+      v.hide.hidden = !shown;
+      v.procAt.hidden = !shown || !l;
+      v.procAt.textContent = l ? "Updated " + formatClock(procs.at) : "";
+      v.procBody.hidden = !shown;
+      v.procBody.setAttribute("aria-busy", String(busy));
+      // The status line: what is going on, or after a list asked for by hand, which list it
+      // is (for screen readers only). It changes only when that does, so a list refreshed
+      // with the charts is not announced.
+      var msg = "", cls = "sysnote";
+      if (shown && failed) {
+        cls = "syserr";
+        msg = l ? "Could not refresh the list; it shows the last one read." : "Could not read the processes; trying again shortly.";
+      } else if (busy && !l) msg = "Measuring CPU use for a second…";
+      else if (shown && procs.told) { cls = "vh"; msg = procs.told; }
+      v.procState.className = cls + " procstate";
+      if (v.procState.textContent !== msg) v.procState.textContent = msg;
+
       v.sorts.forEach(function (b) { b.setAttribute("aria-pressed", String(b.getAttribute("data-sort") === procs.sort)); });
-      var l = procs.list;
-      v.caption.textContent = "Top processes by " + (procs.sort === "memory" ? "memory" : "CPU");
+      v.caption.textContent = "Top processes by " + sortName(procs.sort);
       if (!l) {
         v.table.hidden = true;
         v.procNote.textContent = "";
-        v.procState.hidden = false;
-        v.procState.className = (procs.failed && !procs.inflight ? "syserr" : "sysnote") + " procstate";
-        v.procState.textContent = procs.failed && !procs.inflight ? "Could not read the processes; trying again shortly." :
-          "Measuring CPU use for a second…";
         return;
       }
       v.table.hidden = false;
-      v.procState.className = "syserr procstate";
-      v.procState.textContent = procs.failed ? "Could not refresh the list; it shows the last one read." : "";
-      v.procState.hidden = !procs.failed;
       v.tbody.replaceChildren();
       l.processes.forEach(function (p) {
         var tr = el(doc, "tr"), name = el(doc, "td", "pname");

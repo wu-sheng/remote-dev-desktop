@@ -1,6 +1,7 @@
 // Tests of the desktop's System panel script (../desktop-system.js): units and scales, the
 // samples the charts are drawn from, the charts and their legends, and the panel: when it
-// reads, how it pauses, its loading, empty and error states, and the top processes on demand.
+// reads, how it pauses, its loading, empty and error states, and the top processes on demand
+// (Load, Refresh, Retry and Hide, and when they are read).
 // Everything runs on fixtures and a fake DOM: nothing is fetched. Run: node --test web/testdata/*.test.js
 "use strict";
 const test = require("node:test");
@@ -380,38 +381,186 @@ function processes(sort, names, o) {
   return Object.assign({ sort, at: T0, interval_seconds: 5, total: 456, processes: names.map((n, i) => ({
     pid: 100 + i, name: n, user: i ? "root" : "me", state: "S", threads: i + 1, cpu: 50 / (i + 1), memory: (10 - i) * MiB })) }, o);
 }
-
-test("top processes: read only when opened, sorted by CPU or memory, refreshed with the charts", async () => {
+// The local time as the panel shows it.
+function hms(ms) {
+  const d = new Date(ms);
+  return [d.getHours(), d.getMinutes(), d.getSeconds()].map((n) => String(n).padStart(2, "0")).join(":");
+}
+// The panel open with its first samples in, and the processes card's controls.
+async function withProcesses() {
   const t = setup();
   t.panel.open();
   await t.answer(report([startSample(1, T0)]));
-  const card = t.card("processes"), d = card.querySelector("details");
-  assert.equal(d.open, false);
-  assert.equal(t.reqs.length, 0, "nothing is read while the list is closed");
+  const card = t.card("processes");
+  Object.assign(t, {
+    pcard: card, load: card.querySelector(".sysload"), hide: card.querySelectorAll(".sysprocbar button")[1],
+    at: card.querySelector(".sysprocat"), pstate: card.querySelector(".procstate"), body: card.querySelector("#sys-procs-list"),
+    sorts: card.querySelectorAll(".systools button"),
+  });
+  t.procReqs = () => t.reqs.filter((r) => r.url.startsWith("/desk-api/system/processes"));
+  t.rows = () => card.querySelectorAll("tbody tr b").map((b) => b.textContent);
+  return t;
+}
+
+test("top processes: a visible Load button shows and reads them at once; nothing is read before", async () => {
+  const t = await withProcesses();
+  assert.equal(t.pcard.querySelector("details"), null, "no disclosure to open first");
+  assert.equal(t.pcard.querySelector("h3").textContent, "Top processes");
+  assert.equal(t.load.textContent, "Load processes");
+  assert.equal(t.load.getAttribute("type"), "button");
+  assert.equal(t.load.getAttribute("aria-controls"), "sys-procs-list");
+  assert.equal(t.load.getAttribute("aria-disabled"), null);
+  assert.equal(t.body.hidden, true);
+  assert.equal(t.hide.hidden, true);
+  assert.equal(t.at.hidden, true);
+  assert.equal(t.pstate.getAttribute("role"), "status");
+  assert.equal(t.pstate.textContent, "");
+  assert.equal(t.reqs.length, 0, "nothing is read before Load");
   t.c.fire();
-  await t.answer(report([sample(2, T0 + 1000)]));
-  assert.equal(t.reqs.length, 0);
+  await t.answer(report([sample(2, T0 + 5000)]));
+  assert.equal(t.reqs.length, 0, "nor with the charts");
 
-  d.open = true;
-  d.dispatchEvent({ type: "toggle", bubbles: false });
+  // One click shows the list and reads it.
+  t.load.click();
   assert.equal(t.reqs.length, 1);
-  assert.equal(card.querySelector(".systable").hidden, true);
-  assert.equal(card.querySelector(".procstate").textContent, "Measuring CPU use for a second…");
-  const sorts = card.querySelectorAll(".systools button");
-  assert.deepEqual(sorts.map((b) => [b.textContent, b.getAttribute("aria-pressed")]), [["CPU", "true"], ["Memory", "false"]]);
-  assert.equal(await t.answer(processes("cpu", ["node", "claude"])), "/desk-api/system/processes?sort=cpu&limit=10");
-  assert.equal(card.querySelector(".systable").hidden, false);
-  assert.equal(card.querySelector("caption").textContent, "Top processes by CPU");
-  assert.deepEqual(card.querySelectorAll("th").map((h) => [h.textContent, h.getAttribute("scope")]), [["Process", "col"], ["CPU", "col"], ["Memory", "col"]]);
-  assert.deepEqual(card.querySelectorAll("tbody tr").map((r) => r.textContent), ["nodeme · pid 10050%10.0 MiB", "clauderoot · pid 101 · 2 threads25%9.00 MiB"]);
-  assert.equal(card.querySelector(".procstate").hidden, true);
-  assert.match(card.querySelector(".procnote").textContent, /share of one CPU over the last 5 s: 100% is one CPU.*456 processes in all; only their names are read/);
+  assert.equal(t.reqs[0].url, "/desk-api/system/processes?sort=cpu&limit=10");
+  assert.equal(t.body.hidden, false);
+  assert.equal(t.body.getAttribute("aria-busy"), "true");
+  assert.equal(t.load.textContent, "Loading…");
+  assert.equal(t.load.getAttribute("aria-disabled"), "true");
+  assert.equal(t.hide.hidden, false);
+  assert.equal(t.at.hidden, true, "no time before there is a list");
+  assert.equal(t.pstate.textContent, "Measuring CPU use for a second…");
+  assert.equal(t.pcard.querySelector(".systable").hidden, true);
+  t.load.click();
+  assert.equal(t.reqs.length, 1, "a second click while it reads reads nothing more");
 
+  t.c.now += 1000;
+  await t.answer(processes("cpu", ["node", "claude"]));
+  assert.equal(t.load.textContent, "Refresh processes");
+  assert.equal(t.load.getAttribute("aria-disabled"), null);
+  assert.equal(t.body.getAttribute("aria-busy"), "false");
+  assert.equal(t.at.hidden, false);
+  assert.equal(t.at.textContent, "Updated " + hms(t.c.now));
+  assert.equal(t.pstate.className, "vh procstate", "the announcement is for screen readers only");
+  assert.equal(t.pstate.textContent, "Top processes by CPU, updated " + hms(t.c.now));
+  const table = t.pcard.querySelector(".systable");
+  assert.equal(table.hidden, false);
+  assert.equal(table.querySelector("caption").textContent, "Top processes by CPU");
+  assert.deepEqual(table.querySelectorAll("th").map((h) => [h.textContent, h.getAttribute("scope")]), [["Process", "col"], ["CPU", "col"], ["Memory", "col"]]);
+  assert.deepEqual(table.querySelectorAll("tbody tr").map((r) => r.textContent), ["nodeme · pid 10050%10.0 MiB", "clauderoot · pid 101 · 2 threads25%9.00 MiB"]);
+  assert.match(t.pcard.querySelector(".procnote").textContent, /share of one CPU over the last 5 s: 100% is one CPU.*456 processes in all; only their names are read/);
+});
+
+test("top processes: Refresh reads at once, keeps the rows until the answer, and is not read twice", async () => {
+  const t = await withProcesses();
+  t.load.click();
+  await t.answer(processes("cpu", ["node"]));
+  const first = t.at.textContent;
+
+  // Refresh: an immediate read; the rows stay while it reads.
+  t.c.now += 3000;
+  t.load.click();
+  assert.equal(t.procReqs().length, 1);
+  assert.equal(t.load.textContent, "Refreshing…");
+  assert.equal(t.load.getAttribute("aria-disabled"), "true");
+  assert.deepEqual(t.rows(), ["node"]);
+  assert.equal(t.at.textContent, first, "the time is the shown list's");
+  t.load.click();
+  assert.equal(t.reqs.length, 1, "no second read while one is out");
+  await t.answer(processes("cpu", ["make"]));
+  assert.deepEqual(t.rows(), ["make"]);
+  assert.equal(t.at.textContent, "Updated " + hms(t.c.now));
+  assert.equal(t.pstate.textContent, "Top processes by CPU, updated " + hms(t.c.now));
+
+  // The charts' read right after (the page shown again, the panel reopened) does not read the
+  // list again: the server would answer from the same reading.
+  t.hidden = true;
+  t.panel.visibility();
+  t.hidden = false;
+  t.panel.visibility();
+  await t.answer(report([sample(2, T0 + 5000)]));
+  assert.equal(t.reqs.length, 0);
+  t.panel.close();
+  t.panel.open();
+  await t.answer(report([sample(3, T0 + 6000)]));
+  assert.equal(t.reqs.length, 0, "a list under 2 seconds old is not read again");
+
+  // Later, each new sample refreshes the shown list, without the button's busy state and
+  // without an announcement.
+  t.c.fire();
+  await t.answer(report([sample(4, T0 + 11000)]));
+  assert.equal(t.procReqs().length, 1);
+  assert.equal(t.load.textContent, "Refresh processes");
+  assert.equal(t.load.getAttribute("aria-disabled"), null);
+  // Refresh pressed while that read is out takes its answer, and that answer is announced.
+  t.load.click();
+  assert.equal(t.reqs.length, 1);
+  assert.equal(t.load.textContent, "Refreshing…");
+  await t.answer(processes("cpu", ["java"]));
+  assert.equal(t.pstate.textContent, "Top processes by CPU, updated " + hms(t.c.now));
+  t.c.fire();
+  await t.answer(report([sample(5, T0 + 16000)]));
+  await t.answer(processes("cpu", ["go"]));
+  assert.deepEqual(t.rows(), ["go"]);
+  assert.equal(t.at.textContent, "Updated " + hms(t.c.now));
+  assert.equal(t.pstate.textContent, "", "a list refreshed with the charts is not announced");
+});
+
+test("top processes: Hide stops the reads and gives the focus to Load; Load shows them again", async () => {
+  const t = await withProcesses();
+  t.load.click();
+  await t.answer(processes("cpu", ["node"]));
+  t.hide.focus();
+  t.hide.click();
+  assert.equal(t.body.hidden, true);
+  assert.equal(t.hide.hidden, true);
+  assert.equal(t.at.hidden, true);
+  assert.equal(t.load.textContent, "Load processes");
+  assert.equal(t.pstate.textContent, "");
+  assert.ok(t.doc.activeElement === t.load, "the focus goes to Load, not to the body");
+  for (let i = 0; i < 3; i++) {
+    t.c.fire();
+    await t.answer(report([sample(2 + i, T0 + 5000 * (i + 1))]));
+  }
+  assert.equal(t.reqs.length, 0, "a hidden list is not read with the charts");
+
+  // Loaded again: shown at once with the last rows, and read now.
+  t.load.click();
+  assert.equal(t.body.hidden, false);
+  assert.deepEqual(t.rows(), ["node"]);
+  assert.equal(t.load.textContent, "Refreshing…");
+  assert.equal(t.procReqs().length, 1);
+  // Hidden and loaded again while that read is out: still one read.
+  t.hide.click();
+  t.load.click();
+  assert.equal(t.reqs.length, 1);
+  await t.answer(processes("cpu", ["make"]));
+  assert.deepEqual(t.rows(), ["make"]);
+  // Hidden while a read is out: its answer shows nothing and nothing follows it.
+  t.c.fire();
+  await t.answer(report([sample(5, T0 + 20000)]));
+  assert.equal(t.procReqs().length, 1);
+  t.hide.click();
+  await t.answer(processes("cpu", ["late"]));
+  assert.equal(t.body.hidden, true);
+  assert.equal(t.pstate.textContent, "");
+  assert.equal(t.reqs.length, 0);
+});
+
+test("top processes: sorted by CPU or memory, the last sort's list wins", async () => {
+  const t = await withProcesses();
+  t.load.click();
+  await t.answer(processes("cpu", ["node", "claude"]));
+  const sorts = t.sorts;
+  assert.equal(t.pcard.querySelector(".systools").getAttribute("aria-label"), "Sort processes by");
+  assert.deepEqual(sorts.map((b) => [b.textContent, b.getAttribute("aria-pressed")]), [["CPU", "true"], ["Memory", "false"]]);
   // Sorting by memory reads again at once; the rows shown stay until the answer is in.
   sorts[1].click();
   assert.deepEqual(sorts.map((b) => b.getAttribute("aria-pressed")), ["false", "true"]);
-  assert.equal(card.querySelector("caption").textContent, "Top processes by memory");
-  assert.equal(card.querySelectorAll("tbody tr").length, 2);
+  assert.equal(t.pcard.querySelector("caption").textContent, "Top processes by memory");
+  assert.equal(t.load.textContent, "Refreshing…");
+  assert.equal(t.rows().length, 2);
   // A click while that read is out does not read twice; the answer for the old sort is
   // followed by a read for the new one.
   sorts[0].click();
@@ -419,36 +568,99 @@ test("top processes: read only when opened, sorted by CPU or memory, refreshed w
   assert.equal(await t.answer(processes("memory", ["java"])), "/desk-api/system/processes?sort=memory&limit=10");
   assert.equal(t.reqs.length, 1);
   assert.equal(await t.answer(processes("cpu", ["make"])), "/desk-api/system/processes?sort=cpu&limit=10");
-  assert.equal(card.querySelector("tbody tr b").textContent, "make");
-
-  // Each new sample refreshes the open list; a failed refresh keeps the rows and says so.
-  t.c.fire();
-  await t.answer(report([sample(3, T0 + 6000)]));
-  assert.equal(t.reqs.length, 1);
-  await t.fail(503);
-  assert.equal(card.querySelector("tbody tr b").textContent, "make");
-  assert.equal(card.querySelector(".procstate").hidden, false);
-  assert.match(card.querySelector(".procstate.syserr").textContent, /Could not refresh the list/);
-  // Closed, the list is not read with the charts.
-  d.open = false;
-  d.dispatchEvent({ type: "toggle", bubbles: false });
-  t.c.fire();
-  await t.answer(report([sample(4, T0 + 11000)]));
-  assert.equal(t.reqs.length, 0);
+  assert.deepEqual(t.rows(), ["make"]);
+  assert.equal(t.pstate.textContent, "Top processes by CPU, updated " + hms(t.c.now));
+  // Refresh keeps the sort.
+  sorts[1].click();
+  await t.answer(processes("memory", ["java"]));
+  t.c.now += 3000;
+  t.load.click();
+  assert.equal(t.reqs[0].url, "/desk-api/system/processes?sort=memory&limit=10");
 });
 
-test("top processes that cannot be read say so, and the next sample tries again", async () => {
-  const t = setup();
-  t.panel.open();
-  await t.answer(report([startSample(1, T0)]));
-  const d = t.card("processes").querySelector("details");
-  d.open = true;
-  d.dispatchEvent({ type: "toggle", bubbles: false });
+test("top processes that cannot be read offer Retry and say so; the next sample tries again", async () => {
+  const t = await withProcesses();
+  t.load.click();
   await t.fail(503);
-  assert.equal(t.card("processes").querySelector(".procstate.syserr").textContent, "Could not read the processes; trying again shortly.");
+  assert.equal(t.load.textContent, "Retry");
+  assert.equal(t.load.getAttribute("aria-disabled"), null);
+  assert.equal(t.pstate.className, "syserr procstate");
+  assert.equal(t.pstate.textContent, "Could not read the processes; trying again shortly.");
+  assert.equal(t.pcard.querySelector(".systable").hidden, true);
+  // Retry reads at once.
+  t.load.click();
+  assert.equal(t.reqs.length, 1);
+  assert.equal(t.load.textContent, "Loading…");
+  assert.equal(t.pstate.textContent, "Measuring CPU use for a second…");
+  await t.answer({ not: "a list" });
+  assert.equal(t.load.textContent, "Retry");
+  // The next sample tries again by itself.
   t.c.fire();
-  await t.answer(report([sample(2, T0 + 1000)]));
+  await t.answer(report([sample(2, T0 + 5000)]));
   assert.equal(t.reqs[0].url, "/desk-api/system/processes?sort=cpu&limit=10");
+  await t.answer(processes("cpu", ["make"]));
+  assert.equal(t.load.textContent, "Refresh processes");
+  assert.equal(t.pstate.textContent, "");
+
+  // A failed refresh keeps the rows and their time, says so, and offers Retry; while the
+  // charts' read tries again, the message stays.
+  const at = t.at.textContent;
+  t.c.now += 3000;
+  t.load.click();
+  await t.fail(503);
+  assert.deepEqual(t.rows(), ["make"]);
+  assert.equal(t.at.textContent, at);
+  assert.equal(t.load.textContent, "Retry");
+  assert.equal(t.pstate.textContent, "Could not refresh the list; it shows the last one read.");
+  t.c.fire();
+  await t.answer(report([sample(3, T0 + 10000)]));
+  assert.equal(t.procReqs().length, 1);
+  assert.equal(t.load.textContent, "Retry");
+  assert.equal(t.pstate.textContent, "Could not refresh the list; it shows the last one read.");
+  await t.answer(processes("cpu", ["go"]));
+  assert.deepEqual(t.rows(), ["go"]);
+  assert.equal(t.pstate.textContent, "");
+});
+
+test("top processes: closing the panel or hiding the page stops their reads; shown again, they go on", async () => {
+  const t = await withProcesses();
+  t.load.click();
+  await t.answer(processes("cpu", ["node"]));
+  t.panel.close();
+  assert.equal(t.c.pending.size, 0);
+  assert.equal(t.reqs.length, 0);
+  // Reopened, the list is still shown and refreshes with the charts.
+  t.c.now += 60000;
+  t.panel.open();
+  assert.equal(t.body.hidden, false);
+  assert.equal(t.reqs.length, 1);
+  await t.answer(report([sample(2, T0 + 5000)]));
+  assert.equal(t.procReqs().length, 1);
+  await t.answer(processes("cpu", ["make"]));
+  // A hidden page reads neither.
+  t.hidden = true;
+  t.panel.visibility();
+  assert.equal(t.c.pending.size, 0);
+  assert.equal(t.reqs.length, 0);
+  t.hidden = false;
+  t.c.now += 10000;
+  t.panel.visibility();
+  await t.answer(report([sample(3, T0 + 15000)]));
+  assert.equal(t.procReqs().length, 1);
+  await t.answer(processes("cpu", ["go"]));
+  // Refresh pressed, then the panel closed before the answer: the list is kept, and it is
+  // not announced when the panel opens again.
+  t.c.now += 3000;
+  t.load.click();
+  assert.equal(t.procReqs().length, 1);
+  t.panel.close();
+  await t.answer(processes("cpu", ["late"]));
+  t.panel.open();
+  assert.deepEqual(t.rows(), ["late"]);
+  assert.equal(t.load.textContent, "Refresh processes");
+  assert.equal(t.pstate.textContent, "");
+  await t.answer(report([sample(4, T0 + 20000)]));
+  assert.equal(t.reqs.length, 0, "a list that just came in is not read again");
 });
 
 test("the panel's Close button asks the page to close it; the panel names itself", async () => {

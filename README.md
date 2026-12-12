@@ -440,16 +440,22 @@ rates). The report around them is `{"run", "every_seconds", "window_seconds", "n
 {"cpus", "load", "uptime_seconds"}, "counted": {"disks", "interfaces"}, "filesystems": [{"mount",
 "type", "source", "size", "used", "free"}], "samples": […], "errors": {…}}`.
 
-**Top processes** is a disclosure at the end of the panel, closed until opened, and read only
-while open: by CPU or by memory, the top 10, each with its short name, owner, pid, thread count,
-CPU share and resident memory. It comes from `/proc/<pid>/stat` and the owner of `/proc/<pid>`
-only; command lines, environments and every other per-process file are never read, so the list
-holds nothing an argument or a variable could leak, and it needs no root (a process hidden by
-`hidepid` is simply not listed). CPU is the share of one CPU over the interval, as `top` shows
-it, so 200% is two CPUs: the time since the last list, when one was taken in the last 30
-seconds, otherwise a reading one second apart (the first list takes that second). Lists asked
-for within 2 seconds of each other share a reading, and concurrent requests wait for one
-reading instead of each scanning `/proc`. The list refreshes with the charts while it is open.
+**Top processes** is the last card of the panel. Nothing is read until its **Load processes**
+button is pressed, which shows the list and reads it at once. Once a list is in, the button
+reads **Refresh processes** (an immediate read) beside the time of the list and a **Hide**
+button. While a read is out, the button says "Loading…" or "Refreshing…" and a second press
+reads nothing more; after a failure it offers **Retry**, and a failed refresh keeps the last
+list on show. The list shows by CPU or by memory the top 10, each with its short name, owner,
+pid, thread count, CPU share and resident memory. It comes from `/proc/<pid>/stat` and the
+owner of `/proc/<pid>` only; command lines, environments and every other per-process file are
+never read, so the list holds nothing an argument or a variable could leak, and it needs no
+root (a process hidden by `hidepid` is simply not listed). CPU is the share of one CPU over the
+interval, as `top` shows it, so 200% is two CPUs: the time since the last list, when one was
+taken in the last 30 seconds, otherwise a reading one second apart (the first list takes that
+second). Lists asked for within 2 seconds of each other share a reading, and concurrent
+requests wait for one reading instead of each scanning `/proc`. While the list is shown, it
+refreshes with the charts, except within 2 seconds of the last list (after a Refresh, say), so
+no list is read twice; Hide, closing the panel or a hidden page stops it.
 
 **Layout.** The panel is centered under the top bar, as wide as the window allows up to
 1400 px, and scrolls inside itself, never sideways. Its cards are three to a row from 1400 px
@@ -461,9 +467,11 @@ the legend draws each line as it is drawn, so no line is told apart by color alo
 is an image for screen readers with a summary as its name ("CPU over the last 5 min: Used 12%
 now, peak 31%; …"), the panel's status ("Live · every 5 s", "Paused", "Not answering") is a
 live region, the process table has a caption and column headers, and the sort buttons say which
-is pressed. Opened from the keyboard or on a phone, the panel takes the focus; Escape, Close or
-a click outside closes it and gives the focus back to its button. Before the first answer it
-says it is reading the machine; with no answer it offers Retry.
+is pressed. The processes card's status line is a live region too: it reports a list loaded by
+hand, its sort and time, and read errors, but not the refreshes with the charts. Opened from
+the keyboard or on a phone, the panel takes the focus; Escape, Close or a click outside closes
+it and gives the focus back to its button. Before the first answer it says it is reading the
+machine; with no answer it offers Retry.
 
 ## Where the numbers come from
 
