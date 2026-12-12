@@ -146,23 +146,34 @@ def frontend_region(text):
 
 def scope_to_main_host(block):
     """Scope every desktop http-request/http-response rule in the frontend block to the main
-    host, anding the guard onto an existing condition or adding an 'if' when the rule has none.
-    Request rules get '!demo_host'; response rules get '!{ var(txn.on_demo) -m bool }', because
-    the host header is a request sample that a response rule cannot read (and HAProxy would warn
-    that a host ACL never matches there). Safe rules and already-scoped ones are left. No rule
-    shapes are assumed, so this covers the real frontend's basic-auth check, rate-limit counters,
-    login/session/logout pages, the next redirect, authorization deletion, token injection and
-    cookie issuing alike."""
+    host. Request rules are scoped with the demo_host ACL; response rules with the request-phase
+    'txn.on_demo' flag, because the host header is a request sample a response rule cannot read
+    (HAProxy would warn that a host ACL never matches there). The guard is combined with the
+    rule's own condition so it is never partial:
+      * 'if <cond>' with no OR -> ' <cond> !<flag>' (an AND; valid because <cond> is AND-only);
+      * 'unless <cond>'        -> ' <cond> || <flag>' (run unless the cond or a demo host);
+      * no condition           -> ' if !<flag>'.
+    A rule whose 'if' condition already contains '||' is refused rather than scoped with a
+    trailing term that OR-precedence would bind to the last operand only (a partial guard).
+    Safe rules (DEMO_SAFE_RULES) and already-scoped rules are left untouched. No rule shapes are
+    assumed, so this covers the basic-auth check, rate-limit counters, login/session/logout
+    pages, the next redirect, authorization deletion, token injection and cookie issuing alike."""
     out = []
     for line in block.split("\n"):
         s = line.strip()
         indent = line[:len(line) - len(line.lstrip())]
-        has_cond = " if " in s or " unless " in s
-        if s.startswith("http-request ") and not s.startswith(DEMO_SAFE_RULES) and "!demo_host" not in s:
-            line = indent + s + (" !demo_host" if has_cond else " if !demo_host")
-        elif s.startswith("http-response ") and not s.startswith(DEMO_SAFE_RULES) and "txn.on_demo" not in s:
-            guard = "!{ var(txn.on_demo) -m bool }"
-            line = indent + s + ((" " + guard) if has_cond else (" if " + guard))
+        is_req = s.startswith("http-request ")
+        is_res = s.startswith("http-response ")
+        already = "!demo_host" in s or "|| demo_host" in s or "txn.on_demo" in s
+        if (is_req or is_res) and not s.startswith(DEMO_SAFE_RULES) and not already:
+            flag = "demo_host" if is_req else "{ var(txn.on_demo) -m bool }"
+            if " unless " in s:
+                line = indent + s + f" || {flag}"
+            elif " if " in s:
+                check("||" not in s, f"cannot scope a rule with an OR condition to the main host: {s}")
+                line = indent + s + f" !{flag}"
+            else:
+                line = indent + s + f" if !{flag}"
         out.append(line)
     return "\n".join(out)
 
@@ -332,7 +343,9 @@ def verify_demos(fe, sec):
     # Every desktop rule in the frontend runs on the main host only (no rule-shape assumptions):
     # the sign-in and basic-auth check, the rate-limit counters, the login/session/logout pages,
     # the next redirect, authorization deletion and token injection, cookie issuing, and so on.
-    # Request rules carry '!demo_host'; response rules carry the request-phase 'txn.on_demo' flag.
+    # Request rules carry the demo_host ACL; response rules carry the request-phase 'txn.on_demo'
+    # flag. The guard is never partial: an 'if' rule carries '!demo_host' (or '!{ var… }') and
+    # must have no bare '||' of its own, an 'unless' rule carries '|| demo_host' (or '|| { var… }').
     for l in fe:
         if not (l.startswith("http-request ") or l.startswith("http-response ")):
             continue
@@ -340,7 +353,10 @@ def verify_demos(fe, sec):
                 "http-request del-header X-Desktop-Verified",
                 "http-request set-var(txn.on_demo) int(1) if demo_host"):
             continue
-        check("!demo_host" in l or "txn.on_demo" in l, f"a desktop rule is not scoped to the main host: {l}")
+        scoped = "!demo_host" in l or "|| demo_host" in l or "txn.on_demo" in l
+        check(scoped, f"a desktop rule is not scoped to the main host: {l}")
+        if " if " in l and "unless" not in l:
+            check("||" not in l, f"a scoped 'if' rule must not contain an OR (partial guard): {l}")
     # A desktop logout clears this site's cookies (which covers the demo subdomains).
     logout = [l for l in fe if l.startswith("http-request return status 302") and "/logout" in l]
     if logout:
