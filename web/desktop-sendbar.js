@@ -27,6 +27,12 @@
 // names and whether they are disabled), never the draft. With an on-screen keyboard up for the
 // dashboard, the page is fitted to the visual viewport, so the bar sits on the keyboard under
 // the composer.
+//
+// The bar's press on AoE's button is a script's click (isTrusted false), so the dashboard's own
+// input listeners cannot take it for a person's. When a trusted tap or key press on the bar
+// does press the native button, the bar reports it once through o.onSent(mode), right after the
+// press; a tap the bar ignores (unavailable, still waiting, the composer changed) and a script's
+// click on the bar report nothing.
 (function (root, factory) {
   var api = factory();
   if (typeof module === "object" && module.exports) module.exports = api;
@@ -206,8 +212,9 @@
 
   // The bar's controller. o: {win, doc} (the desktop page), frame() (the dashboard's iframe),
   // stage (what holds it), bar, button, label and note (the bar's elements: label is the
-  // button's text), blocked() (true while the desktop's own panels or menus are open) and now()
-  // (the clock, for tests).
+  // button's text), blocked() (true while the desktop's own panels or menus are open), onSent(mode)
+  // (a person's tap or key press on the bar pressed AoE's button: mode is "send", "steer" or
+  // "queue") and now() (the clock, for tests).
   function createSendBar(o) {
     var win = o.win, doc = o.doc, bar = o.bar, btn = o.button, label = o.label, note = o.note;
     var now = o.now || function () { return Date.now(); };
@@ -327,8 +334,8 @@
 
     // A tap or a key press on the bar's button: once the dashboard has taken in what was typed,
     // AoE's own button is pressed once, if it is still what the bar showed: the same session's
-    // button, for the same action, ready.
-    function activate() {
+    // button, for the same action, ready. trusted says the press came from a person.
+    function activate(trusted) {
       if (pending || settling) return;
       var shown = state, s = sync();
       if (!same(shown, s)) return;
@@ -358,6 +365,9 @@
             pending = { button: send, until: now() + HOLD_MS };
             apply(cur);
             send.click(); // AoE's own button, once
+            if (trusted && typeof o.onSent === "function") {
+              try { o.onSent(cur.mode); } catch (e) {}
+            }
             later();
           }, 0);
         });
@@ -368,7 +378,7 @@
     btn.addEventListener("mousedown", function (e) { e.preventDefault(); });
     btn.addEventListener("click", function (e) {
       e.preventDefault();
-      if (btn.getAttribute("aria-disabled") !== "true") activate();
+      if (btn.getAttribute("aria-disabled") !== "true") activate(e.isTrusted === true);
     });
     win.addEventListener("resize", soon);
     win.addEventListener("orientationchange", soon);

@@ -1214,7 +1214,11 @@ html.desk-kb .sendbar{padding-bottom:6px}
     win: window, doc: document, frame: function () { return document.getElementById("app"); },
     stage: document.getElementById("stage"), bar: document.getElementById("sendBar"),
     button: document.getElementById("sendBarBtn"), label: document.getElementById("sendBarLabel"),
-    note: document.getElementById("sendBarNote"), blocked: overlayOpen
+    note: document.getElementById("sendBarNote"), blocked: overlayOpen,
+    // A person's tap or key press on the bar sent, queued or steered a message through AoE's
+    // button. That press is a script's click in the dashboard, which desktop-channels.js does
+    // not count, so the bar reports it here as dashboard input.
+    onSent: function () { if (slack && typeof slack.recordInput === "function") slack.recordInput(); }
   });
   frame.addEventListener("load", function () { sendBar.sync(); });
   sendBar.sync();

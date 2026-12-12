@@ -17,7 +17,9 @@ package desktop
 //
 // refreshed every 10 seconds. Slack counts as connected only while that file is a small private
 // regular file of this user, says connected, is at most slackFreshFor old and names a live
-// process; anything else is disconnected. The mode can be changed only while connected.
+// process; anything else is disconnected. The mode can be chosen only while connected; a
+// person's input on the web still returns Leaving to Auto while disconnected, so a stale
+// Leaving cannot send questions to Slack once it reconnects.
 
 import (
 	"context"
@@ -277,8 +279,10 @@ func (c *Channels) switchLocked(mode string, now time.Time) error {
 // Heartbeat records that window id is open (or, with gone, closed) and, with active, that a
 // person just used it. The file is written when that changes online or webAt; otherwise the
 // next refresh carries it. The first active heartbeat in Leaving is the person back on the
-// web: it switches to Auto in the same write, while Slack is connected; otherwise the mode is
-// kept and only webAt moves.
+// web: it switches to Auto in the same write, whether or not Slack is connected, so Leaving
+// does not outlast the person's return and route questions to Slack after a reconnect. Only
+// SetMode, the explicit choice, needs Slack connected. Passive and closing heartbeats never
+// change the mode.
 func (c *Channels) Heartbeat(id string, active, gone bool) view {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -299,7 +303,7 @@ func (c *Channels) Heartbeat(id string, active, gone bool) view {
 		}
 		c.windows[id] = now
 	}
-	if active && !gone && c.mode == ModeLeaving && c.slack(now) {
+	if active && !gone && c.mode == ModeLeaving {
 		if err := c.switchLocked(ModeAuto, now); err != nil {
 			c.log.Warn("channels state not written", "error", err)
 		}

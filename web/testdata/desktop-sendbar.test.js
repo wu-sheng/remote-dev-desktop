@@ -62,9 +62,10 @@ function desk(opt) {
   label.textContent = "Send message";
   const note = mk(doc, "span", { id: "sendBarNote" }, bar);
   let blocked = false, t = 1000;
+  const sent = []; // what onSent reported, in order
   const sb = S.createSendBar({ win, doc, frame: () => doc.getElementById("app"), stage, bar, button: btn, label, note,
-    blocked: () => blocked, now: () => t });
-  return { win, doc, opt, stage, frame, bar, btn, label, note, sb,
+    blocked: () => blocked, now: () => t, onSent: "onSent" in opt ? opt.onSent : (mode) => sent.push(mode) });
+  return { win, doc, opt, stage, frame, bar, btn, label, note, sb, sent,
     block(v) { blocked = v; }, advance(ms) { t += ms; },
     fwin() { return doc.getElementById("app").contentWindow; }, fdoc() { return doc.getElementById("app").contentDocument; },
     go(p) { doc.getElementById("app").contentWindow._setURL(ORIGIN + p); } };
@@ -143,6 +144,17 @@ function tap(d) {
   d.btn.dispatchEvent(down);
   d.btn.click();
   return down;
+}
+
+// A person's tap: a trusted mousedown and click, as a finger on the bar's button gives.
+function touch(d) {
+  d.btn.dispatchEvent(makeEvent("mousedown", { isTrusted: true }));
+  d.btn.dispatchEvent(makeEvent("click", { isTrusted: true, detail: 1 }));
+}
+// A person's Enter or Space on the focused button: a trusted click with no pointer.
+function key(d) {
+  d.btn.focus();
+  d.btn.dispatchEvent(makeEvent("click", { isTrusted: true, detail: 0 }));
 }
 
 // ---- phones, tablets, desktops ------------------------------------------------------------
@@ -771,6 +783,123 @@ test("with the keyboard up the page fits the visual viewport, when the dashboard
   d.c.ta.blur();
   d.sb.sync();
   assert.equal(root.classList.contains("desk-kb"), false);
+});
+
+// ---- reporting a person's send as dashboard input -----------------------------------------
+
+test("a person's tap that sends reports it once, right after AoE's button is pressed", async () => {
+  const d = open();
+  let at = -1;
+  d.c.send.addEventListener("click", () => { at = d.sent.length; });
+  touch(d);
+  assert.deepEqual(d.sent, [], "not before the press");
+  await settle();
+  assert.equal(d.c.clicks.send, 1);
+  assert.equal(at, 0, "AoE's button was pressed before the report");
+  assert.deepEqual(d.sent, ["send"]);
+  d.sb.sync(); // AoE took the message
+  d.c.send.disabled = false; // typed again
+  d.sb.sync();
+  key(d);
+  await settle();
+  assert.equal(d.c.clicks.send, 2, "a key press sends");
+  assert.deepEqual(d.sent, ["send", "send"], "and reports, as a tap does");
+});
+
+test("a person's queue or send into the current turn reports its action", async () => {
+  for (const marked of [true, false]) {
+    for (const [label, mode] of MIDTURN) {
+      const name = label + (marked ? ", v1.27.0" : ", v1.28.0");
+      const d = open({ busy: true, marked, label, plugins: 1 });
+      touch(d);
+      await settle();
+      assert.deepEqual(d.c.clicks, { send: 1, stop: 0, plugin: 0 }, name);
+      assert.deepEqual(d.sent, [mode], name);
+    }
+  }
+});
+
+test("a script's click on the bar still presses but is not reported as a person's", async () => {
+  const d = open();
+  d.btn.click(); // isTrusted false
+  await settle();
+  assert.equal(d.c.clicks.send, 1);
+  assert.deepEqual(d.sent, []);
+  d.sb.sync();
+  d.c.send.disabled = false;
+  d.sb.sync();
+  d.btn.dispatchEvent(makeEvent("click", { detail: 0 })); // an untrusted key-like click
+  await settle();
+  assert.equal(d.c.clicks.send, 2);
+  assert.deepEqual(d.sent, []);
+});
+
+test("taps that send nothing report nothing", async () => {
+  // Unavailable actions: empty, blocked, the session not connected.
+  for (const opt of [{ disabled: true }, { blocked: true, disabled: true }, { label: "Queue message until session resumes" },
+    { busy: true, title: "Queue follow-up, will send on resume, Enter" }, { busy: true, marked: false, disabled: true }]) {
+    const d = open(opt);
+    touch(d); key(d);
+    await settle();
+    assert.deepEqual([d.c.clicks.send, d.sent.length], [0, 0], JSON.stringify(opt));
+  }
+  // Taps while the first still waits for AoE: one press, one report.
+  let d = open({ clears: false });
+  touch(d); touch(d); key(d);
+  await settle();
+  touch(d);
+  await settle();
+  assert.deepEqual([d.c.clicks.send, d.sent], [1, ["send"]]);
+  // The composer changes between the tap and the press.
+  d = open({ busy: true });
+  touch(d);
+  d.c.send.setAttribute("aria-label", "Send message into the current turn");
+  await settle();
+  assert.deepEqual([d.c.clicks.send, d.sent.length], [0, 0], "the action changed");
+  d = open();
+  touch(d);
+  d.block(true); // a desktop panel opens
+  await settle();
+  assert.deepEqual([d.c.clicks.send, d.sent.length], [0, 0], "a panel opened");
+  // A bar that is not shown (no composer), a mousedown alone, and clicks elsewhere on the desktop.
+  d = open();
+  d.btn.dispatchEvent(makeEvent("mousedown", { isTrusted: true }));
+  d.doc.body.dispatchEvent(makeEvent("click", { isTrusted: true }));
+  d.bar.dispatchEvent(makeEvent("click", { isTrusted: true }));
+  d.frame.dispatchEvent(makeEvent("click", { isTrusted: true }));
+  await settle();
+  assert.deepEqual([d.c.clicks.send, d.sent.length], [0, 0], "only the bar's button counts");
+  d = desk();
+  d.go("/");
+  d.sb.sync();
+  touch(d);
+  await settle();
+  assert.deepEqual(d.sent, [], "no composer");
+});
+
+test("onSent is optional, and a throwing one does not break the bar", async () => {
+  for (const [name, onSent] of [["none", undefined], ["throws", () => { throw new Error("boom"); }]]) {
+    const d = open({}, { onSent });
+    touch(d);
+    await settle();
+    assert.equal(d.c.clicks.send, 1, name);
+    d.sb.sync();
+    d.c.send.disabled = false;
+    d.sb.sync();
+    assert.equal(enabled(d), true, name + ": the bar still works");
+    touch(d);
+    await settle();
+    assert.equal(d.c.clicks.send, 2, name);
+  }
+});
+
+test("desktop.html hands a person's send to the Slack mode as dashboard input, and only that", () => {
+  const html = fs.readFileSync(path.join(__dirname, "..", "desktop.html"), "utf8");
+  const m = html.match(/onSent:\s*function\s*\(\)\s*\{([^}]*)\}/);
+  assert.ok(m, "createSendBar gets onSent");
+  assert.match(m[1], /slack\.recordInput\(\)/);
+  assert.match(m[1], /typeof slack\.recordInput === "function"/, "guarded until desktop-channels.js has it");
+  assert.doesNotMatch(m[1], /fetch|setMode|BEAT_URL|MODE_URL/, "no request or mode change of its own");
 });
 
 test("the script reads no draft, sends nothing itself and presses in one place", () => {

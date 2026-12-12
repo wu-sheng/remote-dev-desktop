@@ -79,7 +79,7 @@ connections, SSO for demo apps, token sync, certificate renewal and AoE Channels
 - **aoe** runs as its own user service, `aoe-dashboard.service`, and starts the agent sessions.
   The optional [AoE Channels](docs/aoe-channels.md) plugin can
   [adjust Slack notifications](docs/aoe-channels.md#auto-and-leaving) when you switch between
-  the desktop and your phone. In a [direct message](docs/aoe-channels.md#choose-a-session-in-a-dm), you can also search sessions and open a thread for a new topic.
+  the desktop and your phone. In a [direct message](docs/aoe-channels.md#choose-a-session-in-a-dm), you can [search by description](docs/aoe-channels.md#search-by-description) and open a new thread. Multiple threads can share the same agent context.
 
 ## Layout
 

@@ -22,6 +22,17 @@ function setup(opt) {
   win.setTimeout = (fn, ms) => { timeouts.push({ fn, ms, on: true }); return timeouts.length; };
   win.clearTimeout = (n) => { if (timeouts[n - 1]) timeouts[n - 1].on = false; };
   win.crypto = { getRandomValues: (a) => { for (let i = 0; i < a.length; i++) a[i] = (i * 37 + 11) & 255; return a; } };
+  if (opt.bus) {
+    // A BroadcastChannel shared by the pages set up with the same bus; delivery waits for tick.
+    win.BroadcastChannel = function (name) {
+      this.name = name;
+      opt.bus.push(this);
+      this.postMessage = (data) => {
+        const copy = JSON.parse(JSON.stringify(data));
+        opt.bus.filter((c) => c !== this && c.name === name).forEach((c) => setTimeout(() => c.onmessage && c.onmessage({ data: copy }), 0));
+      };
+    };
+  }
   const group = doc.createElement("div"), status = doc.createElement("span");
   const hint = doc.createElement("p"), offline = doc.createElement("p");
   ["auto", "leaving"].forEach((m) => {
@@ -377,4 +388,279 @@ test("a refused change while disconnected hides the switch and says nothing", as
   assert.equal(t.shows(), "offline");
   assert.equal(t.ctl.mode(), "auto");
   assert.equal(t.status.textContent, "");
+});
+
+test("an older heartbeat answered late never restores the connection or hides a newer answer", async () => {
+  const t = setup();
+  await t.connect();
+  t.intervals[0].fn();
+  t.intervals[0].fn();
+  await tick();
+  const [, older, newer] = t.beats();
+  t.answer(newer, 200, { mode: "auto", rev: 0, connected: false });
+  await tick();
+  assert.equal(t.shows(), "offline");
+  t.answer(older, 200, { mode: "auto", rev: 0, connected: true }); // sent first, same revision
+  await tick();
+  assert.equal(t.shows(), "offline", "the late answer's connection is stale");
+  assert.equal(t.ctl.connected(), false);
+  // And the other way: a newer connected answer, then an older one saying not connected.
+  t.intervals[0].fn();
+  t.intervals[0].fn();
+  await tick();
+  const [a, b] = t.beats().slice(3);
+  t.answer(b, 200, { mode: "auto", rev: 0, connected: true });
+  await tick();
+  assert.equal(t.shows(), "switch");
+  t.answer(a, 200, { mode: "auto", rev: 0, connected: false });
+  await tick();
+  assert.equal(t.shows(), "switch", "a late not-connected answer does not hide the newer one");
+});
+
+test("an older request's failure never overwrites a newer answer, nor an older answer a newer failure", async () => {
+  const t = setup();
+  await t.connect();
+  t.intervals[0].fn();
+  t.intervals[0].fn();
+  await tick();
+  let [, a, b] = t.beats();
+  t.answer(b, 200, { mode: "auto", rev: 0, connected: true });
+  await tick();
+  a.reject(new Error("timed out"));
+  await tick();
+  assert.equal(t.shows(), "switch", "a stale network failure");
+  t.intervals[0].fn();
+  t.intervals[0].fn();
+  await tick();
+  [a, b] = t.beats().slice(3);
+  t.answer(b, 503, {});
+  await tick();
+  assert.equal(t.shows(), "offline");
+  t.answer(a, 200, { mode: "auto", rev: 0, connected: true });
+  await tick();
+  assert.equal(t.shows(), "offline", "a stale success does not undo a newer failure");
+});
+
+test("a late answer with a newer revision still gives the mode, not the connection", async () => {
+  const t = setup();
+  await t.connect();
+  t.intervals[0].fn();
+  t.intervals[0].fn();
+  await tick();
+  const [, older, newer] = t.beats();
+  t.answer(newer, 200, { mode: "auto", rev: 0, connected: false });
+  await tick();
+  t.answer(older, 200, { mode: "leaving", rev: 3, connected: true });
+  await tick();
+  assert.equal(t.ctl.mode(), "leaving", "the newer revision counts");
+  assert.equal(t.group.getAttribute("data-mode"), "leaving");
+  assert.equal(t.shows(), "offline", "its connection does not");
+  // A mode change answered after a newer heartbeat said not connected: the same.
+  t.intervals[0].fn();
+  await tick();
+  t.answer(t.beats()[3], 200, { mode: "leaving", rev: 3, connected: true });
+  await tick();
+  assert.equal(t.shows(), "switch");
+  t.ctl.setMode("auto");
+  t.intervals[0].fn();
+  await tick();
+  t.answer(t.beats()[4], 200, { mode: "leaving", rev: 3, connected: false });
+  await tick();
+  t.answer(t.reqs.find((r) => r.url === C.MODE_URL), 200, { mode: "auto", rev: 4, connected: true });
+  await tick();
+  assert.equal(t.ctl.mode(), "auto");
+  assert.equal(t.shows(), "offline");
+  assert.equal(t.group.getAttribute("aria-busy"), "false");
+  assert.equal(t.status.textContent, "");
+});
+
+test("valid, then malformed answers, then a valid one: only valid answers enable the switch", async () => {
+  const t = setup();
+  await t.connect();
+  assert.equal(t.shows(), "switch");
+  const bad = [
+    { mode: "auto", rev: "0", connected: true },
+    { mode: "away", rev: 1, connected: true },
+    { mode: "auto", rev: NaN, connected: true },
+    { connected: true },
+    "connected",
+    null,
+  ];
+  for (const body of bad) {
+    t.intervals[0].fn();
+    await tick();
+    t.answer(t.beats()[t.beats().length - 1], 200, body);
+    await tick();
+    assert.equal(t.shows(), "offline", "2xx " + JSON.stringify(body));
+  }
+  t.intervals[0].fn();
+  await tick();
+  t.beats()[t.beats().length - 1].resolve({ ok: true, status: 200, json: () => Promise.reject(new SyntaxError("bad json")) });
+  await tick();
+  assert.equal(t.shows(), "offline", "a body that is not JSON");
+  t.ctl.setMode("leaving");
+  await tick();
+  assert.equal(t.reqs.filter((r) => r.url === C.MODE_URL).length, 0);
+  t.intervals[0].fn();
+  await tick();
+  t.answer(t.beats()[t.beats().length - 1], 200, { mode: "auto", rev: 0, connected: true });
+  await tick();
+  assert.equal(t.shows(), "switch", "reconnects");
+  assert.equal(t.ctl.mode(), "auto");
+  // A malformed 2xx answer to a mode change hides the switch too.
+  t.ctl.setMode("leaving");
+  await tick();
+  t.answer(t.reqs.find((r) => r.url === C.MODE_URL), 200, { mode: "leaving", connected: true });
+  await tick();
+  assert.equal(t.shows(), "offline");
+  assert.equal(t.ctl.mode(), "auto");
+});
+
+test("input counts offline: losing or regaining the connection keeps a queued active heartbeat", async () => {
+  const t = setup();
+  await t.connect();
+  const field = t.field();
+  field.dispatchEvent(trusted("input"));
+  field.dispatchEvent(trusted("input"));
+  await tick();
+  assert.equal(t.active().length, 1);
+  assert.equal(t.pending().length, 1);
+  t.intervals[0].fn();
+  await tick();
+  t.beats()[t.beats().length - 1].reject(new Error("offline"));
+  await tick();
+  assert.equal(t.shows(), "offline");
+  assert.equal(t.pending().length, 1, "going offline keeps it");
+  t.intervals[0].fn();
+  await tick();
+  t.answer(t.beats()[t.beats().length - 1], 200, { mode: "auto", rev: 0, connected: true });
+  await tick();
+  assert.equal(t.shows(), "switch");
+  assert.equal(t.pending().length, 1, "coming back keeps it");
+  t.clock += C.ACTIVE_MS;
+  t.runTimeouts();
+  await tick();
+  assert.equal(t.active().length, 2, "the queued input is sent");
+  // Input while offline is sent too.
+  t.intervals[0].fn();
+  await tick();
+  t.answer(t.beats()[t.beats().length - 1], 502, {});
+  await tick();
+  assert.equal(t.shows(), "offline");
+  t.clock += C.ACTIVE_MS;
+  field.dispatchEvent(trusted("input"));
+  await tick();
+  assert.equal(t.active().length, 3);
+});
+
+test("two quick choices answered out of order: the latest choice decides, without a false failure", async () => {
+  const t = setup();
+  await t.connect();
+  t.btn("leaving").dispatchEvent(makeEvent("click"));
+  t.btn("auto").dispatchEvent(makeEvent("click"));
+  await tick();
+  const [first, second] = t.reqs.filter((r) => r.url === C.MODE_URL);
+  assert.deepEqual(first.body, { mode: "leaving" });
+  assert.deepEqual(second.body, { mode: "auto" });
+  assert.equal(t.ctl.mode(), "auto", "the latest choice shows");
+  t.answer(second, 200, { mode: "auto", rev: 2, connected: true });
+  await tick();
+  assert.equal(t.ctl.mode(), "auto");
+  assert.equal(t.group.getAttribute("aria-busy"), "true", "the first is still out");
+  t.answer(first, 200, { mode: "leaving", rev: 1, connected: true }); // processed first, answered last
+  await tick();
+  assert.equal(t.ctl.mode(), "auto");
+  assert.equal(t.group.getAttribute("aria-busy"), "false");
+  assert.equal(t.status.textContent, "Slack mode: Auto.");
+  // The latest choice fails while the earlier one goes through: the page shows the server's mode.
+  t.btn("leaving").dispatchEvent(makeEvent("click"));
+  t.btn("auto").dispatchEvent(makeEvent("click"));
+  await tick();
+  const [third, fourth] = t.reqs.filter((r) => r.url === C.MODE_URL).slice(2);
+  t.answer(fourth, 500, { error: "x" });
+  await tick();
+  assert.equal(t.status.textContent, "", "nothing said while the earlier one is out");
+  t.answer(third, 200, { mode: "leaving", rev: 3, connected: true });
+  await tick();
+  assert.equal(t.ctl.mode(), "leaving");
+  assert.equal(t.status.textContent, "Could not change the Slack mode; it is still Leaving.");
+});
+
+test("a change made here reaches other tabs; their message carries no connection", async () => {
+  const bus = [];
+  const t = setup({ bus }), other = setup({ bus });
+  await t.connect();
+  await other.connect();
+  t.ctl.setMode("leaving");
+  await tick();
+  t.answer(t.reqs.find((r) => r.url === C.MODE_URL), 200, { mode: "leaving", rev: 1, connected: true });
+  await tick();
+  assert.equal(other.ctl.mode(), "leaving");
+  assert.equal(other.reqs.filter((r) => r.url === C.MODE_URL).length, 0);
+  // A disconnected tab takes the mode but stays disconnected.
+  other.intervals[0].fn();
+  await tick();
+  other.answer(other.beats()[1], 200, { mode: "leaving", rev: 1, connected: false });
+  await tick();
+  t.ctl.setMode("auto");
+  await tick();
+  t.answer(t.reqs.filter((r) => r.url === C.MODE_URL)[1], 200, { mode: "auto", rev: 2, connected: true });
+  await tick();
+  assert.equal(other.ctl.mode(), "auto");
+  assert.equal(other.shows(), "offline");
+  // An older or malformed message changes nothing.
+  bus[0].postMessage({ mode: "leaving", rev: 1 });
+  bus[0].postMessage({ mode: "leaving", rev: "9" });
+  await tick();
+  assert.equal(other.ctl.mode(), "auto");
+});
+
+test("recordInput sends an active heartbeat at once, replacing a queued one, offline too, never after pagehide", async () => {
+  const t = setup();
+  t.ctl.start();
+  await tick();
+  t.answer(t.beats()[0], 200, { mode: "leaving", rev: 1, connected: true });
+  await tick();
+  assert.equal(t.ctl.mode(), "leaving");
+  // Frame input sends one active heartbeat and queues the next within the throttle.
+  const f = t.field();
+  f.dispatchEvent(trusted("input"));
+  await tick();
+  t.clock += 1000;
+  f.dispatchEvent(trusted("input"));
+  await tick();
+  assert.equal(t.active().length, 1);
+  assert.equal(t.pending().length, 1, "a throttled active heartbeat is queued");
+  // recordInput sends at once and drops the queued one.
+  t.clock += 500;
+  const p = t.ctl.recordInput();
+  assert.equal(typeof p.then, "function", "it returns a promise");
+  await tick();
+  assert.equal(t.active().length, 2);
+  assert.deepEqual(Object.keys(t.active()[1].body).sort(), ["active", "id"]);
+  assert.equal(t.pending().length, 0, "the queued heartbeat is cleared");
+  t.runTimeouts();
+  await tick();
+  assert.equal(t.active().length, 2, "no second heartbeat from the cleared timer");
+  // The server switches Leaving back to Auto on the active heartbeat.
+  t.answer(t.active()[1], 200, { mode: "auto", rev: 2, connected: true });
+  await p;
+  await tick();
+  assert.equal(t.ctl.mode(), "auto");
+  // Offline still sends.
+  t.intervals[0].fn();
+  await tick();
+  t.answer(t.beats()[t.beats().length - 1], 200, { mode: "auto", rev: 2, connected: false });
+  await tick();
+  assert.equal(t.shows(), "offline");
+  t.ctl.recordInput();
+  await tick();
+  assert.equal(t.active().length, 3, "sent while not connected");
+  // After pagehide nothing more is posted.
+  t.win.dispatchEvent(makeEvent("pagehide", { bubbles: false }));
+  await tick();
+  const n = t.reqs.length;
+  await t.ctl.recordInput();
+  await tick();
+  assert.equal(t.reqs.length, n, "no post after pagehide");
 });

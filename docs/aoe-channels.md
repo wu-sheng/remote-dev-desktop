@@ -36,7 +36,7 @@ in a sandbox relies on AoE's native MCP routing. See
 
 ### 1. Create the Slack app
 
-**For a personal DM**, use [Slack Apps](https://api.slack.com/apps) → **Create New App → From a manifest** and paste the [DM manifest](https://raw.githubusercontent.com/wu-sheng/aoe-plugin-channels/v0.4.0/slack-dm-manifest.yaml).
+**For a personal DM**, use [Slack Apps](https://api.slack.com/apps) → **Create New App → From a manifest** and paste the [DM manifest](https://raw.githubusercontent.com/wu-sheng/aoe-plugin-channels/v0.5.0/slack-dm-manifest.yaml).
 It enables replies in **App Home → Messages Tab** and subscribes to `message.im`. Install the
 app and generate both tokens as in steps 2 and 3 below. Skip the channel invitation. Set
 `channel_id` to the DM conversation ID, the `D…` part following `/archives/` in a copied
@@ -47,7 +47,7 @@ Slack message link. Limit `allowed_user_ids` to your member ID.
 1. **[Create AoE Channels in Slack][create-app]**. Choose the workspace and review the prefilled
    permissions. To enter the manifest manually, open [Your Apps](https://api.slack.com/apps),
    choose **Create New App → From a manifest** and paste
-   [slack-app-manifest.yaml](https://raw.githubusercontent.com/wu-sheng/aoe-plugin-channels/v0.4.0/slack-app-manifest.yaml).
+   [slack-app-manifest.yaml](https://raw.githubusercontent.com/wu-sheng/aoe-plugin-channels/v0.5.0/slack-app-manifest.yaml).
 2. Install the app to the workspace. Copy the **Bot User OAuth Token** (`xoxb-…`).
 3. Under **Basic Information → App-Level Tokens**, generate a token with the
    `connections:write` scope. Copy this app token (`xapp-…`).
@@ -110,7 +110,8 @@ examples. Replace the example dashboard origin with your site.
 ```toml
 [plugins."ws.remotedev.aoe.channels".settings]
 team_id = "T0123ABCD"
-channel_id = "C0123ABCD"
+channel_id = "D0123ABCD"  # D for a bot DM, C for a channel
+session_search_agent = ""  # optional, see the search section below
 allowed_user_ids = ["U0123ABCD"]
 dashboard_wait_seconds = 120
 dashboard_activity_window_seconds = 1800
@@ -124,6 +125,7 @@ max_active_questions = 200
 | Setting | What it does |
 | --- | --- |
 | `team_id` | The workspace. The worker checks the bot token's workspace with Slack's `auth.test` and stays offline when it differs. |
+| `session_search_agent` | With plugin 0.5.0, set this to `"claude"` for assisted search in DMs. The default empty string keeps searches local. |
 | `channel_id` | The one DM or channel for questions. Messages elsewhere are ignored. |
 | `allowed_user_ids` | The Slack member IDs whose thread replies reach a session. With an empty list nobody gets through. |
 | `dashboard_wait_seconds` | Wait two minutes when a desktop tab is open but idle. |
@@ -163,7 +165,13 @@ AoE Channels 0.4.0 adds commands for direct messages. Try this sequence on your 
 2. Send a result number, for example `2`. To choose from a particular list, reply with the number in that list's thread. The worker remembers results for 15 minutes. You can also send `open <session title>`.
 3. The bot posts a new message naming the chosen session. Use **Reply in thread** on that message to start the conversation. The bot confirms delivery or queueing. The agent receives instructions to answer and ask follow-up questions in that thread.
 
-Every pick opens a fresh thread, even for the same session. The agent keeps its session history across topics. Replying in either thread targets its original session. Top-level DM text is reserved for commands. Type `help` for the list or use `next` and `prev` to page through results.
+Every pick opens a fresh thread, even for the same session. **Both threads stay usable and share one agent context.** Instructions, earlier decisions and file changes in one can affect the other. Start separate AoE sessions for independent work. Replying in either thread targets its original session. Top-level DM text is reserved for commands. Type `help` for the list or use `next` and `prev` to page through results.
+
+### Search by description
+
+With AoE Channels 0.5.0 you can send `search the project that monitors AI agents` to find a session whose title uses different words. A name, agent or ID match works locally. If you enable assisted search, make sure the account running AoE can run the signed-in Claude CLI. Set `session_search_agent = "claude"` in the plugin settings.
+
+The worker asks Claude Haiku to rank candidates when a direct match fails. This can use your Claude quota. The search passes your query and numbered candidate titles, agent names and statuses to the model. Keep sensitive text out of queries and titles. It does not send transcripts, filesystem paths or internal IDs as search fields. Results are suggestions. You still choose a session before sending it a message. Use `all` or a more specific name if the agent is unavailable.
 
 ### Auto and Leaving
 
@@ -179,7 +187,7 @@ this browser. Cancel, Escape or tapping outside the dialog keeps the session ope
 **Leaving** sends new questions straight to Slack and releases unanswered questions already
 waiting. Replies stay in their original threads. A background tab or a quiet period on Slack
 leaves the mode unchanged. Choose **Auto** or interact with the dashboard inside the desktop
-to switch back. Opening the profile or checking the connection light keeps Leaving selected.
+to switch back. Using the phone toolbar to send or queue a message also counts. Web input clears Leaving even during a Slack disconnect. Opening the profile or checking the connection light keeps Leaving selected.
 
 In **Auto**, the most recent explicit input takes priority when both channels are active.
 
@@ -221,8 +229,8 @@ Try this in a structured session.
   turn and waits.
 - **A thread reply** from an allowed user goes to the session that asked. AoE resumes a stopped
   session, or queues the reply while the agent works.
-- **`reply(question_id, message)`** posts a follow-up in a thread this session started. An
-  answer reaches Slack only when the agent calls `reply`.
+- **`reply(question_id, message)`** posts a follow-up in a thread linked to that session.
+  A host agent without the tool may receive a one-use local reply command in the prompt. Keep this command private. The agent must send its answer explicitly.
 
 The plugin sends explicit replies, session lists and delivery notices. It never streams the chat transcript. A follow-up `ask` carrying the incoming DM’s `question_id` stays in that thread. An independent `ask` follows the notification policy. Shared channels ignore top-level commands.
 
@@ -235,8 +243,8 @@ The plugin sends explicit replies, session lists and delivery notices. It never 
 - **One account.** The worker runs with the rights of the account that runs AoE. Other
   processes of that account can read the credential file and connect to the connector's
   sockets. Review the plugin's code before installing it.
-- **Filtering.** The worker accepts thread replies from allowed users in the configured
-  workspace and channel. It ignores bot messages, edits and deletions. The worker does
+- **Filtering.** The worker accepts replies from allowed users in the configured
+  workspace and destination. It ignores bot messages, edits and deletions. The worker does
   not forward chat transcripts to Slack.
 - **Delivery is best effort.** A reply can be lost during an outage or when AoE refuses it.
   Check the session before you repeat an important instruction.
@@ -252,7 +260,7 @@ The plugin sends explicit replies, session lists and delivery notices. It never 
 | `mcp.rewrite` | adding the connector to other agents' launches. This also shows the hook the session's other MCP server definitions. |
 | `net` | Slack's Web API and Socket Mode |
 | `session.read` | session titles, and dropping links when a session is archived, trashed or deleted |
-| `session.message` | delivering replies. AoE allows any session, and the plugin delivers only to the session that asked. |
+| `session.message` | delivering replies. The plugin routes each message to the session linked to its thread. |
 
 ## Verify
 
@@ -275,9 +283,11 @@ The plugin sends explicit replies, session lists and delivery notices. It never 
    | `socketmode: could not open a connection, retrying` | The outbound connection to Slack fails. Check the app token. |
 
    The worker never logs the credential file's contents.
-3. In a new structured session, run the prompt from [Use it](#use-it). Choose **Leaving** after the question appears. Check that one question appears in Slack, your thread reply
+3. In a new structured session, run the prompt from [Try a question](#try-a-question). Choose **Leaving** after the question appears. Check that one question appears in Slack, your thread reply
    reaches the session, and the agent's `reply` lands in the same thread.
 4. Repeat step 3 with Codex or Kiro to check the connector path.
+
+4. In a bot DM, open the same test session twice and alternate between the two Slack threads. Check that a follow-up in the older thread still receives its answer there. A delivery receipt confirms AoE accepted the input. An answer from the agent verifies the return path.
 
 ## Turn it off
 

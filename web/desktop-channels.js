@@ -18,10 +18,16 @@
 // change, so an older answer never undoes a newer choice.
 //
 // Every answer also says whether the plugin is connected (connected: true). Until one says so,
-// and whenever one says otherwise, has no such field, or a heartbeat fails, the switch and its
-// hint are hidden and o.offline ("Slack Not Connected") shows instead; the server refuses a mode
-// change then, and so does this page. The next answer with connected: true brings the switch
-// back, whatever its mode and revision. The heartbeat is the only poll.
+// and whenever one says otherwise, has no such field, is not a valid {mode, rev} answer, or a
+// heartbeat fails, the switch and its hint are hidden and o.offline ("Slack Not Connected")
+// shows instead; the server refuses a mode change then, and so does this page. The next answer
+// with connected: true brings the switch back, whatever its mode and revision. The revision
+// changes only with the mode, so it cannot order connection reports: every request (heartbeat
+// or mode change) takes a sequence number when it is sent, and the connection follows only the
+// answer or failure of the newest request heard back from. An older request that comes back
+// later still gives a newer mode revision, but never its connection. Losing or regaining the
+// connection keeps queued activity: input counts whether or not Slack is connected. The
+// heartbeat is the only poll.
 (function (root, factory) {
   var api = factory();
   if (typeof module === "object" && module.exports) module.exports = api;
@@ -85,6 +91,10 @@
     var timer = 0, gone = false, frameDoc = null;
     var bc = null;
     var connected = false;
+    var seq = 0;         // the number of the last request sent
+    var connSeq = 0;     // the number of the request the connection was last taken from
+    var modeSeq = 0;     // the number of the latest mode change sent
+    var latestOk = false;
     var buttons = Array.prototype.slice.call(group.querySelectorAll("[data-mode]"));
 
     function now() { return o.now ? o.now() : Date.now(); }
@@ -104,7 +114,6 @@
       c = c === true;
       if (c === connected) return;
       connected = c;
-      if (!c) dropActive();
       renderConnection();
     }
 
@@ -127,18 +136,35 @@
     }
     function say(text) { if (o.status && o.status.textContent !== text) o.status.textContent = text; }
 
-    // take keeps an answer only if it is not older than what this page has.
-    // An answer from the server (server true) also carries the connection; a missing one means
-    // not connected. A message from another tab carries no connection.
-    function take(v, server) {
-      if (server) setConnected(!!v && v.connected === true);
-      if (!v || MODES.indexOf(v.mode) < 0 || typeof v.rev !== "number") return false;
+    function valid(v) {
+      return !!v && typeof v === "object" && MODES.indexOf(v.mode) >= 0 &&
+        typeof v.rev === "number" && isFinite(v.rev);
+    }
+    // connection takes the connection from the answer to (or failure of) request n, unless a
+    // newer request was heard back from already.
+    function connection(n, c) {
+      if (n < connSeq) return;
+      connSeq = n;
+      setConnected(c);
+    }
+    // take keeps a mode only if it is not older than what this page has. A message from another
+    // tab carries only the mode.
+    function take(v) {
+      if (!valid(v)) return false;
       if (best && v.rev < best.rev) return false;
       var changed = !best || best.mode !== v.mode;
       best = { mode: v.mode, rev: v.rev };
       if (changed && v.mode === "leaving") dropActive();
       if (changed) render();
       return true;
+    }
+    // answer takes the server's answer to request n: its mode by revision, its connection by
+    // sequence. An answer that is not a valid {mode, rev} means not connected.
+    function answer(n, v) {
+      if (!valid(v)) { connection(n, false); return false; }
+      var kept = take(v);
+      connection(n, v.connected === true);
+      return kept;
     }
 
     function post(url, body, keepalive) {
@@ -154,38 +180,51 @@
     function beat(active) {
       if (gone) return Promise.resolve();
       watchFrame();
+      var n = ++seq;
       return post(BEAT_URL, active ? { id: id, active: true } : { id: id }).then(function (r) {
-        if (!r.ok) { setConnected(false); return null; }
-        return json(r).then(function (v) { return take(v, true); });
-      }, function () { setConnected(false); });
+        if (!r.ok) { connection(n, false); return; }
+        return json(r).then(function (v) { answer(n, v); });
+      }, function () { connection(n, false); });
     }
 
     function setMode(m) {
       if (!connected || MODES.indexOf(m) < 0 || m === shown()) return Promise.resolve();
       if (m === "leaving") dropActive();
-      want = m; posting++;
+      var n = ++seq;
+      modeSeq = n; want = m; posting++;
       say("");
       render();
       return post(MODE_URL, { mode: m }).then(function (r) {
         if (r.status === 401 && o.signedOut) o.signedOut();
-        // A refusal still says whether the plugin is connected.
         return json(r).then(function (v) {
-          if (!r.ok) { if (v && v.connected === false) setConnected(false); return null; }
-          return v;
+          if (r.ok) return answer(n, v) && v.mode === m;
+          // A refusal still says whether the plugin is connected, and may carry the mode.
+          if (valid(v)) answer(n, v);
+          else if (v && typeof v === "object" && v.connected === false) connection(n, false);
+          return false;
         });
-      }, function () { return null; }).then(function (v) {
+      }, function () { return false; }).then(function (ok) {
         posting--;
-        var ok = v && v.mode === m && take(v, true) && connected;
         if (ok && bc) try { bc.postMessage(best); } catch (e) {}
-        if (posting === 0) want = null;
+        // Only the latest choice speaks: an earlier one answered after it is not a failure.
+        if (n === modeSeq) { want = null; latestOk = ok; }
         if (!connected) say("");
-        else if (!ok && want === null) say("Could not change the Slack mode; it is still " + label(shown()) + ".");
-        else if (ok && posting === 0) say("Slack mode: " + label(m) + ".");
+        else if (posting === 0) {
+          say(latestOk ? "Slack mode: " + label(shown()) + "." : "Could not change the Slack mode; it is still " + label(shown()) + ".");
+        }
         render();
       });
     }
     function label(m) { return m === "leaving" ? "Leaving" : "Auto"; }
 
+    // recordInput marks a known human action on the desktop itself (the phone's Send, Queue or
+    // Steer): an active heartbeat at once, offline too, replacing a queued one.
+    function recordInput() {
+      if (gone) return Promise.resolve();
+      if (activeTimer) win.clearTimeout(activeTimer);
+      activeTimer = 0; pendingActive = false; lastActive = now();
+      return beat(true);
+    }
     // Trusted input: an active heartbeat at once, then at most one more per ACTIVE_MS.
     function onInput(e) {
       if (!e || e.isTrusted !== true || gone || !meaningful(e)) return;
@@ -253,7 +292,7 @@
     doc.addEventListener("visibilitychange", function () { if (doc.visibilityState === "visible") beat(false); });
     try {
       bc = new win.BroadcastChannel("desk-channels");
-      bc.onmessage = function (e) { take(e.data, false); };
+      bc.onmessage = function (e) { take(e.data); };
     } catch (e) { bc = null; }
     render();
     renderConnection();
@@ -261,7 +300,8 @@
     return {
       start: start, stop: stop, setMode: setMode, mode: shown, id: function () { return id; },
       connected: function () { return connected; },
-      watchFrame: watchFrame
+      watchFrame: watchFrame,
+      recordInput: recordInput
     };
   }
 

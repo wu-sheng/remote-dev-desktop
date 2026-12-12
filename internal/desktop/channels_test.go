@@ -457,8 +457,10 @@ func TestSlackConnectedFailsClosed(t *testing.T) {
 	}
 }
 
-// Every answer says whether Slack is connected; while it is not, the mode cannot change and
-// stays as saved, heartbeats still count, and once it is connected again changes go through.
+// Every answer says whether Slack is connected. While it is not, the mode cannot be chosen,
+// passive, closing and refused heartbeats keep it as saved, and a person's input on the web
+// still returns Leaving to Auto, so nothing goes to Slack after a reconnect. Once connected
+// again, changes go through.
 func TestChannelsSlackGate(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "state", "channels.json")
@@ -506,37 +508,71 @@ func TestChannelsSlackGate(t *testing.T) {
 		t.Fatalf("heartbeat while connected: %+v", v)
 	}
 
-	// The status expires: heartbeats say so, keep Leaving, and still record activity.
+	// The status expires: heartbeats say so. A passive one, a closing one with active set and
+	// one refused for its origin (as a page that is not the desktop's) keep Leaving.
 	clk.add(slackFreshFor + time.Second)
-	r = post(t, srv, "/desk-api/channels/heartbeat", `{"id":"abcdefgh12345678","active":true}`, nil)
-	if v := decode(r); r.StatusCode != 200 || v.Connected || v.Mode != ModeLeaving {
-		t.Fatalf("heartbeat after expiry: %d %+v", r.StatusCode, v)
+	r = post(t, srv, "/desk-api/channels/heartbeat", `{"id":"abcdefgh12345678"}`, nil)
+	v0 := decode(r)
+	if r.StatusCode != 200 || v0.Connected || v0.Mode != ModeLeaving {
+		t.Fatalf("passive heartbeat after expiry: %d %+v", r.StatusCode, v0)
 	}
-	if s := readState(t, path); s.Mode != ModeLeaving || s.WebAt == 0 || !s.Online {
-		t.Fatalf("state after expiry: %+v", s)
+	r = post(t, srv, "/desk-api/channels/heartbeat", `{"id":"zzzzzzzz12345678","active":true,"gone":true}`, nil)
+	if v := decode(r); r.StatusCode != 200 || v.Mode != ModeLeaving || v.Rev != v0.Rev {
+		t.Fatalf("closing heartbeat after expiry: %d %+v", r.StatusCode, v)
 	}
+	r = post(t, srv, "/desk-api/channels/heartbeat", `{"id":"abcdefgh12345678","active":true}`, func(q *http.Request) {
+		q.Header.Del("X-Desk-Request")
+	})
+	if r.StatusCode != http.StatusForbidden {
+		t.Fatalf("heartbeat without the desktop's header: %d", r.StatusCode)
+	}
+	if s := readState(t, path); s.Mode != ModeLeaving || s.WebAt != 0 {
+		t.Fatalf("state after passive heartbeats while disconnected: %+v", s)
+	}
+
+	// The mode cannot be chosen while disconnected.
 	r = post(t, srv, "/desk-api/channels/mode", `{"mode":"auto"}`, nil)
-	if v := decode(r); r.StatusCode != http.StatusConflict || v.Mode != ModeLeaving {
+	if v := decode(r); r.StatusCode != http.StatusConflict || v.Mode != ModeLeaving || v.Rev != v0.Rev {
 		t.Fatalf("mode after expiry: %d %+v", r.StatusCode, v)
 	}
 	if readState(t, path).Mode != ModeLeaving {
-		t.Fatal("the saved mode changed while disconnected")
+		t.Fatal("a refused choice changed the saved mode")
+	}
+
+	// A person's input while disconnected returns Leaving to Auto, saved with webAt.
+	clk.add(time.Second)
+	r = post(t, srv, "/desk-api/channels/heartbeat", `{"id":"abcdefgh12345678","active":true}`, nil)
+	v1 := decode(r)
+	if r.StatusCode != 200 || v1.Connected || v1.Mode != ModeAuto || v1.Rev <= v0.Rev {
+		t.Fatalf("active heartbeat after expiry: %d %+v (before %+v)", r.StatusCode, v1, v0)
+	}
+	if s := readState(t, path); s.Mode != ModeAuto || s.WebAt != clk.now().UnixMilli() || !s.Online {
+		t.Fatalf("state after input while disconnected: %+v", s)
+	}
+
+	// Still no choosing: Leaving is refused and Auto stays.
+	r = post(t, srv, "/desk-api/channels/mode", `{"mode":"leaving"}`, nil)
+	if v := decode(r); r.StatusCode != http.StatusConflict || v.Mode != ModeAuto || v.Rev != v1.Rev {
+		t.Fatalf("choosing Leaving while disconnected: %d %+v", r.StatusCode, v)
 	}
 
 	// The plugin says disconnected: still refused.
 	status(false, clk.now())
-	if r := post(t, srv, "/desk-api/channels/mode", `{"mode":"auto"}`, nil); r.StatusCode != http.StatusConflict {
+	if r := post(t, srv, "/desk-api/channels/mode", `{"mode":"leaving"}`, nil); r.StatusCode != http.StatusConflict {
 		t.Fatalf("mode while the plugin is disconnected: %d", r.StatusCode)
 	}
+	if readState(t, path).Mode != ModeAuto {
+		t.Fatal("the saved mode changed while the plugin is disconnected")
+	}
 
-	// Recovery: connected again with the same mode and rev, and changes work.
+	// Recovery: connected again in Auto, as the person left it, and changes work.
 	status(true, clk.now())
 	g, _ = http.Get(srv.URL + "/desk-api/channels")
-	if v := decode(g); !v.Connected || v.Mode != ModeLeaving {
+	if v := decode(g); !v.Connected || v.Mode != ModeAuto || v.Rev != v1.Rev {
 		t.Fatalf("GET after recovery: %+v", v)
 	}
-	r = post(t, srv, "/desk-api/channels/mode", `{"mode":"auto"}`, nil)
-	if v := decode(r); r.StatusCode != 200 || !v.Connected || v.Mode != ModeAuto {
+	r = post(t, srv, "/desk-api/channels/mode", `{"mode":"leaving"}`, nil)
+	if v := decode(r); r.StatusCode != 200 || !v.Connected || v.Mode != ModeLeaving {
 		t.Fatalf("mode after recovery: %d %+v", r.StatusCode, v)
 	}
 }

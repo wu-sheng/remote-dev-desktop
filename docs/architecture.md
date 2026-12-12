@@ -32,6 +32,7 @@ flowchart TB
       files[("AoE records and event store,<br/>agent logs, code view registry,<br/>/proc and /sys")]
       agents["Agent sessions<br/>Claude Code, Codex, Kiro, Antigravity"]
       worker["AoE Channels worker"]:::opt
+      rank["Claude CLI, optional DM search"]:::opt
       mcp["desktop-server mcp<br/>stdio, one per agent"]
       connector["Channels stdio connector"]:::opt
       apps["Demo apps<br/>127.0.0.1:port"]:::opt
@@ -58,6 +59,10 @@ flowchart TB
   desk -->|"quota CLIs"| providers
   aoe -->|"starts"| agents
   aoe -->|"starts plugin"| worker
+  worker -.->|"session list, storage and delivery"| aoe
+  worker -.->|"query and candidate labels"| rank
+  rank -.->|"ranking request"| providers
+  agents -.->|"one-use DM reply via Unix socket"| worker
   desk -.->|"mode and activity, channels.json"| worker
   worker -.->|"Slack connection, slack-status.json"| desk
   worker -.->|"dashboard replies and pending choices"| files
@@ -219,13 +224,18 @@ thread. Its worker is a process that `aoe serve` starts, so it runs inside
 no systemd unit and no HAProxy rule.
 
 In a personal Slack DM, the worker handles list and search commands using AoE's `sessions.list`.
+For an indirect search, an optional short-lived Claude CLI process ranks numbered session
+labels. The worker checks returned numbers against the candidate list. Only a user selection
+opens a thread. Picking the same session again keeps the previous thread usable. Both share
+the same agent history and execution queue. See [the routing sequence](https://github.com/wu-sheng/aoe-plugin-channels/blob/main/ARCHITECTURE.md).
+
 A selection creates a Slack thread. The worker saves the thread, destination, member and
 session IDs in AoE plugin storage. It checks the session again before delivering a message
 with `sessions.message.send`. The agent gets a reference to that exact thread for answers
 and clarifications. If the host agent lacks the MCP reply tool, it can send one answer with a local command
 provided in the prompt. The command uses a private Unix socket in the same worker and
 a one-use key for that specific reply. The key expires within an hour or on worker restart.
-The desktop sends only presence information to the plugin.
+The desktop supplies activity and delivery mode to the plugin.
 
 The desktop shares the mode and activity of all desktop tabs with the plugin through
 `~/.local/state/remote-dev-desktop/channels.json`. Only the workstation account can read
@@ -236,8 +246,8 @@ timestamp. It contains no messages or Slack credentials.
 The plugin publishes `slack-status.json` in the same directory. It contains only the
 connection flag, worker process ID and timestamp. The desktop accepts a positive status
 from a live worker for 30 seconds. While connected, the worker refreshes it every ten
-seconds. With no valid report, the desktop hides the Slack controls and refuses mode
-changes. The desktop API reports only the connection flag alongside the mode and revision.
+seconds. With no valid report, the desktop hides the Slack controls and refuses manual mode changes.
+Explicit dashboard input still returns Leaving to Auto while Slack is disconnected. The desktop API reports only the connection flag alongside the mode and revision.
 
 With adaptive delivery enabled, the worker checks `channels.json` and reads event metadata from
 AoE’s local SQLite database. It uses the session and request IDs to match native questions
