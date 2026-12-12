@@ -182,6 +182,8 @@ a.sname:hover{color:var(--accent)}
 .sysfs small{color:var(--muted);font-size:11px;overflow-wrap:anywhere}
 /* Top processes: a Load button (Refresh once loaded) with Hide and the list's time */
 .sysprocbar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin-top:10px}
+/* collapsed, Load processes stands alone and is centered; expanded, the row starts at the left */
+.sysprocs:has(>.sysprocbody[hidden]) .sysprocbar{justify-content:center}
 .sysload{min-width:11em;justify-content:center;font-weight:600;border-color:rgba(227,164,71,.55);background:rgba(227,164,71,.1);color:var(--accent)}
 .sysload:hover{border-color:rgba(227,164,71,.8);background:rgba(227,164,71,.16)}
 .sysload[aria-disabled="true"]{cursor:progress;opacity:.7}
