@@ -1,8 +1,8 @@
 # AoE Channels (optional)
 
 [AoE Channels](https://github.com/wu-sheng/aoe-plugin-channels) is an AoE plugin that
-lets an agent session ask a question in a Slack channel. A reply in that Slack thread goes back
-to the same session. The desktop works without it, and nothing in this repository installs it.
+lets you choose a session by direct message or answer an agent’s question in a Slack thread.
+Each thread routes your replies to one session. The desktop works without it, and nothing in this repository installs it.
 
 ## How it fits
 
@@ -29,23 +29,31 @@ in a sandbox relies on AoE's native MCP routing. See
 
 - AoE 1.28 or later in the 1.x series.
 - Node.js 22.15 or later. The worker has no npm dependencies.
-- A Slack workspace where you can create and install an app, and a dedicated channel with only
-  trusted members.
+- A Slack workspace where you can create and install an app, and a DM with the bot or a dedicated
+  channel with trusted members.
 
 ## Set up
 
 ### 1. Create the Slack app
 
+**For a personal DM**, use [Slack Apps](https://api.slack.com/apps) → **Create New App → From a manifest** and paste the [DM manifest](https://raw.githubusercontent.com/wu-sheng/aoe-plugin-channels/v0.4.0/slack-dm-manifest.yaml).
+It enables replies in **App Home → Messages Tab** and subscribes to `message.im`. Install the
+app and generate both tokens as in steps 2 and 3 below. Skip the channel invitation. Set
+`channel_id` to the DM conversation ID, the `D…` part following `/archives/` in a copied
+Slack message link. Limit `allowed_user_ids` to your member ID.
+
+**For a shared channel**, use the following steps.
+
 1. **[Create AoE Channels in Slack][create-app]**. Choose the workspace and review the prefilled
    permissions. To enter the manifest manually, open [Your Apps](https://api.slack.com/apps),
    choose **Create New App → From a manifest** and paste
-   [slack-app-manifest.yaml](https://raw.githubusercontent.com/wu-sheng/aoe-plugin-channels/v0.3.1/slack-app-manifest.yaml).
+   [slack-app-manifest.yaml](https://raw.githubusercontent.com/wu-sheng/aoe-plugin-channels/v0.4.0/slack-app-manifest.yaml).
 2. Install the app to the workspace. Copy the **Bot User OAuth Token** (`xoxb-…`).
 3. Under **Basic Information → App-Level Tokens**, generate a token with the
    `connections:write` scope. Copy this app token (`xapp-…`).
 4. In the channel, run `/invite @aoe-channels`.
 
-The manifest turns on Socket Mode and asks for three bot scopes. `chat:write` posts questions,
+The channel manifest turns on Socket Mode and asks for three bot scopes. `chat:write` posts questions,
 and `channels:history` and `groups:history` read thread replies in public and private
 channels. It subscribes to `message.channels` and `message.groups` and leaves interactivity and
 token rotation off.
@@ -116,7 +124,7 @@ max_active_questions = 200
 | Setting | What it does |
 | --- | --- |
 | `team_id` | The workspace. The worker checks the bot token's workspace with Slack's `auth.test` and stays offline when it differs. |
-| `channel_id` | The one channel for questions. Replies in other channels are ignored. |
+| `channel_id` | The one DM or channel for questions. Messages elsewhere are ignored. |
 | `allowed_user_ids` | The Slack member IDs whose thread replies reach a session. With an empty list nobody gets through. |
 | `dashboard_wait_seconds` | Wait two minutes when a desktop tab is open but idle. |
 | `dashboard_activity_window_seconds` | Enable adaptive delivery and keep the website active for 30 minutes after input. A value of 0 disables adaptive delivery. |
@@ -147,6 +155,16 @@ reach those sessions in the meantime.
 
 ## Use it
 
+### Choose a session in a DM
+
+AoE Channels 0.4.0 adds commands for direct messages. Try this sequence on your phone.
+
+1. In the app's **Messages** tab, send `sessions` to list active sessions, or `search api` to find sessions whose title, agent or ID prefix matches. Use `all` to include idle and stopped sessions.
+2. Send a result number, for example `2`. To choose from a particular list, reply with the number in that list's thread. The worker remembers results for 15 minutes. You can also send `open <session title>`.
+3. The bot posts a new message naming the chosen session. Use **Reply in thread** on that message to start the conversation. The bot confirms delivery or queueing. The agent receives instructions to answer and ask follow-up questions in that thread.
+
+Every pick opens a fresh thread, even for the same session. The agent keeps its session history across topics. Replying in either thread targets its original session. Top-level DM text is reserved for commands. Type `help` for the list or use `next` and `prev` to page through results.
+
 ### Auto and Leaving
 
 Open the profile at the right of the desktop header. **Slack Not Connected** means the
@@ -171,7 +189,7 @@ In **Auto**, the most recent explicit input takes priority when both channels ar
 | Leave a tab open without input | The plugin gives you two minutes to reply before sending. |
 | Type, submit a message or use a dashboard control | The website takes priority for 30 minutes. Routine questions stay quiet. |
 | Leave a blocking choice unanswered while using the website | The plugin reminds you once, 30 minutes after the question first appeared. Activity in other sessions cannot push that deadline back. |
-| Post or reply in the configured Slack channel | All sessions prefer Slack for five minutes. Only replies to known question threads go to an agent. |
+| Post or reply in the configured Slack channel | All sessions prefer Slack for five minutes. Only replies in linked threads reach an agent. |
 
 The desktop registers each tab with a random ID and sends a heartbeat every ten seconds.
 A tab that closes normally reports its departure. A tab that disappears without reporting
@@ -206,7 +224,7 @@ Try this in a structured session.
 - **`reply(question_id, message)`** posts a follow-up in a thread this session started. An
   answer reaches Slack only when the agent calls `reply`.
 
-Slack sees only what these tools post. Ordinary chat, progress and transcripts stay in AoE. To receive a question you can answer in Slack, tell the agent to use `ask`. A new top-level message in the channel starts nothing.
+The plugin sends explicit replies, session lists and delivery notices. It never streams the chat transcript. A follow-up `ask` carrying the incoming DM’s `question_id` stays in that thread. An independent `ask` follows the notification policy. Shared channels ignore top-level commands.
 
 ## Trust limits
 
@@ -222,9 +240,10 @@ Slack sees only what these tools post. Ordinary chat, progress and transcripts s
   not forward chat transcripts to Slack.
 - **Delivery is best effort.** A reply can be lost during an outage or when AoE refuses it.
   Check the session before you repeat an important instruction.
-- **Links expire.** Thread links survive worker restarts and expire after
-  `question_ttl_minutes`. After a change of workspace or channel, replies to old threads stop
-  arriving.
+- **Thread lifetime.** Links survive worker restarts. Agent-initiated questions expire after
+  `question_ttl_minutes`. User-selected conversations have no inactivity timer. The worker keeps
+  up to 150 recent links within 60,000 bytes. Archiving, trashing or deleting a session removes
+  its links. Changing the workspace or destination stops delivery through the old route.
 
 | AoE capability | What the plugin uses it for |
 | --- | --- |

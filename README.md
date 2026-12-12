@@ -23,7 +23,7 @@ It works in a desktop browser, on a phone and as an installed home-screen app.
 | this README | each feature, the API, build and test, deploy and security notes |
 | [haproxy/demo-setup.md](haproxy/demo-setup.md) | HAProxy routing, DNS and certificate for Published Sites |
 | [deploy/demo-renewal.md](deploy/demo-renewal.md) | renewing the wildcard demo certificate |
-| [docs/aoe-channels.md](docs/aoe-channels.md) | the optional AoE Channels plugin, for agent questions answered in Slack |
+| [docs/aoe-channels.md](docs/aoe-channels.md) | the optional AoE Channels plugin, for choosing a session and answering agent questions in Slack |
 | [.agents/skills/remote-dev-desktop/SKILL.md](.agents/skills/remote-dev-desktop/SKILL.md) | install, deploy and test steps for agents working on this repository |
 
 ## Overview
@@ -79,7 +79,7 @@ connections, SSO for demo apps, token sync, certificate renewal and AoE Channels
 - **aoe** runs as its own user service, `aoe-dashboard.service`, and starts the agent sessions.
   The optional [AoE Channels](docs/aoe-channels.md) plugin can
   [adjust Slack notifications](docs/aoe-channels.md#auto-and-leaving) when you switch between
-  the desktop and your phone. Each question thread belongs to the session that asked.
+  the desktop and your phone. In a [direct message](docs/aoe-channels.md#choose-a-session-in-a-dm), you can also search sessions and open a thread for a new topic.
 
 ## Layout
 

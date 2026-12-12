@@ -218,6 +218,15 @@ thread. Its worker is a process that `aoe serve` starts, so it runs inside
 `aoe-dashboard.service`. It keeps an outbound connection to Slack and adds no public listener,
 no systemd unit and no HAProxy rule.
 
+In a personal Slack DM, the worker handles list and search commands using AoE's `sessions.list`.
+A selection creates a Slack thread. The worker saves the thread, destination, member and
+session IDs in AoE plugin storage. It checks the session again before delivering a message
+with `sessions.message.send`. The agent gets a reference to that exact thread for answers
+and clarifications. If the host agent lacks the MCP reply tool, it can send one answer with a local command
+provided in the prompt. The command uses a private Unix socket in the same worker and
+a one-use key for that specific reply. The key expires within an hour or on worker restart.
+The desktop sends only presence information to the plugin.
+
 The desktop shares the mode and activity of all desktop tabs with the plugin through
 `~/.local/state/remote-dev-desktop/channels.json`. Only the workstation account can read
 this file by default. The server replaces it atomically. It contains the selected mode,
