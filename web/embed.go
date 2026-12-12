@@ -32,8 +32,22 @@ var SystemScript []byte
 // systemMark is where the desktop page takes SystemScript.
 const systemMark = "/*desktop-system.js*/"
 
-// Desktop is the desktop frame page: the top bar and the dashboard in an iframe.
-var Desktop = bytes.Replace(bytes.Replace(desktopPage, []byte(scriptMark), DesktopScript, 1), []byte(systemMark), SystemScript, 1)
+// SendBarScript is the desktop page's phone Send message bar: on phones, a large Send message
+// button under the dashboard that presses its chat composer's own Send. The page carries it
+// inline too; testdata/desktop-sendbar.test.js has its tests.
+//
+//go:embed desktop-sendbar.js
+var SendBarScript []byte
+
+// sendBarMark is where the desktop page takes SendBarScript.
+const sendBarMark = "/*desktop-sendbar.js*/"
+
+// Desktop is the desktop frame page with its menu and phone controls.
+var Desktop = []byte(strings.NewReplacer(
+	scriptMark, string(DesktopScript),
+	systemMark, string(SystemScript),
+	sendBarMark, string(SendBarScript),
+).Replace(string(desktopPage)))
 
 // Login is the sign-in page HAProxy serves.
 //
