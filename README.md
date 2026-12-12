@@ -91,7 +91,7 @@ All calls need a signed-in session (HAProxy returns 401 otherwise).
 | `GET /desk-api/code-view/roots/{id}/find?q=<text>&scope=all\|changes&changes=worktree\|main` | file names matching `q`, ranked: across the tree (`all`) or within a Changes scope (`changes`): `{"query", "scope", "results": [{"path", "name", "dir"}], "total", "truncated", "git"}` |
 | `GET /desk-api/code-view/roots/{id}/changes?scope=worktree\|main` | the working tree's changes, or the commits compared with `main`: `{"scope", "changes": [{"path", "orig", "status", "short", "staged", "unstaged", "untracked"}], "state", "branch", "base", "ahead", "truncated"}` |
 | `GET /desk-api/code-view/roots/{id}/diff?scope=worktree\|main&path=<file>&side=staged\|unstaged` | one change's read-only diff: `{"scope", "path", "orig", "side", "status", "state", "left", "right", "diff": {"hunks": […], "added", "removed", "truncated"}}` |
-| `GET /desk-api/demos` | the published sites, by name (see [Published Sites](#published-sites)): `{"demos": [{"id", "name", "url", "status", "session_title"}]}`, with `session_title` only while aoe has the session that published the site; `503 {"state": "offline"}` while the demo gateway is not running |
+| `GET /desk-api/demos` | the published sites, by name (see [Published Sites](#published-sites)): `{"demos": [{"id", "name", "url", "status", "session_title"}]}`, with `url` the demo's own origin (`https://<id>.demo.<domain>/`, `""` when the gateway's link is not of the expected shape) and `session_title` only while aoe has the session that published the site; `503 {"state": "offline"}` while the demo gateway is not running |
 | `DELETE /desk-api/demos/{id}` | unpublishes a demo, whichever session published it; the app keeps running. Needs `X-Desk-Request: 1` and the site's own `Origin`, otherwise `403`; `204` when done |
 
 The code view calls are read-only (GET only). A root that is gone answers `410` with
@@ -510,9 +510,10 @@ running and the agents' tools report it.
 
 **Published Sites**, after System in the top bar (**Menu → Published Sites** on phones), lists
 the published sites, one row each. It reads the list from the gateway each time it opens. Each
-row shows a status dot and the site's name, which opens it in a new tab, and "From <session>"
-when aoe still has the AoE session that published it; a site whose app is not answering says
-so. The link's full address is in its tooltip, and a right-click or long press copies it.
+row shows a status dot and the site's name, which opens it at its own origin in a new tab, and
+"From <session>" when aoe still has the AoE session that published it; a site whose app is not
+answering says so. The link's full address is in its tooltip, and a right-click or long press
+copies it.
 
 **Unpublish** asks first, then ends the demo's public access at once: its link stops working
 for everyone. The app keeps running on its port. The desktop's owner can unpublish any
@@ -534,9 +535,12 @@ The MCP server agents already run for `code_view_link` (see
   anything else: nothing listening, an IPv6 or all-interfaces socket only, another user's
   listener, or one of the desktop's own ports (8080, 8090, 8091, 18443). The tools never
   connect to the app themselves.
-- `name` is the link's slug: lowercase letters, digits and hyphens, at most 63. The link is
-  `https://<domain>/demo/<name>/<id>`. The id tells apart demos of one name published from
-  different worktrees or sessions.
+- `name` is the demo's slug: lowercase letters, digits and hyphens, at most 63. The link is the
+  demo's own origin, `https://<id>.demo.<domain>/`, with the desktop's port when it has one.
+  The id tells apart demos of one name published from different worktrees or sessions. The
+  gateway's signed-in entry, `https://<domain>/demo/<name>/<id>`, keeps working: the direct
+  link goes through it while the browser has no session for the demo yet, so the desktop's
+  sign-in comes first and the app's own login after it on either link.
 - `root` is the worktree or project directory the app is served from, absolute or relative to
   the agent's directory. It must be a worktree of one of the session's repositories, or a
   directory inside the session's own directories or the roots it linked with

@@ -174,7 +174,11 @@ func TestPublishGivesAWorkingLink(t *testing.T) {
 		t.Fatalf("published = %v", ds)
 	}
 	d := ds[0]
-	wantURL := site + "/demo/ai-agent-monitoring/" + d.ID
+	// The link posted is the demo's own origin; the gateway's /demo/ link stays its signed-in entry.
+	wantURL := "https://" + d.ID + ".demo.remotedev.ws/"
+	if d.URL != site+"/demo/ai-agent-monitoring/"+d.ID || strings.Contains(text, "/demo/") {
+		t.Errorf("gateway link %q, text = %s", d.URL, text)
+	}
 	if !strings.HasPrefix(text, "Published ai-agent-monitoring: "+wantURL+"\n") || !strings.Contains(text, "id "+d.ID) ||
 		!strings.Contains(text, "desktop sign-in first") || !strings.Contains(text, "its own login") ||
 		!strings.Contains(text, "branch main") {
@@ -314,7 +318,9 @@ func TestPublishReportsGatewayFailures(t *testing.T) {
 	}
 
 	// A new demo whose link is not the site's https demo link: unpublished again.
-	for i, bad := range []string{"http://remotedev.ws/demo/NAME/ID", "https://evil.example/demo/NAME/ID", "https://remotedev.ws/elsewhere"} {
+	for i, bad := range []string{"http://remotedev.ws/demo/NAME/ID", "https://evil.example/demo/NAME/ID", "https://remotedev.ws/elsewhere",
+		"https://remotedev.ws:8443/demo/NAME/ID", "https://127.0.0.1/demo/NAME/ID", "https://remotedev.ws/demo/other/ID",
+		"https://ID.demo.remotedev.ws/", "https://remotedev.ws/demo/NAME/ID?next=/x"} {
 		name := fmt.Sprintf("bad-link-%d", i)
 		g.set(func(g *fakeGateway) {
 			g.publish = func(_ PublishRequest, d Demo) Demo {
@@ -364,7 +370,8 @@ func TestPublishReportsGatewayFailures(t *testing.T) {
 		g.publish = func(_ PublishRequest, d Demo) Demo { d.Status = "offline"; return d }
 	})
 	text, isErr = a.call("demo_publish", args("sleepy", port+2))
-	if !isErr || !strings.Contains(text, "Published sleepy: "+site+"/demo/sleepy/") || !strings.Contains(text, "reports the app offline") ||
+	sleepy := g.published()[len(g.published())-1]
+	if !isErr || !strings.Contains(text, "Published sleepy: https://"+sleepy.ID+".demo.remotedev.ws/\n") || !strings.Contains(text, "reports the app offline") ||
 		!strings.Contains(text, "demo_unpublish(id") {
 		t.Errorf("offline app = %q", text)
 	}
@@ -405,6 +412,16 @@ func TestListAndUnpublishOwnDemos(t *testing.T) {
 	}
 	if strings.Contains(text, "theirs") || strings.Contains(text, w.other) {
 		t.Errorf("another session's demo is shown: %s", text)
+	}
+	// Each link is the demo's own origin; one the gateway gave for another site is none.
+	if v.Demos[0].URL != "https://mine1.demo.remotedev.ws/" || v.Demos[1].URL != "https://mine2.demo.remotedev.ws/" || strings.Contains(text, "/demo/") {
+		t.Errorf("links = %s", text)
+	}
+	g.set(func(g *fakeGateway) { g.demos[1].URL = "https://evil.example/demo/alpha/mine1" })
+	text, _ = a.call("demo_list", map[string]any{})
+	must(t, json.Unmarshal([]byte(text), &v))
+	if v.Demos[0].ID != "mine1" || v.Demos[0].URL != "" || v.Demos[1].URL != "https://mine2.demo.remotedev.ws/" || strings.Contains(text, "evil") {
+		t.Errorf("a bad link listed = %s", text)
 	}
 	if text, isErr := a.call("demo_list", map[string]any{"session": sessOther}); !isErr || !strings.Contains(text, "always this agent's own") {
 		t.Errorf("list for another session = %q", text)

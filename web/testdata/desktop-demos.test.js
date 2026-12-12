@@ -10,18 +10,18 @@ const D = require("../desktop-demos.js");
 const W = require("../desktop-workspaces.js");
 const { Window, makeEvent, tick } = require("./fakedom.js");
 
-// A site as GET /desk-api/demos gives it.
+// A site as GET /desk-api/demos gives it: its link is the demo's own origin.
 function demo(o) {
-  return Object.assign({ id: "aa1", name: "dashboard", url: "https://remotedev.ws/demo/dashboard/aa1", status: "running",
+  return Object.assign({ id: "aa1", name: "dashboard", url: "https://aa1.demo.remotedev.ws/", status: "running",
     session_title: "AI agent monitoring" }, o);
 }
 // The list as the server orders it: by name. "notes" came from a session aoe no longer has.
 function fixture() {
   return [
     demo({}),
-    demo({ id: "bb2", name: "install", url: "https://remotedev.ws/demo/install/bb2", status: "offline" }),
-    demo({ id: "dd4", name: "notes", url: "https://remotedev.ws/demo/notes/dd4", session_title: undefined }),
-    demo({ id: "cc3", name: "old", url: "https://remotedev.ws/demo/old/cc3", session_title: "Old work" }),
+    demo({ id: "bb2", name: "install", url: "https://bb2.demo.remotedev.ws/", status: "offline" }),
+    demo({ id: "dd4", name: "notes", url: "https://dd4.demo.remotedev.ws/", session_title: undefined }),
+    demo({ id: "cc3", name: "old", url: "https://cc3.demo.remotedev.ws:8443/", session_title: "Old work" }),
   ];
 }
 
@@ -59,7 +59,8 @@ function setup() {
 // ---- links ----------------------------------------------------------------------------------
 
 test("only https links are shown as links", () => {
-  assert.equal(D.safeURL("https://remotedev.ws/demo/a/b"), "https://remotedev.ws/demo/a/b");
+  assert.equal(D.safeURL("https://aa1.demo.remotedev.ws/"), "https://aa1.demo.remotedev.ws/");
+  assert.equal(D.safeURL("https://remotedev.ws/demo/a/b"), "https://remotedev.ws/demo/a/b", "the gateway's entry from an older server");
   for (const bad of ["javascript:alert(1)", "http://remotedev.ws/demo/a/b", "data:text/html,x", "/demo/a/b", "", null, 3]) {
     assert.equal(D.safeURL(bad), "", String(bad));
   }
@@ -98,11 +99,12 @@ test("each open reads the list: loading, then one row per site", async () => {
   assert.equal(t.row("dd4").querySelector(".dfrom"), null, "no session line without a session");
   // Each site opens its own origin in a new tab, never in this page.
   const link = t.row("aa1").querySelector("a.dlink");
-  assert.equal(link.getAttribute("href"), "https://remotedev.ws/demo/dashboard/aa1");
+  assert.equal(link.getAttribute("href"), "https://aa1.demo.remotedev.ws/");
+  assert.equal(t.row("cc3").querySelector("a.dlink").getAttribute("href"), "https://cc3.demo.remotedev.ws:8443/", "a custom port is kept");
   assert.equal(link.getAttribute("target"), "_blank");
   assert.equal(link.getAttribute("rel"), "noopener noreferrer");
   // The address, with its id, is the link's title, not text beside it.
-  assert.equal(link.getAttribute("title"), "Open dashboard in a new tab: https://remotedev.ws/demo/dashboard/aa1");
+  assert.equal(link.getAttribute("title"), "Open dashboard in a new tab: https://aa1.demo.remotedev.ws/");
   assert.doesNotMatch(t.row("aa1").textContent, /remotedev\.ws|aa1|127\.0\.0\.1|port/);
   // The status: a dot for all, words for a site that is not running.
   assert.deepEqual(rows.map((r) => [r.querySelector(".ddot").className, r.querySelector(".ddot").getAttribute("aria-hidden")]),

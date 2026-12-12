@@ -85,6 +85,7 @@ func TestListShowsSitesAndTheirSessions(t *testing.T) {
 		Demo{ID: "dd1", Name: "gone", Port: 4002, Session: "eeeeeeeeeeeeeeee", SessionName: "Removed session",
 			Root: filepath.Join(d.w.base, "deleted", "tree"), Branch: "feature", URL: site + "gone/dd1", Status: "running"},
 		Demo{ID: "ee1", Name: "trashed", Session: "cccccccccccccccc", SessionName: "Trashed", URL: site + "trashed/ee1", Status: "running"},
+		Demo{ID: "ff1", Name: "wrong", Session: "cccccccccccccccc", URL: site + "other/ff1", Status: "running"},
 		Demo{ID: "../x", Name: "bad", Session: sessLive},
 	)
 	rec := d.do("GET", "/desk-api/demos", nil)
@@ -93,13 +94,16 @@ func TestListShowsSitesAndTheirSessions(t *testing.T) {
 	}
 	// One flat list by name: each site's name, link, status and, while aoe has its session, the
 	// session's current title. Nothing about worktrees, branches, ports or stale session names.
+	// Each link is the demo's own origin, made from the gateway's /demo/<name>/<id> link; a link
+	// of another shape, or for another demo, is none.
 	want := `{"demos":[` +
-		`{"id":"aa1","name":"dashboard","url":"https://remotedev.ws/demo/dashboard/aa1","status":"offline","session_title":"AI agent monitoring"},` +
-		`{"id":"dd1","name":"gone","url":"https://remotedev.ws/demo/gone/dd1","status":"running"},` +
-		`{"id":"zz1","name":"install","url":"https://remotedev.ws/demo/install/zz1","status":"running","session_title":"AI agent monitoring"},` +
-		`{"id":"cc1","name":"old","url":"https://remotedev.ws/demo/old/cc1","status":"running","session_title":"Old work"},` +
+		`{"id":"aa1","name":"dashboard","url":"https://aa1.demo.remotedev.ws/","status":"offline","session_title":"AI agent monitoring"},` +
+		`{"id":"dd1","name":"gone","url":"https://dd1.demo.remotedev.ws/","status":"running"},` +
+		`{"id":"zz1","name":"install","url":"https://zz1.demo.remotedev.ws/","status":"running","session_title":"AI agent monitoring"},` +
+		`{"id":"cc1","name":"old","url":"https://cc1.demo.remotedev.ws/","status":"running","session_title":"Old work"},` +
 		`{"id":"bb1","name":"other","url":"","status":"unknown","session_title":"Other repo"},` +
-		`{"id":"ee1","name":"trashed","url":"https://remotedev.ws/demo/trashed/ee1","status":"running"}]}`
+		`{"id":"ee1","name":"trashed","url":"https://ee1.demo.remotedev.ws/","status":"running"},` +
+		`{"id":"ff1","name":"wrong","url":"","status":"running"}]}`
 	if got := strings.TrimSpace(rec.Body.String()); got != want {
 		t.Errorf("list:\n%s\nwant:\n%s", got, want)
 	}
@@ -125,14 +129,14 @@ func TestListOfflineAndErrors(t *testing.T) {
 	if code, _, e := d.list(t); code != 503 || e["state"] != "offline" || e["error"] != "The demo gateway is not running." {
 		t.Errorf("offline = %d %v", code, e)
 	}
-	// Without a sessions index (no aoe config), sites still list, alone.
+	// Without a sessions index (no aoe config), sites still list, alone; a custom port is kept.
 	g := newGateway(t)
-	g.add(Demo{ID: "aa1", Name: "x", Session: sessLive, SessionName: "human", Root: "/no/such/dir", URL: "https://h/demo/x/aa1", Status: "running"})
+	g.add(Demo{ID: "aa1", Name: "x", Session: sessLive, SessionName: "human", Root: "/no/such/dir", URL: "https://Desk.Example:8443/demo/x/aa1", Status: "running"})
 	mux := http.NewServeMux()
 	New(Options{Client: NewClient(g.sock)}).Register(mux)
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, httptest.NewRequest("GET", "/desk-api/demos", nil))
-	if got := strings.TrimSpace(rec.Body.String()); got != `{"demos":[{"id":"aa1","name":"x","url":"https://h/demo/x/aa1","status":"running"}]}` {
+	if got := strings.TrimSpace(rec.Body.String()); got != `{"demos":[{"id":"aa1","name":"x","url":"https://aa1.demo.desk.example:8443/","status":"running"}]}` {
 		t.Errorf("without sessions = %s", got)
 	}
 }

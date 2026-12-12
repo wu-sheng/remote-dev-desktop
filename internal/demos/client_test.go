@@ -146,30 +146,117 @@ func TestDefaultSocket(t *testing.T) {
 	}
 }
 
-func TestLaunchURL(t *testing.T) {
+func TestDirectURL(t *testing.T) {
 	const site = "https://remotedev.ws"
-	for raw, want := range map[string]bool{
-		"https://remotedev.ws/demo/app/k3jx":      true,
-		"https://remotedev.ws/demo/app/k3jx/":     true,
-		"https://REMOTEDEV.WS/demo/app/k3jx":      true,
-		"http://remotedev.ws/demo/app/k3jx":       false,
-		"https://evil.example/demo/app/k3jx":      false,
-		"https://remotedev.ws/demo/other/k3jx":    false,
-		"https://remotedev.ws/demo/app/other":     false,
-		"https://remotedev.ws/demo/app/k3jx?x=1":  false,
-		"https://remotedev.ws/demo/app/k3jx#x":    false,
-		"https://u:p@remotedev.ws/demo/app/k3jx":  false,
-		"https://remotedev.ws/x/demo/app/k3jx":    false,
-		"javascript:alert(1)//remotedev.ws/demo/": false,
-		"": false,
-		"https://remotedev.ws/demo/app/k3jx/../../": false,
+	const direct = "https://k3jx.demo.remotedev.ws/"
+	for raw, want := range map[string]string{
+		// The gateway's link, as it gives it now: the demo's own origin.
+		"https://remotedev.ws/demo/app/k3jx":     direct,
+		"https://remotedev.ws/demo/app/k3jx/":    direct,
+		"https://REMOTEDEV.WS/demo/app/k3jx":     direct,
+		"https://remotedev.ws:443/demo/app/k3jx": direct,
+		// Malformed, or another demo's, host's or path's.
+		"http://remotedev.ws/demo/app/k3jx":               "",
+		"https://evil.example/demo/app/k3jx":              "",
+		"https://remotedev.ws.evil.example/demo/app/k3jx": "",
+		"https://remotedev.ws:8443/demo/app/k3jx":         "",
+		"https://remotedev.ws/demo/other/k3jx":            "",
+		"https://remotedev.ws/demo/app/other":             "",
+		"https://remotedev.ws/demo/app":                   "",
+		"https://remotedev.ws/demo/app/k3jx?x=1":          "",
+		"https://remotedev.ws/demo/app/k3jx?":             "",
+		"https://remotedev.ws/demo/app/k3jx#x":            "",
+		"https://u:p@remotedev.ws/demo/app/k3jx":          "",
+		"https://remotedev.ws/x/demo/app/k3jx":            "",
+		"https://remotedev.ws/demo/app/k3jx/x":            "",
+		"https://remotedev.ws/demo/app/k3jx//":            "",
+		"https://remotedev.ws/demo/%61pp/k3jx":            "",
+		"https://remotedev.ws/demo/app/k3jx/../../":       "",
+		"https:remotedev.ws/demo/app/k3jx":                "",
+		"//remotedev.ws/demo/app/k3jx":                    "",
+		"javascript:alert(1)//remotedev.ws/demo/":         "",
+		"": "",
 	} {
-		if got := launchURL(raw, site, "app", "k3jx"); got != want {
-			t.Errorf("launchURL(%q) = %v", raw, got)
+		if got, ok := directURL(raw, site, "app", "k3jx"); got != want || ok != (want != "") {
+			t.Errorf("directURL(%q) = %q, %v; want %q", raw, got, ok, want)
 		}
 	}
-	// Without a site (the desktop's list), any https host; the path still has to match.
-	if !launchURL("https://other.example/demo/app/k3jx", "", "app", "k3jx") || launchURL("http://x/demo/app/k3jx", "", "app", "k3jx") {
-		t.Error("launchURL without a site")
+	// Without a site (the desktop's list), any DNS name the gateway was set up for, with its
+	// port kept; the path still has to be this demo's, and the host a name.
+	for raw, want := range map[string]string{
+		"https://other.example/demo/app/k3jx":         "https://k3jx.demo.other.example/",
+		"https://Desk.Example:8443/demo/app/k3jx/":    "https://k3jx.demo.desk.example:8443/",
+		"https://localhost:18443/demo/app/k3jx":       "https://k3jx.demo.localhost:18443/",
+		"http://x/demo/app/k3jx":                      "",
+		"https://127.0.0.1/demo/app/k3jx":             "",
+		"https://[::1]:8443/demo/app/k3jx":            "",
+		"https://remotedev.ws:/demo/app/k3jx":         "",
+		"https://remotedev.ws:0/demo/app/k3jx":        "",
+		"https://remotedev.ws:08443/demo/app/k3jx":    "",
+		"https://remotedev.ws:65536/demo/app/k3jx":    "",
+		"https://remotedev.ws./demo/app/k3jx":         "",
+		"https://remote_dev.ws/demo/app/k3jx":         "",
+		"https://-remotedev.ws/demo/app/k3jx":         "",
+		"https://rémotedev.ws/demo/app/k3jx":          "",
+		"https://xn--rmotedev-b1a.ws/demo/app/k3jx":   "https://k3jx.demo.xn--rmotedev-b1a.ws/",
+		"https://" + longHost(243) + "/demo/app/k3jx": "https://k3jx.demo." + longHost(243) + "/",
+		"https://" + longHost(244) + "/demo/app/k3jx": "",
+	} {
+		if got, ok := directURL(raw, "", "app", "k3jx"); got != want || ok != (want != "") {
+			t.Errorf("directURL(%q, no site) = %q, %v; want %q", raw, got, ok, want)
+		}
 	}
+	// A custom port is kept, and must be the site's.
+	if got, _ := directURL("https://remotedev.ws:8443/demo/app/k3jx", "https://remotedev.ws:8443", "app", "k3jx"); got != "https://k3jx.demo.remotedev.ws:8443/" {
+		t.Errorf("custom port = %q", got)
+	}
+	// The site must be an https origin; a path, http or a query is not one.
+	for _, s := range []string{"http://remotedev.ws", "https://remotedev.ws/desk", "https://remotedev.ws?x", "https://u@remotedev.ws", "https://1.2.3.4", "::"} {
+		if got, ok := directURL("https://remotedev.ws/demo/app/k3jx", s, "app", "k3jx"); ok {
+			t.Errorf("site %q = %q", s, got)
+		}
+	}
+	if got, ok := directURL("https://remotedev.ws/demo/app/k3jx", "https://remotedev.ws/", "app", "k3jx"); !ok || got != direct {
+		t.Errorf("site with a final slash = %q", got)
+	}
+	// The name and id are the demo's own, and must be a slug and a DNS label.
+	for _, c := range [][2]string{{"App", "k3jx"}, {"a/b", "k3jx"}, {"app", "K3JX"}, {"app", "k3.jx"}, {"app", ""}, {"", "k3jx"}} {
+		raw := "https://remotedev.ws/demo/" + c[0] + "/" + c[1]
+		if got, ok := directURL(raw, site, c[0], c[1]); ok {
+			t.Errorf("name %q, id %q = %q", c[0], c[1], got)
+		}
+	}
+}
+
+// A bare "?" or "#" is refused on the gateway's link and on the site alike, though url.Parse
+// drops it; so is an escaped one in the path.
+func TestDirectURLRefusesBareQueryAndFragment(t *testing.T) {
+	const site, link = "https://remotedev.ws", "https://remotedev.ws/demo/app/k3jx"
+	for _, raw := range []string{link + "?", link + "#", link + "/?", link + "/#", link + "?#", link + "%3F", link + "%23"} {
+		if got, ok := directURL(raw, site, "app", "k3jx"); ok {
+			t.Errorf("gateway link %q = %q", raw, got)
+		}
+	}
+	for _, s := range []string{site + "?", site + "#", site + "/?", site + "/#"} {
+		if got, ok := directURL(link, s, "app", "k3jx"); ok {
+			t.Errorf("site %q = %q", s, got)
+		}
+	}
+	if got, ok := directURL(link, site, "app", "k3jx"); !ok || got != "https://k3jx.demo.remotedev.ws/" {
+		t.Errorf("plain = %q, %v", got, ok)
+	}
+}
+
+// longHost is a DNS name of n characters.
+func longHost(n int) string {
+	labels := []string{}
+	for n > 0 {
+		l := min(n, 63)
+		if n-l == 1 { // no empty label at the end
+			l--
+		}
+		labels = append(labels, strings.Repeat("a", l))
+		n -= l + 1
+	}
+	return strings.Join(labels, ".")
 }

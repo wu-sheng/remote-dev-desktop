@@ -69,7 +69,7 @@ func Tools(o ToolOptions) []codeview.MCPTool {
 				"listening on 127.0.0.1:<port> (IPv4 loopback, under this user); the demo gateway checks that listener " +
 				"and refuses anything else. Opening the link asks for the desktop sign-in, then " +
 				"shows the app in its own origin with its own login, which publishing leaves as it is: an app without " +
-				"a login of its own is open to everyone who can sign in to the desktop. name is the link's slug " +
+				"a login of its own is open to everyone who can sign in to the desktop. name is the demo's slug " +
 				"(lowercase letters, digits and hyphens, at most 63, e.g. ai-agent-monitoring); root is the worktree " +
 				"or project directory the app is served from (absolute, or relative to the current directory), for the " +
 				"desktop's Published Sites menu. Publish only when the user asks to share or demo a running app, and post " +
@@ -79,7 +79,7 @@ func Tools(o ToolOptions) []codeview.MCPTool {
 				"type": "object",
 				"properties": map[string]any{
 					"name": map[string]any{"type": "string", "pattern": namePattern.String(), "maxLength": 63,
-						"description": "The demo's slug in its link: lowercase letters, digits and hyphens, at most 63."},
+						"description": "The demo's slug, its name in Published Sites: lowercase letters, digits and hyphens, at most 63."},
 					"port": map[string]any{"type": "integer", "minimum": 1024, "maximum": 65535,
 						"description": "The port the app listens on, on 127.0.0.1."},
 					"root": map[string]any{"type": "string", "description": "The worktree or project directory the app " +
@@ -185,7 +185,8 @@ func (t *tools) publish(ctx context.Context, c caller, raw json.RawMessage) (str
 		return "", t.gatewayFailure(err, "nothing was published")
 	}
 	again := existed[d.ID]
-	if !launchURL(d.URL, c.PublicURL(), d.Name, d.ID) {
+	link, ok := directURL(d.URL, c.PublicURL(), d.Name, d.ID)
+	if !ok {
 		if again {
 			return "", fmt.Errorf("the demo gateway gave the link %q for demo %s, which was published before, not an "+
 				"https link under %s/demo/; the demo was left as it was. Check the gateway's --site, or end it with "+
@@ -212,7 +213,7 @@ func (t *tools) publish(ctx context.Context, c caller, raw json.RawMessage) (str
 		verb = "Already published"
 	}
 	lines := []string{
-		fmt.Sprintf("%s %s: %s", verb, d.Name, d.URL),
+		fmt.Sprintf("%s %s: %s", verb, d.Name, link),
 		fmt.Sprintf("id %s · app 127.0.0.1:%d · root %s · AoE session %q", d.ID, d.Port, where, sess.Title),
 	}
 	if d.Status != "running" {
@@ -270,7 +271,7 @@ func (t *tools) gatewayFailure(err error, after string) error {
 type listed struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`
-	URL    string `json:"url"`
+	URL    string `json:"url"` // the demo's own origin (directURL), "" when the gateway's link is not usable
 	Status string `json:"status"`
 	Port   int    `json:"port"`
 	Root   string `json:"root"`
@@ -296,7 +297,8 @@ func (t *tools) list(ctx context.Context, c caller, raw json.RawMessage) (string
 			others++
 			continue
 		}
-		mine = append(mine, listed{ID: d.ID, Name: d.Name, URL: d.URL, Status: d.Status, Port: d.Port, Root: d.Root, Branch: d.Branch})
+		link, _ := directURL(d.URL, c.PublicURL(), d.Name, d.ID)
+		mine = append(mine, listed{ID: d.ID, Name: d.Name, URL: link, Status: d.Status, Port: d.Port, Root: d.Root, Branch: d.Branch})
 	}
 	sort.Slice(mine, func(i, j int) bool {
 		return mine[i].Name < mine[j].Name || mine[i].Name == mine[j].Name && mine[i].ID < mine[j].ID

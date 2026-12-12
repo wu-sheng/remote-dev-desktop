@@ -61,7 +61,7 @@ func (m *Module) Register(mux *http.ServeMux) {
 type View struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`
-	URL    string `json:"url"` // "" when the gateway's link is not a demo link of the expected shape
+	URL    string `json:"url"` // the demo's own origin (directURL); "" when the gateway's link is not of the expected shape
 	Status string `json:"status"`
 	// SessionTitle is the session's current title in aoe, omitted when aoe does not have the
 	// session (or it has no title): the name the gateway was given may be stale.
@@ -100,9 +100,7 @@ func (m *Module) list(w http.ResponseWriter, r *http.Request) {
 
 func (m *Module) view(d Demo) View {
 	v := View{ID: d.ID, Name: d.Name, Status: d.Status}
-	if launchURL(d.URL, "", d.Name, d.ID) {
-		v.URL = d.URL
-	}
+	v.URL, _ = directURL(d.URL, "", d.Name, d.ID)
 	if v.Status != "running" && v.Status != "offline" {
 		v.Status = "unknown"
 	}

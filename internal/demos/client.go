@@ -82,11 +82,13 @@ const (
 	SessionHeader = "X-Demo-Session"
 )
 
-// idPattern is a demo id: an opaque DNS label.
-var idPattern = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
+// labelPattern is one label of a DNS name: lowercase letters, digits and inner hyphens, at
+// most 63.
+var labelPattern = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
 
-// namePattern is a demo name: a slug of lowercase letters, digits and hyphens, at most 63.
-var namePattern = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
+// idPattern is a demo id, an opaque DNS label; namePattern is a demo name, a slug that is a
+// DNS label too.
+var idPattern, namePattern = labelPattern, labelPattern
 
 func validID(id string) bool { return idPattern.MatchString(id) }
 
@@ -266,22 +268,79 @@ func clean(s string) string {
 	return s
 }
 
-// launchURL checks a demo's link: https, no credentials, query or fragment, and the path
-// /demo/<name>/<id> (with a trailing slash or not) under site's path. With a site, the host
-// must be the site's too.
-func launchURL(raw, site, name, id string) bool {
+// httpsURL parses an https URL without credentials, query or fragment; a bare "?" or "#",
+// which url.Parse would drop, counts as one too.
+func httpsURL(raw string) (*url.URL, bool) {
+	if strings.ContainsAny(raw, "?#") {
+		return nil, false
+	}
 	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" {
-		return false
+	if err != nil || u.Scheme != "https" || u.User != nil || u.Opaque != "" {
+		return nil, false
 	}
-	prefix := ""
+	return u, true
+}
+
+// directURL turns the link the gateway gives a demo, https://<host>[:port]/demo/<name>/<id>
+// (with a trailing slash or not), into the demo's own origin, https://<id>.demo.<host>[:port]/,
+// the host the gateway serves it on. The gateway's link must be https without credentials,
+// query or fragment, its path exactly this demo's name and id, and its host a DNS name. With a
+// site (the MCP server's public URL), the link's host and port must be the site's, and the site
+// an origin without a path. The gateway's link stays its signed-in entry: a demo host without a
+// gateway session sends the browser there, through the desktop's sign-in, and back.
+func directURL(raw, site, name, id string) (string, bool) {
+	u, ok := httpsURL(raw)
+	if !ok || !validID(id) || !namePattern.MatchString(name) {
+		return "", false
+	}
+	if p, want := u.EscapedPath(), "/demo/"+name+"/"+id; p != want && p != want+"/" {
+		return "", false
+	}
+	host, port, ok := httpsAuthority(u)
+	if !ok {
+		return "", false
+	}
 	if site != "" {
-		s, err := url.Parse(site)
-		if err != nil || !strings.EqualFold(s.Host, u.Host) {
-			return false
+		s, ok := httpsURL(site)
+		if !ok || (s.Path != "" && s.Path != "/") {
+			return "", false
 		}
-		prefix = strings.TrimRight(s.Path, "/")
+		if sh, sp, ok := httpsAuthority(s); !ok || sh != host || sp != port {
+			return "", false
+		}
 	}
-	want := prefix + "/demo/" + name + "/" + id
-	return u.Path == want || u.Path == want+"/"
+	host = id + ".demo." + host
+	if len(host) > 253 {
+		return "", false
+	}
+	return "https://" + host + port + "/", true
+}
+
+// httpsAuthority is u's host, a DNS name in lower case (not an IP address), and its port as
+// ":<port>", "" for https's own 443: a port from 1 to 65535, written plainly.
+func httpsAuthority(u *url.URL) (host, port string, ok bool) {
+	h, p := u.Hostname(), u.Port()
+	want := h
+	if p != "" {
+		want += ":" + p
+	}
+	if h == "" || u.Host != want || net.ParseIP(h) != nil {
+		return "", "", false
+	}
+	h = strings.ToLower(h)
+	for _, l := range strings.Split(h, ".") {
+		if !labelPattern.MatchString(l) {
+			return "", "", false
+		}
+	}
+	if p != "" {
+		n, err := strconv.Atoi(p)
+		if err != nil || n < 1 || n > 65535 || strconv.Itoa(n) != p {
+			return "", "", false
+		}
+		if n != 443 {
+			port = ":" + p
+		}
+	}
+	return h, port, true
 }
