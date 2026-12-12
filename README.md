@@ -91,7 +91,7 @@ All calls need a signed-in session (HAProxy returns 401 otherwise).
 | `GET /desk-api/code-view/roots/{id}/find?q=<text>&scope=all\|changes&changes=worktree\|main` | file names matching `q`, ranked: across the tree (`all`) or within a Changes scope (`changes`): `{"query", "scope", "results": [{"path", "name", "dir"}], "total", "truncated", "git"}` |
 | `GET /desk-api/code-view/roots/{id}/changes?scope=worktree\|main` | the working tree's changes, or the commits compared with `main`: `{"scope", "changes": [{"path", "orig", "status", "short", "staged", "unstaged", "untracked"}], "state", "branch", "base", "ahead", "truncated"}` |
 | `GET /desk-api/code-view/roots/{id}/diff?scope=worktree\|main&path=<file>&side=staged\|unstaged` | one change's read-only diff: `{"scope", "path", "orig", "side", "status", "state", "left", "right", "diff": {"hunks": […], "added", "removed", "truncated"}}` |
-| `GET /desk-api/demos` | the published sites, by name (see [Published Sites](#published-sites)): `{"demos": [{"id", "name", "url", "status", "session_title"}]}`, with `url` the demo's own origin (`https://<id>.demo.<domain>/`, `""` when the gateway's link is not of the expected shape) and `session_title` only while aoe has the session that published the site; `503 {"state": "offline"}` while the demo gateway is not running |
+| `GET /desk-api/demos` | the published sites, by name (see [Published Sites](#published-sites)): `{"demos": [{"id", "name", "url", "status", "session_title"}]}`, with `url` the demo's own origin (`https://<id>.demo.<domain>/`, or `https://<environment>.demo.<domain>/` for a static environment; `""` when the gateway's link is not of the expected shape) and `session_title` only while aoe has the session that published the site; `503 {"state": "offline"}` while the demo gateway is not running |
 | `DELETE /desk-api/demos/{id}` | unpublishes a demo, whichever session published it; the app keeps running. Needs `X-Desk-Request: 1` and the site's own `Origin`, otherwise `403`; `204` when done |
 
 The code view calls are read-only (GET only). A root that is gone answers `410` with
@@ -527,7 +527,8 @@ The MCP server agents already run for `code_view_link` (see
 | Tool | Example arguments | What it does |
 | --- | --- | --- |
 | `demo_publish` | `{"name": "ai-agent-monitoring", "port": 3000, "root": "."}` | publishes the app listening on `127.0.0.1:3000` and returns its link and id |
-| `demo_list` | `{}` | this session's demos with their ids, links, ports, roots, branches and status; other sessions' demos are only counted |
+| `demo_publish` | `{"name": "dashboard", "port": 3000, "root": ".", "environment": "observability-local"}` | publishes it at the static environment `https://observability-local.demo.<domain>/` (see [Static environments](#static-environments)) |
+| `demo_list` | `{}` | this session's demos with their ids, links, ports, roots, branches, environments and status; other sessions' demos are only counted |
 | `demo_unpublish` | `{"id": "<id>"}` | ends one of this session's demos; the app keeps running |
 
 - Start the app first, listening on `127.0.0.1:<port>` (IPv4 loopback, as this user, on a
@@ -560,19 +561,77 @@ The MCP server agents already run for `code_view_link` (see
 Agents publish only when the user asks to share or demo a running app, and post the link the
 tool returns.
 
+### Static environments
+
+An SSO provider accepts only callback URLs that are registered in advance. A random `<id>`
+host changes with every publication, so an app that signs in through SSO needs a fixed
+address. For such an app, `demo_publish` takes an optional `environment`, and the demo is
+served at `https://<environment>.demo.<domain>/`. A demo published without `environment` gets
+its random host as before.
+
+```json
+{"name": "dashboard", "port": 3000, "root": ".", "environment": "observability-local"}
+```
+
+This publishes the app on `127.0.0.1:3000` at `https://observability-local.demo.remotedev.ws/`.
+For Google sign-in, add `https://observability-local.demo.remotedev.ws/auth/callback` to the
+authorized redirect URIs of the app's OAuth client, and set the app's own callback URL to the
+same address.
+
+- **The name.** An environment is one DNS label of lowercase letters, digits and inner
+  hyphens, at most 63 characters. Dots, schemes, ports and paths are refused. So is any label
+  of 16 characters from `a`–`z` and `2`–`7`, because that is the shape of a random demo id.
+- **The reservation.** The first successful publication of an environment reserves it on this
+  machine for its project. A Git repository is one project, named by its common Git directory,
+  so its main working tree and every linked worktree count as the same project. A directory
+  without Git is a project of its own. The reservation names no AoE session. No other project
+  can ever publish the environment, even after it is unpublished or the gateway or the machine
+  restarts. A refused or failed publication reserves nothing.
+- **Publishing again.** The same publication again returns the same demo. An environment
+  serves one demo at a time, and while that demo's app still listens, every other publication
+  of the environment is refused. After the demo is unpublished, or its app stops or restarts,
+  the project can publish the environment again from any of its worktrees or AoE sessions and
+  on any port. Nothing is republished automatically, and no port is remembered.
+- **Each publication is a new demo.** It gets a fresh random id. `demo_list`,
+  `demo_unpublish` and the signed-in entry `/demo/<name>/<id>` use that id, and its grants and
+  gateway sessions belong to it. After the project publishes again, the link stays the same. A
+  browser signed in to the old demo goes through the desktop's sign-in once more, and the old id
+  unpublishes nothing. The demo is served at its environment's host only. Its id's host is not
+  an alias for it.
+- **SSO callbacks.** A callback that arrives without a gateway session is a GET with the code
+  in its query. It goes through the desktop's sign-in and comes back to the same path and
+  query. The gateway refuses POSTs from other sites, so the `form_post` response mode does not
+  work. Use the query response mode, which OpenID Connect uses by default for the authorization
+  code flow.
+- **Where reservations are kept.** Each environment has one file,
+  `~/.local/state/remote-dev-desktop/demo-gateway/environments/<environment>.json`. When
+  `$XDG_STATE_HOME` is set, the directory is under it instead of `~/.local/state`, and
+  `--state-dir` moves it anywhere. The file has mode 600 in a directory of mode 700. The gateway
+  writes it to a temporary file and hard-links it into place, so the file is complete or absent,
+  and two publications cannot both claim one environment. If a file cannot be read or does not
+  hold that environment's reservation, the environment is refused to every project until the
+  operator fixes it, and the tool reports the gateway's 503. To release an environment, the
+  operator removes its file. Nothing in the desktop or the tools does that.
+- **Limits.** A reservation binds a project by its path on this machine. A repository that is
+  moved or cloned again elsewhere is a different project. Every agent of the Unix account can
+  claim an unused environment. DNS and the wildcard certificate already cover any single label
+  under `demo.<domain>`, so HAProxy, DNS and the login page need no changes.
+
 ### What to know
 
 - The gateway keeps demos in memory. Restarting it, or the machine, unpublishes them all.
-  Deploying desktop-server (`make install`) does not restart it.
+  Deploying desktop-server (`make install`) does not restart it. Only the reservations of
+  static environments are kept on disk.
 - A demo is tied to the listener it was published with. After the app restarts, even on the
   same port, its old link stops working: publish again for a new one.
 - An app in a Docker container published on `127.0.0.1` listens through root's
   `docker-proxy`, which the gateway refuses by default. To allow such a port, set
   `DEMO_ROOT_PORTS=<port>[,<port>…]` in a drop-in for the gateway's unit
   (`systemctl --user edit demo-gateway.service`).
-- Configure the app for its own address, `https://<id>.demo.<domain>`: its public base URL,
-  OAuth callbacks and allowed origins. Its cookies stay on that host: the gateway removes a
-  cookie's `Domain`, so a cookie meant for a wider domain becomes host-only.
+- Configure the app for its own address, `https://<id>.demo.<domain>` or
+  `https://<environment>.demo.<domain>`: its public base URL, OAuth callbacks and allowed
+  origins. Its cookies stay on that host: the gateway removes a cookie's `Domain`, so a cookie
+  meant for a wider domain becomes host-only.
 - Agents under one Unix account share its rights, including the gateway's control socket.
   Session ownership keeps sessions from unpublishing each other's demos by mistake; it is not a
   boundary between agents. Run only trusted agents under this account.

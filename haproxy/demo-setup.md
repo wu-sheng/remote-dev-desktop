@@ -84,6 +84,13 @@ This is deliberately separate from `make install`: deploying the desktop never r
 running demo, and a host that serves no demos never installs the gateway. Lingering
 (`loginctl enable-linger $USER`) starts it at boot like the other user services.
 
+Static environments (`demo_publish` with `environment`, served at
+`<environment>.demo.<domain>`; see the README's Published Sites) need nothing more here: the
+host allowlist, DNS name and certificate already admit any one label under `demo.<domain>`,
+and the gateway alone decides which labels it serves. It keeps their reservations in
+`~/.local/state/remote-dev-desktop/demo-gateway/environments/` (`--state-dir` moves it); a
+reinstall or restart keeps them.
+
 ## Building and installing the routing
 
 Build a candidate and a throwaway test instance exactly as for any other routing change (see

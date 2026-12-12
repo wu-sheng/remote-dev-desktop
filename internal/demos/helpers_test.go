@@ -25,22 +25,26 @@ type gwCall struct {
 	Method, Path, Session string
 	Header                http.Header
 	Body                  PublishRequest
+	Raw                   string // a POST's body as sent
 }
 
 // fakeGateway serves the gateway's control API on a Unix socket in a private directory, as
 // the real one does: GET /demos, POST /demos and DELETE /demos/{id}, which with X-Demo-Session
 // removes only that session's demos. Publishing is idempotent as the gateway's is: the same
 // name, session, root and port answer 200 with the demo already there; the same name, session
-// and root on another port, or a port already published, are a 409.
+// and root on another port, or a port already published, are a 409. A static environment is
+// reserved for the project that published it first; another project gets a 409, as does the
+// project while a demo of the environment is published.
 type fakeGateway struct {
 	t    *testing.T
 	sock string
 	site string
 
-	mu     sync.Mutex
-	demos  []Demo
-	calls  []gwCall
-	nextID int
+	mu       sync.Mutex
+	demos    []Demo
+	calls    []gwCall
+	nextID   int
+	reserved map[string]string // environment: project
 	// fail, when set, answers every call with this status and body.
 	failStatus int
 	failBody   string
@@ -62,7 +66,7 @@ func socketDir(t *testing.T) string {
 
 func newGateway(t *testing.T) *fakeGateway {
 	t.Helper()
-	g := &fakeGateway{t: t, sock: filepath.Join(socketDir(t), "demo.sock"), site: "https://remotedev.ws"}
+	g := &fakeGateway{t: t, sock: filepath.Join(socketDir(t), "demo.sock"), site: "https://remotedev.ws", reserved: map[string]string{}}
 	l, err := net.Listen("unix", g.sock)
 	must(t, err)
 	srv := &http.Server{Handler: http.HandlerFunc(g.serve)}
@@ -77,6 +81,7 @@ func (g *fakeGateway) serve(w http.ResponseWriter, r *http.Request) {
 	c := gwCall{Method: r.Method, Path: r.URL.Path, Session: r.Header.Get(SessionHeader), Header: r.Header.Clone()}
 	if r.Method == http.MethodPost {
 		b, _ := io.ReadAll(r.Body)
+		c.Raw = string(b)
 		_ = json.Unmarshal(b, &c.Body)
 	}
 	g.calls = append(g.calls, c)
@@ -107,11 +112,21 @@ func (g *fakeGateway) serve(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		if p.Environment != "" {
+			if proj, ok := g.reserved[p.Environment]; ok && proj != p.Project {
+				reply(409, map[string]string{"error": "environment " + p.Environment + " is reserved for another project on this machine"})
+				return
+			}
+		}
 		for _, d := range g.demos {
-			same := d.Name == p.Name && d.Session == p.Session && d.Root == p.Root
+			identical := d.Name == p.Name && d.Session == p.Session && d.Root == p.Root
+			same := d.Environment == p.Environment && (p.Environment != "" || identical)
 			switch {
-			case same && d.Port == p.Port:
+			case same && identical && d.Port == p.Port:
 				answer(200, d)
+				return
+			case same && p.Environment != "":
+				reply(409, map[string]string{"error": "environment " + p.Environment + " is served by demo " + d.ID})
 				return
 			case same:
 				reply(409, map[string]string{"error": "demo " + d.ID + " already publishes " + d.Name + " for this session and worktree"})
@@ -121,10 +136,13 @@ func (g *fakeGateway) serve(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		if p.Environment != "" {
+			g.reserved[p.Environment] = p.Project
+		}
 		g.nextID++
 		id := "d" + strings.Repeat("0", 14) + string(rune('a'+g.nextID))
 		d := Demo{ID: id, Name: p.Name, Port: p.Port, Session: p.Session, SessionName: p.SessionName, Root: p.Root,
-			Branch: p.Branch, URL: g.site + "/demo/" + p.Name + "/" + id, Status: "running"}
+			Branch: p.Branch, URL: g.site + "/demo/" + p.Name + "/" + id, Status: "running", Environment: p.Environment}
 		g.demos = append(g.demos, d)
 		answer(201, d)
 	case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/demos/"):

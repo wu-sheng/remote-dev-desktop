@@ -25,7 +25,7 @@ var errUnsafeRedirect = errors.New("the app redirected to a local address")
 func (g *Gateway) buildProxy(d *demo) {
 	target := net.JoinHostPort("127.0.0.1", strconv.Itoa(d.Port))
 	local := "http://" + target
-	origin := g.demoOrigin(d.ID)
+	origin := d.origin
 	dialer := &net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}
 	d.transport = &http.Transport{
 		Proxy: nil, // never the environment's proxy
