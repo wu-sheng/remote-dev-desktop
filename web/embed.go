@@ -42,11 +42,22 @@ var SendBarScript []byte
 // sendBarMark is where the desktop page takes SendBarScript.
 const sendBarMark = "/*desktop-sendbar.js*/"
 
+// DemosScript is the desktop page's Published Demos menu: the demos agents published, by
+// project, AoE session and worktree, with Unpublish. The page carries it inline too;
+// testdata/desktop-demos.test.js has its tests.
+//
+//go:embed desktop-demos.js
+var DemosScript []byte
+
+// demosMark is where the desktop page takes DemosScript.
+const demosMark = "/*desktop-demos.js*/"
+
 // Desktop is the desktop frame page with its menu and phone controls.
 var Desktop = []byte(strings.NewReplacer(
 	scriptMark, string(DesktopScript),
 	systemMark, string(SystemScript),
 	sendBarMark, string(SendBarScript),
+	demosMark, string(DemosScript),
 ).Replace(string(desktopPage)))
 
 // Login is the sign-in page HAProxy serves.

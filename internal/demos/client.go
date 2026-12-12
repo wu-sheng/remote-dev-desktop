@@ -1,0 +1,287 @@
+// Package demos is the desktop's Published Demos: web apps running on this machine's loopback
+// that agents published through the demo gateway, each at an https link of its own. Visitors
+// sign in to the desktop first; the app keeps its own login behind that.
+//
+// The gateway is a separate service. desktop-server and the agents' MCP tools reach it only
+// through its private control socket ($XDG_RUNTIME_DIR/remote-dev-desktop/demo.sock), with the
+// calls of client.go. The desktop's Published Demos menu lists the demos and unpublishes them
+// (module.go); agents publish, list and unpublish their own session's demos (tools.go). Nothing
+// is published from the browser.
+package demos
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+)
+
+// Demo is a published demo as the gateway reports it.
+type Demo struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Port        int    `json:"port"`
+	Session     string `json:"session"`
+	SessionName string `json:"session_name"`
+	Root        string `json:"root"`
+	Branch      string `json:"branch"`
+	URL         string `json:"url"`
+	Status      string `json:"status"` // "running" or "offline"
+}
+
+// PublishRequest is what publishing a demo sends the gateway.
+type PublishRequest struct {
+	Name        string `json:"name"`
+	Port        int    `json:"port"`
+	Session     string `json:"session"`
+	SessionName string `json:"session_name"`
+	Root        string `json:"root"`
+	Branch      string `json:"branch"`
+}
+
+var (
+	// ErrOffline is returned when the gateway's socket is missing or nothing listens on it.
+	ErrOffline = errors.New("the demo gateway is not running")
+	// ErrNotFound is returned when the gateway has no demo with the id.
+	ErrNotFound = errors.New("no such published demo")
+)
+
+// GatewayError is a call the gateway answered with an error.
+type GatewayError struct {
+	Status  int
+	Message string // the gateway's own words, sanitized and bounded
+}
+
+func (e *GatewayError) Error() string {
+	if e.Message == "" {
+		return fmt.Sprintf("the demo gateway answered HTTP %d", e.Status)
+	}
+	return fmt.Sprintf("the demo gateway answered HTTP %d: %s", e.Status, e.Message)
+}
+
+const (
+	maxBody     = 1 << 20 // a gateway response
+	maxDemos    = 500     // demos read from one list
+	maxMessage  = 300     // characters of a gateway error kept
+	callTimeout = 15 * time.Second
+	// SessionHeader names the AoE session an agent's call is made for; the gateway lets a
+	// session unpublish only its own demos. The desktop, whose owner may unpublish any demo,
+	// leaves it out.
+	SessionHeader = "X-Demo-Session"
+)
+
+// idPattern is a demo id: an opaque DNS label.
+var idPattern = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
+
+// namePattern is a demo name: a slug of lowercase letters, digits and hyphens, at most 63.
+var namePattern = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
+
+func validID(id string) bool { return idPattern.MatchString(id) }
+
+// DefaultSocket is the gateway's control socket: $XDG_RUNTIME_DIR/remote-dev-desktop/demo.sock,
+// or under /run/user/<uid> when the variable is not set (some agents start MCP servers with a
+// trimmed environment).
+func DefaultSocket() string {
+	dir := os.Getenv("XDG_RUNTIME_DIR")
+	if dir == "" || !filepath.IsAbs(dir) {
+		dir = filepath.Join("/run/user", strconv.Itoa(os.Getuid()))
+	}
+	return filepath.Join(dir, "remote-dev-desktop", "demo.sock")
+}
+
+// Client calls the gateway's control API over its Unix socket.
+type Client struct {
+	socket string
+	http   *http.Client
+}
+
+// NewClient returns a client of the gateway listening on socket.
+func NewClient(socket string) *Client {
+	c := &Client{socket: socket}
+	c.http = &http.Client{
+		Transport: &http.Transport{
+			Proxy: nil,
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				var d net.Dialer
+				return d.DialContext(ctx, "unix", c.socket)
+			},
+			DisableKeepAlives:      true,
+			ResponseHeaderTimeout:  callTimeout,
+			MaxResponseHeaderBytes: 64 << 10,
+		},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	return c
+}
+
+// Socket is the control socket's path.
+func (c *Client) Socket() string { return c.socket }
+
+// List returns every published demo.
+func (c *Client) List(ctx context.Context) ([]Demo, error) {
+	status, body, err := c.do(ctx, http.MethodGet, "/demos", nil, "")
+	if err != nil {
+		return nil, err
+	}
+	if status != http.StatusOK {
+		return nil, gatewayError(status, body)
+	}
+	var v struct {
+		Demos []Demo `json:"demos"`
+	}
+	if err := json.Unmarshal(body, &v); err != nil {
+		return nil, errors.New("the demo gateway answered with something other than a demo list")
+	}
+	if len(v.Demos) > maxDemos {
+		v.Demos = v.Demos[:maxDemos]
+	}
+	return v.Demos, nil
+}
+
+// Publish publishes a demo and returns it as the gateway made it.
+func (c *Client) Publish(ctx context.Context, p PublishRequest) (Demo, error) {
+	status, body, err := c.do(ctx, http.MethodPost, "/demos", p, "")
+	if err != nil {
+		return Demo{}, err
+	}
+	if status != http.StatusOK && status != http.StatusCreated {
+		return Demo{}, gatewayError(status, body)
+	}
+	var d Demo
+	if err := json.Unmarshal(body, &d); err != nil || !validID(d.ID) {
+		return Demo{}, errors.New("the demo gateway answered with something other than a demo")
+	}
+	return d, nil
+}
+
+// Unpublish ends a demo's public access. session names the AoE session an agent unpublishes
+// for; the desktop passes "".
+func (c *Client) Unpublish(ctx context.Context, id, session string) error {
+	if !validID(id) {
+		return ErrNotFound
+	}
+	status, body, err := c.do(ctx, http.MethodDelete, "/demos/"+id, nil, session)
+	if err != nil {
+		return err
+	}
+	switch status {
+	case http.StatusNoContent, http.StatusOK:
+		return nil
+	case http.StatusNotFound:
+		return ErrNotFound
+	}
+	return gatewayError(status, body)
+}
+
+func (c *Client) do(ctx context.Context, method, path string, body any, session string) (int, []byte, error) {
+	if err := checkSocket(c.socket); err != nil {
+		return 0, nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
+	var rd io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			return 0, nil, err
+		}
+		rd = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, "http://demo-gateway"+path, rd)
+	if err != nil {
+		return 0, nil, err
+	}
+	req.Header.Set("Accept", "application/json")
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if session != "" {
+		req.Header.Set(SessionHeader, session)
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		switch {
+		case isOffline(err):
+			return 0, nil, ErrOffline
+		case errors.Is(err, context.DeadlineExceeded):
+			return 0, nil, errors.New("the demo gateway did not answer in time")
+		}
+		return 0, nil, errors.New("the demo gateway could not be reached")
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
+	if err != nil {
+		return 0, nil, errors.New("the demo gateway's answer could not be read")
+	}
+	if len(b) > maxBody {
+		return 0, nil, errors.New("the demo gateway's answer is too large")
+	}
+	return resp.StatusCode, b, nil
+}
+
+// gatewayError keeps what the gateway said went wrong: its {"error": …} or its text, without
+// control characters and bounded.
+func gatewayError(status int, body []byte) error {
+	var v struct {
+		Error   string `json:"error"`
+		Message string `json:"message"`
+	}
+	msg := strings.TrimSpace(string(body))
+	if json.Unmarshal(body, &v) == nil {
+		msg = v.Error
+		if msg == "" {
+			msg = v.Message
+		}
+	}
+	if status == http.StatusNotFound && msg == "" {
+		return ErrNotFound
+	}
+	return &GatewayError{Status: status, Message: clean(msg)}
+}
+
+// clean makes text from the gateway safe to show: one line, printable, bounded.
+func clean(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || r == unicode.ReplacementChar {
+			return ' '
+		}
+		return r
+	}, s)
+	s = strings.Join(strings.Fields(s), " ")
+	if r := []rune(s); len(r) > maxMessage {
+		s = string(r[:maxMessage-1]) + "…"
+	}
+	return s
+}
+
+// launchURL checks a demo's link: https, no credentials, query or fragment, and the path
+// /demo/<name>/<id> (with a trailing slash or not) under site's path. With a site, the host
+// must be the site's too.
+func launchURL(raw, site, name, id string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" {
+		return false
+	}
+	prefix := ""
+	if site != "" {
+		s, err := url.Parse(site)
+		if err != nil || !strings.EqualFold(s.Host, u.Host) {
+			return false
+		}
+		prefix = strings.TrimRight(s.Path, "/")
+	}
+	want := prefix + "/demo/" + name + "/" + id
+	return u.Path == want || u.Path == want+"/"
+}

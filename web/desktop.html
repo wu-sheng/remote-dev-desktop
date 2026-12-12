@@ -196,10 +196,64 @@ a.sname:hover{color:var(--accent)}
 .systable .pname small{color:var(--muted);font-size:11px;overflow-wrap:anywhere}
 .vh{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 @media (max-width:700px){.sysplot{height:100px}.syshdr .btn,.systools .btn{height:34px}.sysinfo{order:1;flex-basis:100%}}
+/* Published Demos: under its button like File Workspaces (the script places it, see placeMenu),
+   up to 640 px wide; each project, its AoE sessions, their worktrees and the demos run from them. */
+#demopanel{position:fixed;z-index:3;top:calc(50px + env(safe-area-inset-top));left:max(8px,env(safe-area-inset-left));width:min(640px,calc(100vw - 16px));max-height:calc(100dvh - 64px - env(safe-area-inset-top));overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;background:var(--panel);border:1px solid #262c37;border-radius:12px;box-shadow:0 24px 60px rgba(0,0,0,.5);display:none}
+#demopanel.open{display:block}
+#demopanel:focus{outline:none}
+#demopanel [hidden]{display:none!important}
+#demopanel .btn:disabled{opacity:.6;cursor:default}
+.dhdr{position:sticky;top:0;z-index:1;display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;padding:10px 14px;border-bottom:1px solid #1b2029;background:var(--panel)}
+.dhdr h2{margin:0;font-size:14px;font-weight:650}
+.dcount{color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
+.dhbtns{order:1;flex:none;display:flex;gap:6px;margin-left:auto}
+/* what just happened ("… is unpublished"), on its own line; kept for screen readers while empty */
+.dstatus{order:3;flex-basis:100%;color:var(--muted);font-size:12px}
+.dstatus:empty{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.dhdr .btn{height:26px}
+.dnote{margin:0;padding:8px 16px;color:var(--muted);font-size:12px;border-bottom:1px solid #1b2029}
+.dstate{padding:18px 16px}
+.dmsg{margin:0;font-weight:600}
+.dstate.bad .dmsg{color:var(--bad)}
+.dsub{margin:4px 0 0;color:var(--muted);font-size:12px}
+.dstate .btn{margin-top:10px}
+.dproj{padding:8px 0 10px;border-bottom:1px solid #1b2029}
+.dproj:last-child{border-bottom:0}
+.dproj h3{margin:0;padding:2px 16px 2px;font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);overflow-wrap:anywhere}
+.dsess h4{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px;margin:0;padding:6px 16px 2px;font-size:12.5px;font-weight:600;overflow-wrap:anywhere}
+.dsess h4 small{color:var(--muted);font-weight:400;font-size:11.5px}
+.dtag{font-size:10.5px;font-weight:500;color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:0 6px;white-space:nowrap}
+.dwt{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:10px;align-items:start;padding:6px 16px 2px 22px;font-size:12.5px;line-height:1.35}
+.dwt .ricon{margin-top:1px}
+.dwt .cname{font-weight:600;overflow-wrap:anywhere}
+.dwt .br{color:var(--ok);font-size:11.5px;overflow-wrap:anywhere}
+.dwt .cpath{color:var(--muted);font:11.5px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;overflow-wrap:anywhere}
+.demo{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 12px;align-items:center;margin:4px 14px 4px 46px;padding:8px 10px;border:1px solid #1f2530;border-radius:9px;background:#0e1118}
+.dinfo{display:flex;flex-direction:column;gap:2px;min-width:0}
+.dlink{color:var(--text);font-weight:600;text-decoration:none;overflow-wrap:anywhere}
+.dlink:hover{color:var(--accent)}
+.dlink:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:3px}
+.dext{margin-left:5px;color:var(--muted);font-weight:400}
+.dnolink{font-size:11.5px;color:var(--muted)}
+.dmeta{display:flex;flex-wrap:wrap;align-items:center;gap:2px 12px;margin-top:2px;font-size:11.5px;color:var(--muted)}
+.dstat{display:inline-flex;align-items:center;gap:5px;color:#c9cdd6}
+.dstat i{width:7px;height:7px;border-radius:50%;background:var(--muted)}
+.dstat.run i{background:var(--ok)}.dstat.off i{background:var(--bad)}.dstat.off{color:var(--bad)}
+.btn.danger:hover{border-color:rgba(240,122,128,.55);color:#ffb1b5}
+.btn.danger.solid{border-color:rgba(240,122,128,.55);background:rgba(240,122,128,.12);color:#ffb1b5}
+.dconfirm{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding-top:8px;border-top:1px dashed #232934}
+.dq{flex:1 1 240px;margin:0;font-size:12px;color:#c9cdd6}
+.dqbtns{display:flex;gap:6px}
+.derr{grid-column:1/-1;margin:0;font-size:12px;color:var(--bad);overflow-wrap:anywhere}
+@media (max-width:700px){.dhdr .btn,.demo .btn{height:34px}}
+/* phones: the counts go under the title, so Refresh and Close stay together on the right */
+@media (max-width:520px){.dcount{order:2;flex-basis:100%}.demo{margin-left:22px}}
 @media (max-width:1600px){.tag{display:none}}
 @media (max-width:1250px){.host span{display:none}}
-@media (max-width:1100px){.upd{display:none}}
+@media (max-width:1100px){.upd{display:none}#demoBtn .label-wide{display:none}#demoBtn .label-short{display:inline}}
 @media (max-width:900px){.brand .full,.btn .label-wide{display:none}.brand .short,.btn .label-short{display:inline}.usage{flex:none}.viewer{width:100%;border-left:0}}
+/* With every tool in the bar (701–900 px), Log out is an icon, as Full screen is, so the name keeps its room. */
+@media (min-width:701px) and (max-width:900px){.btn.logout span{display:none}}
 #features{display:flex;align-items:center;gap:10px}
 #menuToggle{display:none}
 .csec summary{cursor:pointer;padding:6px 16px;color:var(--text);font-weight:600}
@@ -215,6 +269,7 @@ a.sname:hover{color:var(--accent)}
  #features{display:none;position:absolute;top:100%;right:12px;padding:6px;background:var(--panel);border:1px solid var(--line);border-radius:8px;min-width:180px;align-items:stretch;box-shadow:0 8px 24px #0008}
  #features.open{display:flex;flex-direction:column;gap:4px}
  #features button{justify-content:flex-start;min-height:40px}
+ #features .btn .label-wide{display:inline}#features .btn .label-short{display:none}
  .vbar{height:46px}.vbar .btn{height:34px}
 }
 @media (max-width:520px){.host,#unframe,.btn.logout span{display:none}header{gap:8px}}
@@ -251,6 +306,7 @@ html.desk-kb .sendbar{padding-bottom:6px}
     <button class="usage" id="usage" type="button" title="Agent usage" aria-expanded="false" aria-controls="panel"><span class="pill all"><span class="lbl">Usage</span></span></button>
     <button class="btn dropdown" id="codeBtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="codepanel">File Workspaces<svg class="chev" width="10" height="10" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
     <button class="btn dropdown" id="sysBtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="syspanel" title="This machine's CPU, memory, disks and network">System<svg class="chev" width="10" height="10" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    <button class="btn dropdown" id="demoBtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="demopanel" title="Web apps the agents published, each at a link of its own"><span class="label-wide">Published Demos</span><span class="label-short">Demos</span><svg class="chev" width="10" height="10" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
   </nav>
   <span class="upd" id="upd"></span>
   <div class="host" id="host" title="Connection"><i></i><span id="hostname"></span></div>
@@ -266,6 +322,7 @@ html.desk-kb .sendbar{padding-bottom:6px}
 <div id="panel" role="dialog" aria-label="Agent usage"></div>
 <div id="codepanel" role="dialog" aria-label="File Workspaces" tabindex="-1"></div>
 <div id="syspanel" role="dialog" aria-labelledby="sysTitle" tabindex="-1"></div>
+<div id="demopanel" role="dialog" aria-labelledby="demoTitle" tabindex="-1"></div>
 <div id="safeArea" aria-hidden="true"></div>
 <div id="stage">
   <iframe id="app" title="Agent of Empires dashboard" allow="clipboard-read; clipboard-write; fullscreen; microphone"></iframe>
@@ -290,6 +347,7 @@ html.desk-kb .sendbar{padding-bottom:6px}
 </div>
 <script>/*desktop-workspaces.js*/</script>
 <script>/*desktop-system.js*/</script>
+<script>/*desktop-demos.js*/</script>
 <script>/*desktop-sendbar.js*/</script>
 <script>
 (function () {
@@ -664,7 +722,7 @@ html.desk-kb .sendbar{padding-bottom:6px}
   usageBtn.addEventListener("click", function (e) {
     e.stopPropagation();
     var open = !panel.classList.contains("open");
-    closeMenu(); closeCode(); closeSystem();
+    closeMenu(); closeCode(); closeSystem(); closeDemos();
     panel.classList.toggle("open", open);
     usageBtn.setAttribute("aria-expanded", String(open));
     if (open) { renderPanel(); if (Date.now() - loadedAt > 30000) load(); }
@@ -676,7 +734,7 @@ html.desk-kb .sendbar{padding-bottom:6px}
   }
   menuToggle.addEventListener("click", function (e) {
     e.stopPropagation();
-    closePanel(); closeCode(); closeSystem();
+    closePanel(); closeCode(); closeSystem(); closeDemos();
     menuToggle.setAttribute("aria-expanded", String(features.classList.toggle("open")));
   });
   function closePanel() { panel.classList.remove("open"); usageBtn.setAttribute("aria-expanded", "false"); }
@@ -685,13 +743,14 @@ html.desk-kb .sendbar{padding-bottom:6px}
     if (!panel.contains(e.target)) closePanel();
     if (!codePanel.contains(e.target)) closeCode();
     if (!sysPanel.contains(e.target)) closeSystem();
+    if (!demoPanel.contains(e.target)) closeDemos();
   });
   // Escape closes the open menus; with none open, the code panel (which listens on the window).
   document.addEventListener("keydown", function (e) {
     if (e.key !== "Escape") return;
     var any = panel.classList.contains("open") || codePanel.classList.contains("open") || features.classList.contains("open") ||
-      sysPanel.classList.contains("open");
-    closePanel(); closeCode(true); closeMenu(); closeSystem(true);
+      sysPanel.classList.contains("open") || demoPanel.classList.contains("open");
+    closePanel(); closeCode(true); closeMenu(); closeSystem(true); closeDemos(true);
     if (any) e.preventDefault();
   });
   // Clicks inside the dashboard do not reach this document; close the panels on focus loss too.
@@ -700,6 +759,8 @@ html.desk-kb .sendbar{padding-bottom:6px}
     // System stays open when the window loses the focus to another app or tab (it pauses while
     // the page is hidden); a click in the dashboard, which moves the focus into it, closes it.
     setTimeout(function () { if (document.activeElement === frame) closeSystem(); }, 0);
+    // So does Published Demos, whose links open in a new tab.
+    setTimeout(function () { if (document.activeElement === frame) closeDemos(); }, 0);
   });
 
   // ---- code view (desktop platform: GET /desk-api/code-view/sessions/{id}) -------------
@@ -719,7 +780,7 @@ html.desk-kb .sendbar{padding-bottom:6px}
     link: document.getElementById("viewerOpen"), closeBtn: document.getElementById("viewerClose")
   });
   function showCode(href, from) {
-    closePanel(); closeCode(); closeMenu(); closeSystem();
+    closePanel(); closeCode(); closeMenu(); closeSystem(); closeDemos();
     viewer.open(href, from);
     sendBar.sync();
   }
@@ -798,17 +859,21 @@ html.desk-kb .sendbar{padding-bottom:6px}
   }
   function placeCode() {
     if (!codePanel.classList.contains("open")) return;
+    placeUnder(codePanel, menuAnchor(), 880);
+  }
+  // Places a dropdown panel under its control, as wide as maxWidth or the window allows.
+  function placeUnder(box, anchor, maxWidth) {
     var vv = window.visualViewport, height = innerHeight;
     if (vv && vv.height > 0 && vv.height < height) height = vv.height; // an on-screen keyboard
-    var p = W.placeMenu(menuAnchor().getBoundingClientRect(),
-      { width: document.documentElement.clientWidth, height: height, insets: insets() }, { maxWidth: 880 });
-    codePanel.style.left = p.left + "px";
-    codePanel.style.top = p.top + "px";
-    codePanel.style.width = p.width + "px";
-    codePanel.style.maxHeight = p.maxHeight + "px";
+    var p = W.placeMenu(anchor.getBoundingClientRect(),
+      { width: document.documentElement.clientWidth, height: height, insets: insets() }, { maxWidth: maxWidth });
+    box.style.left = p.left + "px";
+    box.style.top = p.top + "px";
+    box.style.width = p.width + "px";
+    box.style.maxHeight = p.maxHeight + "px";
   }
   var placing = 0;
-  function placeSoon() { if (!placing) placing = requestAnimationFrame(function () { placing = 0; placeCode(); }); }
+  function placeSoon() { if (!placing) placing = requestAnimationFrame(function () { placing = 0; placeCode(); placeDemos(); }); }
   addEventListener("resize", placeSoon);
   addEventListener("orientationchange", placeSoon);
   if (window.visualViewport) visualViewport.addEventListener("resize", placeSoon);
@@ -820,7 +885,7 @@ html.desk-kb .sendbar{padding-bottom:6px}
   codeBtn.addEventListener("click", function (e) {
     e.stopPropagation();
     var open = !codePanel.classList.contains("open");
-    closeMenu(); closePanel(); closeSystem();
+    closeMenu(); closePanel(); closeSystem(); closeDemos();
     codePanel.classList.toggle("open", open);
     codeBtn.setAttribute("aria-expanded", String(open));
     if (open) {
@@ -857,7 +922,7 @@ html.desk-kb .sendbar{padding-bottom:6px}
   sysBtn.addEventListener("click", function (e) {
     e.stopPropagation();
     var open = !sysPanel.classList.contains("open");
-    closeMenu(); closePanel(); closeCode();
+    closeMenu(); closePanel(); closeCode(); closeDemos();
     if (!open) { closeSystem(); return; }
     sysPanel.classList.add("open");
     sysBtn.setAttribute("aria-expanded", "true");
@@ -876,6 +941,39 @@ html.desk-kb .sendbar{padding-bottom:6px}
   }
   // A hidden page (another tab, a locked phone) reads nothing; shown again, it reads at once.
   document.addEventListener("visibilitychange", function () { system.visibility(); });
+
+  // ---- Published Demos (desktop platform: GET /desk-api/demos, DELETE /desk-api/demos/{id}) ---
+  // The web apps agents published with their demo_publish tool, by project, AoE session and
+  // worktree, read each time the menu opens. A demo's link opens in a new tab at its own
+  // address. Unpublishing asks first, and only ends public access: the app keeps running.
+  var demoBtn = document.getElementById("demoBtn"), demoPanel = document.getElementById("demopanel");
+  var demos = window.DeskDemos.createDemoPanel({
+    doc: document, container: demoPanel, fetch: function (url, init) { return fetch(url, init); },
+    signedOut: signedOut, rootIcon: W.rootIcon, onClose: function () { closeDemos(true); }
+  });
+  // It opens under its button, or on phones, where the button is in the Menu dropdown, under
+  // the Menu button, and follows it as File Workspaces does.
+  function demoAnchor() { return shown(demoBtn) ? demoBtn : menuToggle; }
+  function placeDemos() { if (demoPanel.classList.contains("open")) placeUnder(demoPanel, demoAnchor(), 640); }
+  demoBtn.addEventListener("click", function (e) {
+    e.stopPropagation();
+    var open = !demoPanel.classList.contains("open");
+    closeMenu(); closePanel(); closeCode(); closeSystem();
+    if (!open) { closeDemos(); return; }
+    demoPanel.classList.add("open");
+    demoBtn.setAttribute("aria-expanded", "true");
+    placeDemos();
+    demos.open();
+    // Opened from the keyboard, or on phones, the focus goes into the menu.
+    if (e.detail === 0 || !shown(demoBtn)) demoPanel.focus({ preventScroll: true });
+  });
+  // Closes Published Demos; with back, the focus goes back to its control when it was inside.
+  function closeDemos(back) {
+    var open = demoPanel.classList.contains("open"), inside = demoPanel.contains(document.activeElement);
+    if (open) demos.close();
+    demoPanel.classList.remove("open"); demoBtn.setAttribute("aria-expanded", "false");
+    if (open && back && inside) demoAnchor().focus();
+  }
 
   // ---- the phone Send message bar (desktop-sendbar.js) -------------------------------
   // On phones, a large button under the dashboard presses its composer's own Send message (or,

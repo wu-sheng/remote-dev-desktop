@@ -14,6 +14,8 @@ import (
 type aoeSession struct {
 	ID        string
 	Title     string
+	Group     string   // group_path: AoE's group, "" when ungrouped
+	Archived  bool     // archived in AoE (still listed: the code view shows its code)
 	Path      string   // project_path: where the session's agent works
 	Worktrees []string // physical checkouts, in AoE workspace order
 }
@@ -120,6 +122,8 @@ func readAOEFile(path string) (map[string]aoeSession, error) {
 		ID          string `json:"id"`
 		Title       string `json:"title"`
 		ProjectPath string `json:"project_path"`
+		GroupPath   string `json:"group_path"`
+		ArchivedAt  string `json:"archived_at"`
 		TrashedAt   string `json:"trashed_at"`
 		Workspace   struct {
 			Repos []struct {
@@ -135,7 +139,7 @@ func readAOEFile(path string) (map[string]aoeSession, error) {
 		if r.ID == "" || r.TrashedAt != "" {
 			continue
 		}
-		s := aoeSession{ID: r.ID, Title: r.Title, Path: r.ProjectPath}
+		s := aoeSession{ID: r.ID, Title: r.Title, Group: r.GroupPath, Archived: r.ArchivedAt != "", Path: r.ProjectPath}
 		for _, repo := range r.Workspace.Repos {
 			if filepath.IsAbs(repo.WorktreePath) {
 				s.Worktrees = append(s.Worktrees, repo.WorktreePath)
