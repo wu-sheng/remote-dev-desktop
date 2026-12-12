@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build the HAProxy configs for the login page, the desktop frame, the code view and the platform.
 
-Usage: sudo cat /etc/haproxy/haproxy.cfg | python3 -I build-configs.py <out-dir> <test-password-hash>
+Usage: sudo cat /etc/haproxy/haproxy.cfg | python3 -I build-configs.py <out-dir> <test-password-hash> [--demos]
 
 Reads the live config on stdin and writes to <out-dir> (created private, files mode 600:
 they hold the password hash and session secrets):
@@ -15,6 +15,22 @@ they hold the password hash and session secrets):
                          accepts the test port; it proxies to the same aoe and
                          desktop-server as the live config
 
+--demos is an opt-in that adds routing for the demo gateway (a separate service on
+127.0.0.1:8091, see haproxy/demo-setup.md). Without it the output is exactly what it was.
+With it, on top of everything above:
+  * the frontend bind also serves the demos wildcard certificate /etc/haproxy/aoe/demos.pem,
+    and the host allowlist admits one DNS label under demo.<domain> (<label>.demo.<domain>);
+  * a demo host (<label>.demo.<domain>) sends every request to the gateway, which runs the
+    demo app's own auth; the desktop's login, session cookie, token and verification header
+    never reach it, and it never falls back to the dashboard;
+  * on the main site the existing sign-in runs first for /demo and /demo/..., then the
+    authenticated request goes to the gateway with X-Desktop-Verified: 1 (set only here,
+    after any inbound copy is stripped) and without the AoE token or desktop cookies;
+  * a credentialed cross-origin request a demo page aims at the main site (fetch or
+    WebSocket) is denied, so a demo subdomain cannot ride the desktop session.
+The demo rules are idempotent too, and the test instance carries them with its host rewrite
+scoped to the main host so demo routing still resolves.
+
 Both results are checked rule by rule before anything is written; the script stops with
 an error rather than emit a config whose routing or headers are not the intended ones.
 """
@@ -26,12 +42,24 @@ import shlex
 import sys
 
 os.umask(0o077)
-out = pathlib.Path(sys.argv[1])
+argv = sys.argv[1:]
+demos = False
+positional = []
+for arg in argv:
+    if arg == "--demos":
+        demos = True
+    elif arg.startswith("--"):
+        sys.exit(f"build-configs: unknown option {arg}")
+    else:
+        positional.append(arg)
+if len(positional) != 2:
+    sys.exit("usage: build-configs.py <out-dir> <test-password-hash> [--demos]")
+out = pathlib.Path(positional[0])
 if out.is_symlink():
     sys.exit(f"build-configs: {out} is a symlink; give a real directory")
 out.mkdir(mode=0o700, parents=True, exist_ok=True)
 out.chmod(0o700)  # an existing directory keeps its own mode otherwise
-test_hash = sys.argv[2]
+test_hash = positional[1]
 here = pathlib.Path(__file__).resolve().parent
 s = sys.stdin.read()
 
@@ -77,6 +105,146 @@ def write_private(path, text):
         f.write(text)
 
 
+def main_domain(text):
+    """The site's domain: the first real name in the frontend's host allowlist."""
+    allow = re.search(r"(?m)^    http-request deny unless \{ hdr\(host\) -i ([^}]*)\}", text)
+    check(allow, "host allowlist not found")
+    domain = next((h for h in allow.group(1).split() if ":" not in h and not re.fullmatch(r"[0-9.]+", h)), None)
+    check(domain, "no domain name in the host allowlist")
+    return domain
+
+
+# A desktop logout clears this site's cookies in browsers that honour Clear-Site-Data; the
+# site covers its demo subdomains, so their cookies go too. The value is a quoted string per
+# the spec, so the header reads: Clear-Site-Data: "cookies".
+CLEAR_SITE_DATA = 'hdr Clear-Site-Data "\\"cookies\\""'
+
+# Frontend rules that stay on every host, demo hosts included: the host allowlist (it admits
+# demo hosts with "|| demo_host" instead of being scoped off), the source tracking the rate
+# limiter needs, the forwarded-for/proto headers the gateway also wants, and the response token
+# scrub. Every other http-request/http-response rule in the frontend is desktop-specific and is
+# scoped to the main host, so no sign-in, basic-auth check, rate-limit counter, login/logout
+# page, cookie issuing or token injection ever runs for a demo host.
+DEMO_SAFE_RULES = (
+    "http-request deny unless { hdr(host)",
+    "http-request track-sc0",
+    "http-request set-header X-Forwarded-For",
+    "http-request set-header X-Forwarded-Proto",
+    "http-response del-header X-Aoe-Token",
+)
+
+
+def frontend_region(text):
+    """The span [start, end) of the frontend section, so only its rules are rewritten."""
+    m = re.search(r"(?m)^frontend\s+\S+.*$", text)
+    check(m, "frontend section not found")
+    rest = text[m.end():]
+    nxt = re.search(r"(?m)^(?:frontend|backend|listen|defaults|global|userlist|peers|"
+                    r"resolvers|mailers|cache|ring|program|http-errors|fcgi-app)\b", rest)
+    return m.start(), (m.end() + nxt.start() if nxt else len(text))
+
+
+def scope_to_main_host(block):
+    """Scope every desktop http-request/http-response rule in the frontend block to the main
+    host, anding the guard onto an existing condition or adding an 'if' when the rule has none.
+    Request rules get '!demo_host'; response rules get '!{ var(txn.on_demo) -m bool }', because
+    the host header is a request sample that a response rule cannot read (and HAProxy would warn
+    that a host ACL never matches there). Safe rules and already-scoped ones are left. No rule
+    shapes are assumed, so this covers the real frontend's basic-auth check, rate-limit counters,
+    login/session/logout pages, the next redirect, authorization deletion, token injection and
+    cookie issuing alike."""
+    out = []
+    for line in block.split("\n"):
+        s = line.strip()
+        indent = line[:len(line) - len(line.lstrip())]
+        has_cond = " if " in s or " unless " in s
+        if s.startswith("http-request ") and not s.startswith(DEMO_SAFE_RULES) and "!demo_host" not in s:
+            line = indent + s + (" !demo_host" if has_cond else " if !demo_host")
+        elif s.startswith("http-response ") and not s.startswith(DEMO_SAFE_RULES) and "txn.on_demo" not in s:
+            guard = "!{ var(txn.on_demo) -m bool }"
+            line = indent + s + ((" " + guard) if has_cond else (" if " + guard))
+        out.append(line)
+    return "\n".join(out)
+
+
+def add_demos(text):
+    """Add the demo gateway routing (opt-in). Idempotent: once the gateway backend is present
+    the whole block is left as it is. The main site keeps every existing rule; demo hosts and
+    the main-site /demo path reach the gateway, and the desktop's credentials never leak to it."""
+    if "\nbackend demo_gateway\n" in text:
+        return text
+    domain = main_domain(text)
+    dom_re = ("demo." + domain).replace(".", r"\.")          # one DNS label under demo.<domain>
+    label = r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?"
+    host_pat = f"^{label}\\.{dom_re}(:[0-9]+)?$"
+    origin_pat = f"^https://{label}\\.{dom_re}(:[0-9]+)?$"
+
+    # 1. The demos wildcard certificate, served by SNI alongside the site certificate.
+    text, n = re.subn(r"(?m)^(    bind\s+\S+\s+ssl\s+crt\s+\S+)(.*)$",
+                      lambda m: m.group(0) if "/etc/haproxy/aoe/demos.pem" in m.group(0)
+                      else m.group(1) + " crt /etc/haproxy/aoe/demos.pem" + m.group(2), text, count=1)
+    check(n == 1, "frontend bind line not found")
+
+    # 2. Demo ACLs (defined before the allowlist deny that references demo_host), and the host
+    #    allowlist widened to admit the demo hosts (its "|| demo_host" is an OR: allow when the
+    #    host is in the list or is a demo host).
+    allow = re.search(r"(?m)^    http-request deny unless \{ hdr\(host\) -i [^}]*\}.*$", text)
+    check(allow, "host allowlist not found")
+    deny_line = allow.group(0)
+    new_deny = deny_line if "|| demo_host" in deny_line else deny_line + " || demo_host"
+    text = text.replace(deny_line + "\n",
+                        f"    acl demo_host hdr(host) -m reg -i {host_pat}\n"
+                        f"    acl demo_origin req.hdr(origin) -m reg -i {origin_pat}\n"
+                        "    acl demo_path path /demo\n"
+                        "    acl demo_path path_beg /demo/\n"
+                        f"{new_deny}\n", 1)
+
+    # 3. Scope every desktop rule in the frontend to the main host.
+    start, end = frontend_region(text)
+    text = text[:start] + scope_to_main_host(text[start:end]) + text[end:]
+
+    # 4. Right after the allowlist: drop any inbound verification header (so only the proxy can
+    #    set it below), record a demo host in a variable the response rules can read, and deny a
+    #    demo page's credentialed cross-origin request to the main site (fetch or WebSocket both
+    #    carry Origin), so a demo subdomain cannot ride the desktop session.
+    text = text.replace(new_deny + "\n",
+                        new_deny + "\n"
+                        "    http-request del-header X-Desktop-Verified\n"
+                        "    http-request set-var(txn.on_demo) int(1) if demo_host\n"
+                        "    http-request deny if !demo_host demo_origin\n", 1)
+
+    # 5. A desktop logout also tells the browser to clear this site's cookies, which covers the
+    #    demo subdomains; the rule's existing cookie removal is kept. Only when a logout exists.
+    logout = re.search(r'(?m)^(    http-request return status 302 .*?)( if \{ path /logout \}.*)$', text)
+    if logout:
+        text = text.replace(logout.group(0), logout.group(1) + f" {CLEAR_SITE_DATA}" + logout.group(2), 1)
+
+    # 6. The main-site /demo path: vouch for the signed-in user with a header only the proxy
+    #    sets, and drop the AoE token and the desktop cookies before the gateway sees them.
+    bearer = re.search(r'(?m)^    http-request set-header Authorization .* !demo_host$', text)
+    check(bearer, "token-injection rule not found after scoping")
+    text = text.replace(bearer.group(0) + "\n", bearer.group(0) + "\n"
+                        "    http-request del-header Authorization if !demo_host demo_path\n"
+                        "    http-request del-header Cookie if !demo_host demo_path\n"
+                        "    http-request set-header X-Desktop-Verified 1 if !demo_host demo_path\n", 1)
+
+    # 7. Route demo hosts and the main-site /demo path to the gateway, before the desktop and the
+    #    dashboard; a demo host never reaches default_backend, so it never falls back to the dashboard.
+    text = once(text, "    use_backend desk_platform if desk_path\n",
+                "    use_backend demo_gateway if demo_host\n"
+                "    use_backend demo_gateway if !demo_host demo_path\n"
+                "    use_backend desk_platform if desk_path\n")
+
+    # 8. The gateway keeps the demo app's own Host, Authorization, cookies, Set-Cookie and
+    #    WWW-Authenticate: no header rewrites here, only the health check. WebSockets tunnel.
+    return text.rstrip("\n") + (
+        "\n\nbackend demo_gateway\n"
+        "    timeout server 2m\n"
+        "    timeout tunnel 1h\n"
+        "    option httpchk GET /healthz\n"
+        "    server local 127.0.0.1:8091 check inter 5s\n")
+
+
 # A browser that opens the site's root at the top level gets the desktop. Not the dashboard in
 # the desktop's frame (Sec-Fetch-Dest: iframe), not "/?…" (the desktop's "Full screen" asks for
 # "/?plain"), not the installed app (the desktop page sets desk_plain=1 there), and only while
@@ -98,7 +266,7 @@ def frames(line):
     return line.lower().startswith(FRAME_RULES)
 
 
-def verify(text):
+def verify(text, demos=False):
     """The routing and header rules this script is responsible for, as HAProxy will see them."""
     sec = sections(text)
     fe, aoe, desk = sec.get("frontend aoe_https"), sec.get("backend aoe_dashboard"), sec.get("backend desk_platform")
@@ -107,8 +275,14 @@ def verify(text):
                  "use_backend desk_platform if desk_path", "default_backend aoe_dashboard"):
         check(fe.count(rule) == 1, f"frontend needs exactly one '{rule}'")
     uses = [l for l in fe if l.startswith("use_backend ")]
-    check(uses[0] == "use_backend desk_platform if desk_path",
-          "use_backend desk_platform must be the frontend's first use_backend")
+    if demos:
+        check(uses[:2] == ["use_backend demo_gateway if demo_host", "use_backend demo_gateway if !demo_host demo_path"],
+              "the demo gateway must be the frontend's first two use_backends")
+        check(uses[2] == "use_backend desk_platform if desk_path",
+              "use_backend desk_platform must follow the demo gateway")
+    else:
+        check(uses[0] == "use_backend desk_platform if desk_path",
+              "use_backend desk_platform must be the frontend's first use_backend")
     check(fe.index("use_backend desk_platform if desk_path") < fe.index("default_backend aoe_dashboard"),
           "use_backend desk_platform must come before default_backend")
     unauth = [i for i, l in enumerate(fe) if l.startswith('http-request return status 401') and "Sign in at /login" in l]
@@ -116,7 +290,8 @@ def verify(text):
     check(len(unauth) == 1 and len(fallback) == 1 and fallback[0] > unauth[0],
           "the /desktop fallback must come once, after the sign-in check")
     home = [i for i, l in enumerate(fe) if words(l).startswith("http-request redirect location /desktop")]
-    check(len(home) == 1 and home[0] > unauth[0] and words(fe[home[0]]) == words(HOME_RULE),
+    home_rule = HOME_RULE if not demos else HOME_RULE.rstrip("\n") + " !demo_host\n"
+    check(len(home) == 1 and home[0] > unauth[0] and words(fe[home[0]]) == words(home_rule),
           "the home redirect to /desktop must come once, after the sign-in check, as written")
     check(not any(frames(l) for l in fe), "the frontend still relaxes framing for every response")
     check(all(sum(l.lower().startswith(r) for l in aoe) == 1 for r in FRAME_RULES), "aoe's backend must relax framing once")
@@ -128,7 +303,67 @@ def verify(text):
     check("option httpchk GET /desk-api/healthz" in desk and "check" in servers[0].split()[3:],
           "the platform backend must be health-checked")
     check("desktop.html" not in text, "a rule still serves the old static desktop page")
+    if demos:
+        verify_demos(fe, sec)
     return sec
+
+
+def verify_demos(fe, sec):
+    """The demo gateway rules: who reaches it, what it is handed, and what it never gets."""
+    gw = sec.get("backend demo_gateway")
+    check(gw is not None, "the demo gateway backend is missing")
+    # One DNS label under demo.<domain>, admitted by the host allowlist.
+    host_acl = [l for l in fe if l.startswith("acl demo_host ")]
+    check(len(host_acl) == 1 and "-m reg -i" in host_acl[0] and host_acl[0].endswith("$"),
+          "the frontend needs one demo_host regex ACL for <label>.demo.<domain>")
+    deny_host = [l for l in fe if l.startswith("http-request deny unless") and "hdr(host)" in l]
+    check(len(deny_host) == 1 and deny_host[0].endswith("|| demo_host"),
+          "the host allowlist must also admit demo hosts")
+    # The verification header is stripped on the way in and set only for the main-site /demo path.
+    check("http-request del-header X-Desktop-Verified" in fe, "an inbound X-Desktop-Verified must be stripped")
+    setv = [i for i, l in enumerate(fe) if l.startswith("http-request set-header X-Desktop-Verified 1")]
+    check(len(setv) == 1 and "!demo_host" in fe[setv[0]] and "demo_path" in fe[setv[0]]
+          and fe.index("http-request del-header X-Desktop-Verified") < setv[0],
+          "X-Desktop-Verified must be set only for the main-site /demo path, after the inbound strip")
+    # A demo page's credentialed cross-origin request to the main site is denied.
+    xorigin = [l for l in fe if l.startswith("http-request deny") and "demo_origin" in l]
+    check(len(xorigin) == 1 and "!demo_host" in xorigin[0],
+          "a demo page's cross-origin request to the main site must be denied")
+    # Every desktop rule in the frontend runs on the main host only (no rule-shape assumptions):
+    # the sign-in and basic-auth check, the rate-limit counters, the login/session/logout pages,
+    # the next redirect, authorization deletion and token injection, cookie issuing, and so on.
+    # Request rules carry '!demo_host'; response rules carry the request-phase 'txn.on_demo' flag.
+    for l in fe:
+        if not (l.startswith("http-request ") or l.startswith("http-response ")):
+            continue
+        if l.startswith(DEMO_SAFE_RULES) or l in (
+                "http-request del-header X-Desktop-Verified",
+                "http-request set-var(txn.on_demo) int(1) if demo_host"):
+            continue
+        check("!demo_host" in l or "txn.on_demo" in l, f"a desktop rule is not scoped to the main host: {l}")
+    # A desktop logout clears this site's cookies (which covers the demo subdomains).
+    logout = [l for l in fe if l.startswith("http-request return status 302") and "/logout" in l]
+    if logout:
+        check(all("Clear-Site-Data" in l and "!demo_host" in l for l in logout),
+              "a desktop logout must clear site data and stay on the main host")
+    # The main-site /demo path drops the token and the desktop cookies, after the token is set.
+    bearer = [i for i, l in enumerate(fe) if l.startswith("http-request set-header Authorization")]
+    del_auth = [i for i, l in enumerate(fe) if l.startswith("http-request del-header Authorization") and "demo_path" in l]
+    del_cook = [l for l in fe if l.startswith("http-request del-header Cookie") and "demo_path" in l]
+    check(bearer and del_auth and del_auth[0] > bearer[0] and del_cook,
+          "the /demo path must drop the AoE token and the desktop cookies after the token is injected")
+    # The gateway preserves the demo app's own auth and is never given the desktop's.
+    gw_servers = [l for l in gw if l.startswith("server ")]
+    check(len(gw_servers) == 1 and gw_servers[0].split()[2] == "127.0.0.1:8091",
+          "the demo gateway backend must be 127.0.0.1:8091 only")
+    check("option httpchk GET /healthz" in gw and "check" in gw_servers[0].split()[3:],
+          "the demo gateway backend must be health-checked on /healthz")
+    check(not any(l.lower().startswith(("http-request del-header authorization", "http-request del-header cookie")) for l in gw),
+          "the demo gateway must preserve the demo app's own Authorization and cookies")
+    check(not any(frames(l) for l in gw), "the demo gateway keeps the demo app's framing headers")
+    binds = [l for l in fe if l.startswith("bind ")]
+    check(binds and all("crt /etc/haproxy/aoe/demos.pem" in b for b in binds),
+          "the frontend bind must also serve the demos wildcard certificate")
 
 
 # The login page may be framed by the desktop page (it then signs in at the top level).
@@ -143,12 +378,18 @@ s = s.replace(login_rule.group(0), rule)
 s = re.sub(r"(?m)^    # Desktop frame around the dashboard.*\n", "", s)
 s = re.sub(r"(?m)^    http-request return status 200 .*file /etc/haproxy/aoe/desktop\.html.*\n", "", s)
 # If desktop-server is down, /desktop falls back to the plain dashboard. Signed-in only:
-# it goes after the no-session rules.
+# it goes after the no-session rules. These two lines may carry a trailing !demo_host on a
+# config already built with --demos, so they are detected by their stable prefix: idempotent
+# whether or not the demo rules are present.
 no_session = ('    http-request return status 401 content-type "text/plain" string "Sign in at /login" '
               'hdr Cache-Control "no-store" if !signed_in !has_cookie !public_asset\n')
 fallback_rule = "    http-request redirect location / code 302 if { path /desktop } { nbsrv(desk_platform) eq 0 }\n"
-s = once(s, no_session, no_session + fallback_rule)
-s = once(s, fallback_rule, fallback_rule + HOME_RULE)
+if "http-request redirect location / code 302 if { path /desktop } { nbsrv(desk_platform) eq 0 }" not in s:
+    assert s.count(no_session) == 1, "expected exactly one sign-in check to anchor the fallback"
+    s = s.replace(no_session, no_session + fallback_rule, 1)
+if 'http-request redirect location "/desktop#/"' not in s:
+    assert s.count(fallback_rule) == 1, "expected exactly one /desktop fallback to anchor the home redirect"
+    s = s.replace(fallback_rule, fallback_rule + HOME_RULE, 1)
 
 # aoe forbids all framing; allow same-origin framing so the desktop page can embed it. The
 # rewrite lives in aoe's backend so it never touches the platform's own pages.
@@ -179,7 +420,9 @@ if "\nbackend desk_platform\n" not in s:
         "    option httpchk GET /desk-api/healthz\n"
         "    http-request del-header Authorization\n"
         "    server local 127.0.0.1:8090 check inter 5s\n")
-live = verify(s)
+if demos:
+    s = add_demos(s)
+live = verify(s, demos)
 
 # Test instance: the live global section's privilege drop, then everything from defaults on.
 drop = [l for l in live.get("global", []) if l.split()[0] in ("user", "group", "uid", "gid")]
@@ -206,11 +449,18 @@ test_maps = {out.resolve() / "test-session.map": f"{secret} 1\n",
 t = t.replace("aoe_sess", "aoe_test_sess")
 t = t.replace("/etc/haproxy/aoe/session.map", str(out.resolve() / "test-session.map"))
 t = t.replace("/etc/haproxy/aoe/cookie.map", str(out.resolve() / "test-cookie.map"))
-t = t.replace("    use_backend desk_platform if desk_path\n",
-              f"    http-request set-header Host {domain}\n"
-              f"    http-request set-header Origin https://{domain} if {{ req.hdr(origin) -m str https://{domain}:18443 }}\n"
-              "    use_backend desk_platform if desk_path\n", 1)
-test = verify(t)
+# The test instance rewrites Host to the live domain so aoe accepts the test port; scope it
+# to the main host (when demos are on) so a demo host keeps its real Host and still routes to
+# the gateway. The rewrite goes before the frontend's first use_backend, whichever it is.
+host_guard = " if !demo_host" if demos else ""
+origin_guard = " !demo_host" if demos else ""
+first_use = re.search(r"(?m)^    use_backend \S.*$", t)
+check(first_use, "the test instance has no use_backend")
+t = t.replace(first_use.group(0) + "\n",
+              f"    http-request set-header Host {domain}{host_guard}\n"
+              f"    http-request set-header Origin https://{domain} if {{ req.hdr(origin) -m str https://{domain}:18443 }}{origin_guard}\n"
+              + first_use.group(0) + "\n", 1)
+test = verify(t, demos)
 binds = [l for sec in test.values() for l in sec if l.startswith("bind ")]
 check(binds and all(l.startswith("bind 127.0.0.1:18443 ") for l in binds), "the test instance must listen on 127.0.0.1:18443 only")
 check(any(h.startswith("userlist ") for h in test), "the test instance lost its userlist")

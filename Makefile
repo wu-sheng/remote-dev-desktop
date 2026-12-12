@@ -1,8 +1,10 @@
 GO     ?= $(shell command -v go 2>/dev/null || echo /usr/local/go/bin/go)
 GOFMT  ?= $(shell $(GO) env GOROOT)/bin/gofmt
 BIN    := bin/desktop-server
+DEMOBIN := bin/demo-gateway
 PREFIX ?= $(HOME)/.local
 UNIT   := $(HOME)/.config/systemd/user/desktop-server.service
+DEMOUNIT := $(HOME)/.config/systemd/user/demo-gateway.service
 SLICE  := $(HOME)/.config/systemd/user/rddtests.slice
 # Go commands run through scripts/bounded: memory-bounded on a host with the test slice or
 # desktop-server's unit installed, plain elsewhere (CI).
@@ -16,12 +18,17 @@ LOGIN  := build/login.html
 OWNER  ?=
 export OWNER
 
-.PHONY: all build test lint install install-web install-test-slice check-owner clean
+.PHONY: all build build-demo-gateway test lint install install-demo-gateway install-web install-test-slice check-owner clean
 
 all: lint test build
 
 build:
 	$(RUN) $(GO) build -trimpath -o $(BIN) ./cmd/desktop-server
+
+# The demo gateway (cmd/demo-gateway) is a separate service, not part of the default build, so
+# a checkout without it still builds, lints and tests. install-demo-gateway builds it on demand.
+build-demo-gateway:
+	$(RUN) $(GO) build -trimpath -o $(DEMOBIN) ./cmd/demo-gateway
 
 test:
 	$(RUN) $(GO) test -race -count=1 ./...
@@ -30,8 +37,9 @@ lint:
 	$(RUN) $(GO) vet ./...
 	@out="$$($(RUN) $(GOFMT) -l .)" || exit 1; if [ -n "$$out" ]; then echo "gofmt needed:"; echo "$$out"; exit 1; fi
 
-# Install the platform server as a systemd user service that starts at boot, and
-# (re)start it. Boot start needs lingering: loginctl enable-linger $(USER).
+# Install the platform server as a systemd user service that starts at boot, and (re)start it.
+# It touches only desktop-server, never the demo gateway, so a desktop deploy leaves running
+# demos alone. Boot start needs lingering: loginctl enable-linger $(USER).
 install: check-owner build
 	install -D -m 755 $(BIN) $(PREFIX)/bin/desktop-server
 	mkdir -p $(dir $(UNIT))
@@ -43,6 +51,20 @@ install: check-owner build
 	systemctl --user daemon-reload
 	systemctl --user enable desktop-server.service
 	systemctl --user restart desktop-server.service
+
+# Install the demo gateway as its own enabled user service on 127.0.0.1:8091, and (re)start it.
+# Separate from `make install` on purpose: deploying the desktop never restarts the gateway, and
+# a host that does not run demos never installs it. Needs cmd/demo-gateway and the unit in deploy/.
+install-demo-gateway: build-demo-gateway
+	install -D -m 755 $(DEMOBIN) $(PREFIX)/bin/demo-gateway
+	mkdir -p $(dir $(DEMOUNIT))
+	sed -e 's|%h/.local/bin/demo-gateway|$(PREFIX)/bin/demo-gateway|' deploy/demo-gateway.service > $(DEMOUNIT)
+	chmod 644 $(DEMOUNIT)
+	@loginctl show-user "$$(id -un)" -p Linger 2>/dev/null | grep -q yes || \
+		echo "note: lingering is off, so the service starts at login, not at boot: loginctl enable-linger $$(id -un)"
+	systemctl --user daemon-reload
+	systemctl --user enable demo-gateway.service
+	systemctl --user restart demo-gateway.service
 
 # Install the login page that HAProxy serves, titled for OWNER, then reload HAProxy (needs
 # sudo). The desktop page is embedded in desktop-server, so `make install` ships it.
@@ -65,4 +87,4 @@ check-owner:
 	@case "$$OWNER" in *[\"\\%\$$\|\&]*) echo 'OWNER may not contain " \ % $$ | or &' >&2; exit 1;; esac
 
 clean:
-	rm -f $(BIN) $(LOGIN) haproxy/build/haproxy.cfg.candidate haproxy/build/haproxy.cfg.test
+	rm -f $(BIN) $(DEMOBIN) $(LOGIN) haproxy/build/haproxy.cfg.candidate haproxy/build/haproxy.cfg.test
