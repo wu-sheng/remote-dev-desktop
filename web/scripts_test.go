@@ -11,8 +11,8 @@ import (
 )
 
 // TestPageScripts runs the page scripts' tests (testdata/*.test.js) with Node's test runner:
-// the last-hour filter, aoe's grouping, the File Workspaces menu, the code panel and what the
-// pages do across windows, on fixtures and a fake DOM; nothing is fetched. Without Node the
+// the last-hour filter, aoe's grouping, the File Workspaces menu, the code panel, the System
+// panel and what the pages do across windows, on fixtures and a fake DOM; nothing is fetched. Without Node the
 // test is skipped, except in CI, where it has to run.
 func TestPageScripts(t *testing.T) {
 	node, err := exec.LookPath("node")
@@ -39,11 +39,58 @@ func TestDesktopCarriesItsScript(t *testing.T) {
 	if bytes.Contains(Desktop, []byte(scriptMark)) || !bytes.Contains(Desktop, DesktopScript) {
 		t.Fatal("the desktop page does not carry its File Workspaces script inline")
 	}
-	// The script is inlined in a <script> element of a page whose owner's name is filled in.
-	low := strings.ToLower(string(DesktopScript))
-	for _, bad := range []string{"</script", "<!--", ownerMark} {
-		if strings.Contains(low, bad) {
-			t.Errorf("the script has %q, which would break the page around it", bad)
+	if bytes.Contains(Desktop, []byte(systemMark)) || !bytes.Contains(Desktop, SystemScript) {
+		t.Fatal("the desktop page does not carry its System script inline")
+	}
+	// The scripts are inlined in <script> elements of a page whose owner's name is filled in.
+	for name, script := range map[string][]byte{"desktop-workspaces.js": DesktopScript, "desktop-system.js": SystemScript} {
+		low := strings.ToLower(string(script))
+		for _, bad := range []string{"</script", "<!--", ownerMark} {
+			if strings.Contains(low, bad) {
+				t.Errorf("%s has %q, which would break the page around it", name, bad)
+			}
+		}
+	}
+}
+
+// System is a dropdown of the top bar's tools, beside File Workspaces, that opens a dialog;
+// the page closes it with the other menus and pauses it while hidden.
+func TestDesktopHasSystem(t *testing.T) {
+	page := string(desktopPage)
+	nav := regexp.MustCompile(`(?s)<nav id="features"[^>]*>.*?</nav>`).FindString(page)
+	btn := regexp.MustCompile(`<button [^>]*id="sysBtn"[^>]*>`).FindString(nav)
+	if btn == "" {
+		t.Fatal("System is not among the top bar's tools")
+	}
+	for _, attr := range []string{`aria-haspopup="dialog"`, `aria-expanded="false"`, `aria-controls="syspanel"`, `type="button"`} {
+		if !strings.Contains(btn, attr) {
+			t.Errorf("the System button lacks %s: %s", attr, btn)
+		}
+	}
+	if strings.Index(nav, `id="codeBtn"`) > strings.Index(nav, `id="sysBtn"`) {
+		t.Error("System comes before File Workspaces")
+	}
+	panel := regexp.MustCompile(`<div id="syspanel"[^>]*>`).FindString(page)
+	for _, attr := range []string{`role="dialog"`, `aria-labelledby="sysTitle"`, `tabindex="-1"`} {
+		if !strings.Contains(panel, attr) {
+			t.Errorf("the System panel lacks %s: %s", attr, panel)
+		}
+	}
+	for _, want := range []string{
+		"DeskSystem.createSystemPanel(", `addEventListener("visibilitychange"`, "system.visibility()",
+		"closeSystem(true)", "if (!sysPanel.contains(e.target)) closeSystem();", "if (document.activeElement === frame) closeSystem();",
+		"#syspanel{position:fixed", "overflow-x:hidden", ".sysgrid{display:grid;grid-template-columns:minmax(0,1fr)",
+		"@media (min-width:760px){.sysgrid{grid-template-columns:repeat(2,minmax(0,1fr))",
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the page lacks %q", want)
+		}
+	}
+	// Each of the other menus closes System as it opens.
+	for _, opener := range []string{"closeMenu(); closeCode(); closeSystem();", "closePanel(); closeCode(); closeSystem();",
+		"closeMenu(); closePanel(); closeSystem();", "closePanel(); closeCode(); closeMenu(); closeSystem();"} {
+		if !strings.Contains(page, opener) {
+			t.Errorf("the page lacks %q", opener)
 		}
 	}
 }

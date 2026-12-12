@@ -138,7 +138,7 @@ a.sname:hover{color:var(--accent)}
 }
 /* System: this machine's health, centered under the top bar, as wide as the window allows up
    to 1400 px; its cards in one column on phones, two from 760 px, three from 1400 px. */
-#syspanel{position:fixed;z-index:3;top:calc(50px + env(safe-area-inset-top));left:max(8px,env(safe-area-inset-left));right:max(8px,env(safe-area-inset-right));margin:0 auto;max-width:1400px;max-height:calc(100dvh - 58px - env(safe-area-inset-top) - env(safe-area-inset-bottom));overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;background:var(--panel);border:1px solid #262c37;border-radius:12px;box-shadow:0 24px 60px rgba(0,0,0,.5);display:none}
+#syspanel{position:fixed;z-index:3;top:calc(50px + env(safe-area-inset-top));left:max(8px,env(safe-area-inset-left));right:max(8px,env(safe-area-inset-right));margin:0 auto;max-width:1400px;max-height:calc(100vh - 58px - env(safe-area-inset-top) - env(safe-area-inset-bottom));max-height:calc(100dvh - 58px - env(safe-area-inset-top) - env(safe-area-inset-bottom));overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;background:var(--panel);border:1px solid #262c37;border-radius:12px;box-shadow:0 24px 60px rgba(0,0,0,.5);display:none}
 #syspanel.open{display:block}
 #syspanel:focus{outline:none}
 .syshdr{position:sticky;top:0;z-index:1;display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;padding:10px 14px;border-bottom:1px solid #1b2029;background:var(--panel)}
@@ -668,7 +668,12 @@ a.sname:hover{color:var(--accent)}
     if (any) e.preventDefault();
   });
   // Clicks inside the dashboard do not reach this document; close the panels on focus loss too.
-  window.addEventListener("blur", function () { closePanel(); closeCode(); closeMenu(); closeSystem(); });
+  window.addEventListener("blur", function () {
+    closePanel(); closeCode(); closeMenu();
+    // System stays open when the window loses the focus to another app or tab (it pauses while
+    // the page is hidden); a click in the dashboard, which moves the focus into it, closes it.
+    setTimeout(function () { if (document.activeElement === frame) closeSystem(); }, 0);
+  });
 
   // ---- code view (desktop platform: GET /desk-api/code-view/sessions/{id}) -------------
   // File Workspaces lists the sessions aoe shows that were active in the last hour, grouped as

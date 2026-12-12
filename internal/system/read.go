@@ -252,7 +252,7 @@ func (f Filesystem) usedPercent() float64 {
 
 // diskTypes are the filesystem types that hold their data on a disk. Memory-backed (tmpfs),
 // virtual (proc, overlay, cgroup), network (nfs, cifs, fuse) and read-only image (squashfs:
-// snaps, always full) filesystems are left out.
+// snaps, always full) filesystems are left out, so statfs never waits on a network server.
 var diskTypes = map[string]bool{
 	"ext2": true, "ext3": true, "ext4": true, "xfs": true, "btrfs": true, "bcachefs": true, "f2fs": true,
 	"jfs": true, "reiserfs": true, "nilfs2": true, "zfs": true, "vfat": true, "exfat": true, "ntfs": true,

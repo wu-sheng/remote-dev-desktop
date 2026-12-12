@@ -172,7 +172,7 @@
   // for screen readers; the legend gives each series' latest value as text.
   function makeChart(doc) {
     var fig = el(doc, "figure", "syschart"), plot = el(doc, "div", "sysplot");
-    var svg = svgEl(doc, "svg", { viewBox: "0 0 " + W + " " + H, preserveAspectRatio: "none", role: "img", focusable: "false" });
+    var svg = svgEl(doc, "svg", { viewBox: "0 0 " + W + " " + H, preserveAspectRatio: "none", role: "img" });
     [0, H / 2, H].forEach(function (y) {
       svg.appendChild(svgEl(doc, "line", { "class": "sysgrid-line", x1: 0, x2: W, y1: y, y2: y, "vector-effect": "non-scaling-stroke" }));
     });
@@ -246,7 +246,7 @@
   var CARDS = [
     { id: "cpu", title: "CPU", source: "cpu", view: function (rep) {
       var h = rep.host || {};
-      var meta = [h.cpus ? plural(h.cpus, "CPU") : "", Array.isArray(h.load) ? "load " + h.load.map(short).join(" ") : ""];
+      var meta = [h.cpus ? plural(h.cpus, "CPU") : "", Array.isArray(h.load) ? "load " + h.load.map(function (x) { return isNum(x) ? x.toFixed(2) : "?"; }).join(" ") : ""];
       return { meta: meta.filter(Boolean).join(" · "), scale: PERCENT, empty: "Measuring…", series: [
         { key: "used", label: "Used", color: C.amber, line: "solid", area: true, value: cpuOf("used"), format: formatPercent },
         { key: "iowait", label: "I/O wait", color: C.blue, line: "dashed", value: cpuOf("iowait"), format: formatPercent },
@@ -435,7 +435,7 @@
         tools.appendChild(b);
         return b;
       });
-      v.procState = el(doc, "p", "sysnote");
+      v.procState = el(doc, "p", "sysnote procstate");
       v.table = el(doc, "table", "systable");
       v.caption = el(doc, "caption", "vh");
       var thead = el(doc, "thead"), tr = el(doc, "tr");
@@ -446,7 +446,7 @@
       });
       v.tbody = el(doc, "tbody");
       add(v.table, v.caption, add(thead, tr), v.tbody);
-      v.procNote = el(doc, "p", "sysnote");
+      v.procNote = el(doc, "p", "sysnote procnote");
       add(d, sum, tools, v.procState, v.table, v.procNote);
       d.addEventListener("toggle", function () { if (d.open) loadProcesses(); });
       v.details = d;
@@ -506,13 +506,13 @@
         v.table.hidden = true;
         v.procNote.textContent = "";
         v.procState.hidden = false;
-        v.procState.className = procs.failed && !procs.inflight ? "syserr" : "sysnote";
+        v.procState.className = (procs.failed && !procs.inflight ? "syserr" : "sysnote") + " procstate";
         v.procState.textContent = procs.failed && !procs.inflight ? "Could not read the processes; trying again shortly." :
           "Measuring CPU use for a second…";
         return;
       }
       v.table.hidden = false;
-      v.procState.className = "syserr";
+      v.procState.className = "syserr procstate";
       v.procState.textContent = procs.failed ? "Could not refresh the list; it shows the last one read." : "";
       v.procState.hidden = !procs.failed;
       v.tbody.replaceChildren();
