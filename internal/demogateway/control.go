@@ -31,8 +31,11 @@ func DefaultSocketPath() string {
 // ControlHandler serves the control API, for the private Unix socket only:
 //
 //	GET    /demos       {"demos": [Demo…]}, the oldest first
-//	POST   /demos       register {"name","port","session","session_name","root","branch"}:
-//	                    201 with the new Demo, or 200 with the same one already published
+//	POST   /demos       register {"name","port","session","session_name","root","branch"}, and for a
+//	                    static environment "environment" and "project" too: 201 with the new Demo,
+//	                    or 200 with the same one already published; 409 for an environment
+//	                    reserved for another project or served by a running demo, 503 when its
+//	                    reservation cannot be read or written
 //	DELETE /demos/{id}  revoke it at once: 204. With X-Demo-Session, only that session's.
 func (g *Gateway) ControlHandler() http.Handler {
 	mux := http.NewServeMux()
@@ -72,6 +75,8 @@ func (g *Gateway) createDemo(w http.ResponseWriter, r *http.Request) {
 		SessionName string `json:"session_name"`
 		Root        string `json:"root"`
 		Branch      string `json:"branch"`
+		Environment string `json:"environment"`
+		Project     string `json:"project"`
 	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10))
 	dec.DisallowUnknownFields()
@@ -81,14 +86,15 @@ func (g *Gateway) createDemo(w http.ResponseWriter, r *http.Request) {
 			controlError(w, http.StatusRequestEntityTooLarge, "the request is too large")
 			return
 		}
-		controlError(w, http.StatusBadRequest, "want {name, port, session, session_name, root, branch}: "+err.Error())
+		controlError(w, http.StatusBadRequest, "want {name, port, session, session_name, root, branch[, environment, project]}: "+err.Error())
 		return
 	}
 	if _, err := dec.Token(); err != io.EOF {
 		controlError(w, http.StatusBadRequest, "want one JSON object")
 		return
 	}
-	reg := registration{Name: in.Name, Port: in.Port, Session: in.Session, SessionName: in.SessionName, Root: in.Root, Branch: in.Branch}
+	reg := registration{Name: in.Name, Port: in.Port, Session: in.Session, SessionName: in.SessionName, Root: in.Root, Branch: in.Branch,
+		Environment: in.Environment, Project: in.Project}
 	if err := checkRegistration(reg); err != nil {
 		controlError(w, http.StatusBadRequest, err.Error())
 		return
@@ -106,7 +112,7 @@ func (g *Gateway) createDemo(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.Is(err, errConflict):
 		controlError(w, http.StatusConflict, err.Error())
-	case errors.Is(err, errClosed):
+	case errors.Is(err, errClosed), errors.Is(err, errStore):
 		controlError(w, http.StatusServiceUnavailable, err.Error())
 	case err != nil:
 		controlError(w, http.StatusBadRequest, err.Error())
@@ -149,6 +155,13 @@ func checkRegistration(r registration) error {
 		return errors.New("session_name: want printable text, at most 256 bytes")
 	case !displayable(r.Branch, 256):
 		return errors.New("branch: want printable text, at most 256 bytes")
+	case r.Environment == "" && r.Project != "":
+		return errors.New("project: only with an environment")
+	case r.Environment != "" && !validEnvironment(r.Environment):
+		return errors.New("environment: want one DNS label of lowercase letters, digits and inner hyphens, at most 63 " +
+			"characters, and not 16 characters of a-z and 2-7, the shape of a demo's random id")
+	case r.Environment != "" && !cleanAbs(r.Project):
+		return errors.New("project: want the clean absolute path that names the project (its common Git directory, or the directory itself)")
 	}
 	return nil
 }

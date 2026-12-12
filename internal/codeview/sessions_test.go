@@ -62,12 +62,15 @@ func TestSessionsFindAndDescribeCheckouts(t *testing.T) {
 			t.Errorf("Find(%q) = %+v", id, s)
 		}
 	}
+	// Both worktrees of obs share its common Git directory; the forged .git names none.
+	common := filepath.Join(w.main, ".git")
 	for dir, want := range map[string]Checkout{
-		w.main:                          {Path: w.main, Name: "obs", Project: "obs", Branch: "main", Git: true},
-		w.outside:                       {Path: w.outside, Name: "obs-demo", Project: "obs", Branch: "demo-branch", Git: true},
-		filepath.Join(w.outside, "web"): {Path: filepath.Join(w.outside, "web"), Name: "web", Project: "obs", Branch: "demo-branch", Git: true},
-		w.scratch:                       {Path: w.scratch, Name: "scratch", Project: "scratch"},
-		w.forged:                        {Path: w.forged, Name: "forged", Project: "forged"},
+		w.main:    {Path: w.main, Name: "obs", Project: "obs", Branch: "main", Git: true, CommonDir: common},
+		w.outside: {Path: w.outside, Name: "obs-demo", Project: "obs", Branch: "demo-branch", Git: true, CommonDir: common},
+		filepath.Join(w.outside, "web"): {Path: filepath.Join(w.outside, "web"), Name: "web", Project: "obs", Branch: "demo-branch",
+			Git: true, CommonDir: common},
+		w.scratch: {Path: w.scratch, Name: "scratch", Project: "scratch"},
+		w.forged:  {Path: w.forged, Name: "forged", Project: "forged"},
 	} {
 		if got, ok := w.svc.describe(dir); !ok || got != want {
 			t.Errorf("describe(%s) = %+v %v, want %+v", dir, got, ok, want)

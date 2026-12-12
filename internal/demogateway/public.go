@@ -20,7 +20,8 @@ import (
 // PublicHandler serves what HAProxy proxies to the loopback listener, by Host:
 //
 //   - the site's host: GET /demo/<name>/<id> and GET /demo/<name>, signed in by HAProxy;
-//   - <id>.demo.<site host>: the grant exchange, then the app behind a gateway session;
+//   - <id>.demo.<site host>, or <environment>.demo.<site host> for a static environment: the
+//     grant exchange, then the app behind a gateway session;
 //   - a loopback host (HAProxy's probes): GET /healthz.
 //
 // Any other host gets 421. The control API is never served here.
@@ -32,8 +33,8 @@ func (g *Gateway) servePublic(w http.ResponseWriter, r *http.Request) {
 		g.serveEntry(w, r)
 		return
 	}
-	if id, ok := strings.CutSuffix(host, g.demoSuffix); ok && idPattern.MatchString(id) {
-		g.serveDemo(w, r, id)
+	if label, ok := strings.CutSuffix(host, g.demoSuffix); ok && namePattern.MatchString(label) {
+		g.serveDemo(w, r, label)
 		return
 	}
 	if probeHost(host) {
@@ -108,7 +109,7 @@ func (g *Gateway) serveEntry(w http.ResponseWriter, r *http.Request) {
 		plain(w, http.StatusServiceUnavailable, "Too many sign-ins in progress; try again in a minute.")
 		return
 	}
-	redirect(w, g.demoOrigin(id)+ExchangePath+"?grant="+tok)
+	redirect(w, d.origin+ExchangePath+"?grant="+tok)
 }
 
 // parseEntryPath reads /demo/<name> or /demo/<name>/<id>, with or without a final slash.
@@ -180,25 +181,26 @@ func (g *Gateway) issueGrant(id, next string) (string, bool) {
 	return tok, true
 }
 
-// serveDemo is a demo's host. Nothing here trusts HAProxy's headers: every request but the
-// grant exchange needs a gateway session for this very demo before it reaches the app, and
-// only the demo's own pages may make requests to it.
-func (g *Gateway) serveDemo(w http.ResponseWriter, r *http.Request, id string) {
+// serveDemo is a demo's host, label its first DNS label: a demo's id or a static
+// environment. Nothing here trusts HAProxy's headers: every request but the grant exchange
+// needs a gateway session for the very demo the host serves now before it reaches the app,
+// and only that host's own pages may make requests to it.
+func (g *Gateway) serveDemo(w http.ResponseWriter, r *http.Request, label string) {
 	if r.URL.Path == ExchangePath {
-		g.exchange(w, r, id)
+		g.exchange(w, r, label)
 		return
 	}
 	if strings.HasPrefix(r.URL.Path, ReservedPrefix) {
 		plain(w, http.StatusNotFound, "not found")
 		return
 	}
-	if foreign(r, g.demoOrigin(id)) {
+	if foreign(r, g.hostOrigin(label)) {
 		plain(w, http.StatusForbidden, "Requests to a demo from another site or demo are refused.")
 		return
 	}
-	d, end := g.authorize(r, id)
+	d, end := g.authorize(r, label)
 	if d == nil {
-		known := g.lookup(id)
+		known := g.atHost(label)
 		switch {
 		case known == nil:
 			plain(w, http.StatusNotFound, "No such demo. It may have been unpublished.")
@@ -206,7 +208,7 @@ func (g *Gateway) serveDemo(w http.ResponseWriter, r *http.Request, id string) {
 			// Back to the signed-in entry, which hands out a grant and brings the browser
 			// back to the same path; with the desktop still signed in, at once and unseen.
 			// Only a path on this host travels, as ?next=.
-			redirect(w, g.siteOrigin+"/demo/"+known.Name+"/"+id+nextQuery(requestNext(r)))
+			redirect(w, g.siteOrigin+"/demo/"+known.Name+"/"+known.ID+nextQuery(requestNext(r)))
 		default:
 			w.Header().Set("X-Content-Type-Options", "nosniff")
 			platform.WriteJSON(w, http.StatusUnauthorized, map[string]string{"error": "no demo session: open the demo from the desktop"})
@@ -216,9 +218,10 @@ func (g *Gateway) serveDemo(w http.ResponseWriter, r *http.Request, id string) {
 	g.forward(w, r, d, end)
 }
 
-// authorize finds the gateway session the request carries for demo id. It returns the
-// demo and the session's end.
-func (g *Gateway) authorize(r *http.Request, id string) (*demo, time.Time) {
+// authorize finds the gateway session the request carries for the demo the host with label
+// serves now. It returns the demo and the session's end. A session of a demo the host served
+// before, such as an earlier publication of its environment, counts for nothing.
+func (g *Gateway) authorize(r *http.Request, label string) (*demo, time.Time) {
 	for _, c := range r.Cookies() {
 		if c.Name != CookieName {
 			continue
@@ -228,8 +231,8 @@ func (g *Gateway) authorize(r *http.Request, id string) (*demo, time.Time) {
 			continue
 		}
 		g.mu.Lock()
-		s, d, now := g.sessions[key], g.demos[id], g.now()
-		if s == nil || d == nil || s.demoID != id || !now.Before(s.expires) {
+		s, d, now := g.sessions[key], g.atHostLocked(label), g.now()
+		if s == nil || d == nil || s.demoID != d.ID || !now.Before(s.expires) {
 			g.mu.Unlock()
 			continue
 		}
@@ -241,9 +244,9 @@ func (g *Gateway) authorize(r *http.Request, id string) (*demo, time.Time) {
 }
 
 // exchange turns a grant into a session on the demo's host it was issued for, then sends
-// the browser on to the path it set out for. A grant works once; a bad one gets a page, not
-// a redirect, so nothing can loop.
-func (g *Gateway) exchange(w http.ResponseWriter, r *http.Request, id string) {
+// the browser on to the path it set out for. A grant works once, and only for the demo the
+// host serves now; a bad one gets a page, not a redirect, so nothing can loop.
+func (g *Gateway) exchange(w http.ResponseWriter, r *http.Request, label string) {
 	if r.Method != http.MethodGet {
 		w.Header().Set("Allow", http.MethodGet)
 		plain(w, http.StatusMethodNotAllowed, "method not allowed")
@@ -260,24 +263,25 @@ func (g *Gateway) exchange(w http.ResponseWriter, r *http.Request, id string) {
 		gr = g.grants[key]
 		delete(g.grants, key)
 	}
-	d, now := g.demos[id], g.now()
+	d, now := g.atHostLocked(label), g.now()
 	var cookie, next string
-	valid := gr != nil && d != nil && gr.demoID == id && now.Before(gr.expires)
+	valid := gr != nil && d != nil && gr.demoID == d.ID && now.Before(gr.expires)
 	if valid {
 		g.makeRoomLocked()
 		var skey [32]byte
 		cookie, skey = newToken()
-		g.sessions[skey] = &session{demoID: id, expires: now.Add(g.ttl)}
+		g.sessions[skey] = &session{demoID: d.ID, expires: now.Add(g.ttl)}
 		next = gr.next
 	}
-	var name string
+	var name, id string
 	if d != nil {
-		name = d.Name
+		name, id = d.Name, d.ID
 	}
 	g.mu.Unlock()
+	origin := g.hostOrigin(label)
 	if !valid {
-		if s, _ := g.authorize(r, id); s != nil { // signed in already: a stale link
-			redirect(w, g.demoOrigin(id)+"/")
+		if s, _ := g.authorize(r, label); s != nil { // signed in already: a stale link
+			redirect(w, origin+"/")
 			return
 		}
 		p := pageData{Title: "This link has expired", Message: "Open the demo again from the desktop.",
@@ -289,7 +293,7 @@ func (g *Gateway) exchange(w http.ResponseWriter, r *http.Request, id string) {
 		return
 	}
 	w.Header().Add("Set-Cookie", sessionCookie(cookie, g.ttl).String())
-	redirect(w, g.demoOrigin(id)+next)
+	redirect(w, origin+next)
 }
 
 // makeRoomLocked keeps the sessions under their cap, dropping the one ending first.

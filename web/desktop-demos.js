@@ -36,7 +36,8 @@
   }
 
   // A demo's link, only when it is https: the server sends the demo's own origin,
-  // https://<id>.demo.<host>/, made from the gateway's checked /demo/ link.
+  // https://<id>.demo.<host>/ or a static environment's https://<environment>.demo.<host>/,
+  // made from the gateway's checked /demo/ link.
   function safeURL(u) {
     if (typeof u !== "string" || !u) return "";
     try { return new URL(u).protocol === "https:" ? u : ""; } catch (e) { return ""; }

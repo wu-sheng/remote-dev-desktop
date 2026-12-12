@@ -144,7 +144,8 @@ func TestToolsAreListed(t *testing.T) {
 	if strings.Join(toStrings(schema["required"]), ",") != "name,port,root" || props["session"] != nil || schema["additionalProperties"] != false {
 		t.Errorf("demo_publish schema = %v", schema)
 	}
-	if desc := pub["description"].(string); !strings.Contains(desc, "own login") || !strings.Contains(desc, "127.0.0.1:<port>") {
+	if desc := pub["description"].(string); !strings.Contains(desc, "own login") || !strings.Contains(desc, "127.0.0.1:<port>") ||
+		!strings.Contains(desc, "a demo without an environment gets a new link") || !strings.Contains(desc, "keeps its link and gets a new id") {
 		t.Errorf("demo_publish description = %s", desc)
 	}
 	if desc := names["demo_unpublish"]["description"].(string); !strings.Contains(desc, "The app is not stopped") {
@@ -246,7 +247,7 @@ func TestPublishRefusesBadRequests(t *testing.T) {
 	}{
 		{ok(map[string]any{"session": sessOther}), "the AoE session is always this agent's own"},
 		{ok(map[string]any{"session_name": "x"}), "unknown field"},
-		{"not an object", "arguments must be {name, port, root}"},
+		{"not an object", "arguments must be {name, port, root[, environment]}"},
 		{ok(map[string]any{"name": "Bad_Name"}), "not a slug"},
 		{ok(map[string]any{"name": "-demo"}), "not a slug"},
 		{ok(map[string]any{"name": "demo-"}), "not a slug"},

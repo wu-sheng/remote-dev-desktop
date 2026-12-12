@@ -1,5 +1,6 @@
 // Package demogateway publishes web apps that agents run on this machine's loopback as
-// demos, each at https://<id>.demo.<site>/ behind the desktop's sign-in.
+// demos, each at https://<id>.demo.<site>/ behind the desktop's sign-in, or, for a static
+// environment, at https://<environment>.demo.<site>/ (see environments.go).
 //
 // It has two faces. The control API (ControlHandler), on a private Unix socket, is where
 // desktop-server and the MCP tool register, list and revoke demos. The public handler
@@ -13,7 +14,8 @@
 //     before it is proxied to the app on 127.0.0.1:<port>;
 //   - on a loopback host, GET /healthz for HAProxy's probes.
 //
-// Everything is in memory: a restart forgets every demo, grant and session.
+// Demos, grants and sessions are in memory: a restart forgets them all. Only the reservations
+// of static environments are kept on disk.
 package demogateway
 
 import (
@@ -85,6 +87,9 @@ type Demo struct {
 	Branch      string `json:"branch"`
 	URL         string `json:"url"`
 	Status      string `json:"status"`
+	// Environment is the static environment the demo serves, at https://<environment>.demo.<site>/;
+	// "" for a demo at its own https://<id>.demo.<site>/.
+	Environment string `json:"environment,omitempty"`
 }
 
 // Options configure a Gateway. Zero values take the defaults.
@@ -95,10 +100,13 @@ type Options struct {
 	// such as docker-proxy publishing a container: the operator's DEMO_ROOT_PORTS. None by
 	// default. A reserved or privileged port here is an error.
 	RootPorts []int
-	Prober    Prober // reads this machine's listeners, the /proc one when nil
-	UID       int    // the user whose listeners may be demos, os.Getuid() when 0 or less
-	Logger    *slog.Logger
-	Now       func() time.Time
+	// StateDir keeps the reservations of static environments, in StateDir/environments. Empty,
+	// no environment can be published.
+	StateDir string
+	Prober   Prober // reads this machine's listeners, the /proc one when nil
+	UID      int    // the user whose listeners may be demos, os.Getuid() when 0 or less
+	Logger   *slog.Logger
+	Now      func() time.Time
 
 	GrantTTL   time.Duration // how long a grant is good for, 60s by default
 	SessionMax time.Duration // how long a gateway session lasts, MaxSessionTTL by default and at most
@@ -113,6 +121,7 @@ type Gateway struct {
 	rootPorts  map[int]bool
 	uid        uint32
 	probe      Prober
+	store      *envStore // nil without a StateDir
 	log        *slog.Logger
 	now        func() time.Time
 	grantTTL   time.Duration
@@ -122,12 +131,15 @@ type Gateway struct {
 	closed   bool
 	seq      uint64
 	demos    map[string]*demo
+	envs     map[string]*demo // the demo serving each static environment now
 	grants   map[[32]byte]*grant
 	sessions map[[32]byte]*session
 }
 
 type demo struct {
 	Demo
+	project   string // with Environment, the project it was published for
+	origin    string // https://<id or environment>.demo.<site>
 	seq       uint64
 	pin       Socket // the listener this demo was registered for
 	ctx       context.Context
@@ -170,8 +182,14 @@ func New(o Options) (*Gateway, error) {
 		grantTTL:   o.GrantTTL,
 		ttl:        o.SessionMax,
 		demos:      map[string]*demo{},
+		envs:       map[string]*demo{},
 		grants:     map[[32]byte]*grant{},
 		sessions:   map[[32]byte]*session{},
+	}
+	if o.StateDir != "" {
+		if g.store, err = openEnvStore(o.StateDir); err != nil {
+			return nil, fmt.Errorf("state directory: %w", err)
+		}
 	}
 	if o.UID <= 0 {
 		o.UID = os.Getuid()
@@ -271,6 +289,9 @@ func (g *Gateway) pruneLocked() {
 // it, WebSockets and event streams included.
 func (g *Gateway) revokeLocked(d *demo) {
 	delete(g.demos, d.ID)
+	if d.Environment != "" && g.envs[d.Environment] == d {
+		delete(g.envs, d.Environment)
+	}
 	for k, gr := range g.grants {
 		if gr.demoID == d.ID {
 			delete(g.grants, k)
@@ -288,7 +309,10 @@ func (g *Gateway) revokeLocked(d *demo) {
 // registration is a checked POST /demos body.
 type registration struct {
 	Name, Session, SessionName, Root, Branch string
-	Port                                     int
+	// Environment, when set, is the static environment to serve the demo at, and Project the
+	// project it is published for, which must be the one the environment is reserved for.
+	Environment, Project string
+	Port                 int
 }
 
 var (
@@ -305,9 +329,16 @@ func (e conflictError) Is(t error) bool {
 }
 
 // register publishes r, or returns the demo already published for it. created is false
-// for that idempotent case. A demo of the same name, session and worktree whose listener
-// is gone is replaced (it could serve nothing); one still running on another listener is
-// a conflict, as is a listener another demo already publishes.
+// for that idempotent case.
+//
+// A demo at its own id host is one per name, session and worktree: one whose listener is
+// gone is replaced (it could serve nothing), one still running on another listener is a
+// conflict. A static environment has one demo at a time, and only the project it is
+// reserved for may publish it (the first to publish it reserves it): the same publication
+// again is the same demo, one whose listener is gone is replaced from any session or worktree
+// of the project and on any port, and one still running is a conflict. A listener another
+// demo publishes already is a conflict whichever kind either demo is, so a demo of one kind is
+// never handed back for the other.
 func (g *Gateway) register(r registration) (out Demo, created bool, err error) {
 	pin, err := g.checkTarget(r.Port)
 	if err != nil {
@@ -318,17 +349,29 @@ func (g *Gateway) register(r registration) (out Demo, created bool, err error) {
 	if g.closed {
 		return Demo{}, false, errClosed
 	}
+	claim := false
+	if r.Environment != "" {
+		if claim, err = g.checkReservationLocked(r); err != nil {
+			return Demo{}, false, err
+		}
+	}
 	var stale *demo
 	for _, d := range g.demos {
-		same := d.Name == r.Name && d.Session == r.Session && d.Root == r.Root
+		// mine: d is the demo r would be, or replace.
+		mine := d.Environment == r.Environment && (r.Environment != "" || d.Name == r.Name && d.Session == r.Session && d.Root == r.Root)
+		identical := mine && d.Name == r.Name && d.Session == r.Session && d.Root == r.Root && d.project == r.Project
 		switch {
-		case same && d.Port == r.Port && d.pin == pin:
+		case identical && d.Port == r.Port && d.pin == pin:
 			d.SessionName, d.Branch = r.SessionName, r.Branch
 			return g.snapshot(d, StatusRunning), false, nil
-		case same && g.listening(d.Port, d.pin):
+		case mine && g.listening(d.Port, d.pin):
+			if r.Environment != "" {
+				return Demo{}, false, conflictError{fmt.Sprintf("environment %s is served by demo %s (%s) on port %d, whose app "+
+					"still listens; unpublish it first", r.Environment, d.ID, d.Name, d.Port)}
+			}
 			return Demo{}, false, conflictError{fmt.Sprintf("demo %s already publishes %s for this session and worktree on port %d; delete it first",
 				d.ID, d.Name, d.Port)}
-		case same:
+		case mine:
 			stale = d
 		case d.Port == r.Port && d.pin == pin:
 			return Demo{}, false, conflictError{fmt.Sprintf("port %d is already published as demo %s (%s)", r.Port, d.ID, d.Name)}
@@ -337,22 +380,63 @@ func (g *Gateway) register(r registration) (out Demo, created bool, err error) {
 	if len(g.demos) >= maxDemos && stale == nil {
 		return Demo{}, false, conflictError{fmt.Sprintf("%d demos are published, the most there can be; delete one first", maxDemos)}
 	}
+	if claim {
+		res, err := g.store.reserve(r.Environment, r.Project, g.now())
+		if err != nil {
+			return Demo{}, false, err
+		}
+		if res.Project != r.Project {
+			return Demo{}, false, reservedConflict(res)
+		}
+		g.log.Info("environment reserved", "environment", r.Environment)
+	}
 	if stale != nil {
 		g.revokeLocked(stale)
 		g.log.Info("demo replaced", "demo", stale.ID, "name", stale.Name)
 	}
 	id := g.newIDLocked()
+	label := id
+	if r.Environment != "" {
+		label = r.Environment
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	g.seq++
 	d := &demo{
 		Demo: Demo{ID: id, Name: r.Name, Port: r.Port, Session: r.Session, SessionName: r.SessionName,
-			Root: r.Root, Branch: r.Branch, URL: g.siteOrigin + "/demo/" + r.Name + "/" + id},
+			Root: r.Root, Branch: r.Branch, URL: g.siteOrigin + "/demo/" + r.Name + "/" + id, Environment: r.Environment},
+		project: r.Project, origin: g.hostOrigin(label),
 		seq: g.seq, pin: pin, ctx: ctx, cancel: cancel,
 	}
 	g.buildProxy(d)
 	g.demos[id] = d
-	g.log.Info("demo published", "demo", id, "name", r.Name, "port", r.Port, "session", r.Session)
+	if r.Environment != "" {
+		g.envs[r.Environment] = d
+	}
+	g.log.Info("demo published", "demo", id, "name", r.Name, "port", r.Port, "session", r.Session, "environment", r.Environment)
 	return g.snapshot(d, StatusRunning), true, nil
+}
+
+// checkReservationLocked checks that r's project may publish r's environment. claim is true
+// while the environment is not reserved yet: register reserves it for r's project then. A
+// reservation that cannot be read refuses the environment.
+func (g *Gateway) checkReservationLocked(r registration) (claim bool, err error) {
+	if g.store == nil {
+		return false, storeError{"this demo gateway keeps no environment reservations (it runs without a state directory), " +
+			"so no environment can be published"}
+	}
+	res, ok, err := g.store.get(r.Environment)
+	if err != nil {
+		return false, err
+	}
+	if ok && res.Project != r.Project {
+		return false, reservedConflict(res)
+	}
+	return !ok, nil
+}
+
+func reservedConflict(res reservation) error {
+	return conflictError{fmt.Sprintf("environment %s is reserved for another project on this machine (since %s); "+
+		"choose another environment for this one", res.Environment, res.ReservedAt.Format("2006-01-02"))}
 }
 
 // unregister revokes demo id. With owner set, only a demo of that session.
@@ -411,8 +495,31 @@ func (g *Gateway) lookup(id string) *demo {
 	return g.demos[id]
 }
 
-// demoOrigin is the origin a demo is served at.
-func (g *Gateway) demoOrigin(id string) string { return "https://" + id + g.demoSuffix }
+// hostOrigin is the origin of the demo host with label: a demo's id, or a static environment.
+func (g *Gateway) hostOrigin(label string) string { return "https://" + label + g.demoSuffix }
+
+// atHostLocked is the demo the host with label serves now, or nil: for an id, that demo if it
+// is not a static environment's (an environment's demo has its environment's host only); for
+// an environment, the demo serving it.
+func (g *Gateway) atHostLocked(label string) *demo {
+	if idPattern.MatchString(label) {
+		if d := g.demos[label]; d != nil && d.Environment == "" {
+			return d
+		}
+		return nil
+	}
+	return g.envs[label]
+}
+
+// atHost is atHostLocked, locking.
+func (g *Gateway) atHost(label string) *demo {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.atHostLocked(label)
+}
+
+// validEnvironment: one DNS label, lowercase, that cannot be mistaken for a demo's random id.
+func validEnvironment(s string) bool { return namePattern.MatchString(s) && !idPattern.MatchString(s) }
 
 var (
 	namePattern    = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)

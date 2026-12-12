@@ -29,6 +29,10 @@ type Checkout struct {
 	Branch   string // the checked-out branch, or with Detached the short commit id
 	Detached bool
 	Git      bool
+	// CommonDir is the repository's common Git directory, absolute with symlinks resolved, as
+	// verifiedCommonDir found it: the same for the main working tree and every linked worktree
+	// the repository records back. "" without Git.
+	CommonDir string
 }
 
 func sessionOf(s aoeSession) Session {
@@ -60,6 +64,7 @@ func (s *service) describe(dir string) (Checkout, bool) {
 	c := Checkout{Path: dir, Name: filepath.Base(dir), Project: filepath.Base(dir)}
 	if co, ok := s.checkoutOf(dir); ok {
 		c.Git = true
+		c.CommonDir = co.common
 		c.Project = projectName(co.common)
 		c.Branch, c.Detached = gitHead(co.top)
 	}

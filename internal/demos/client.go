@@ -39,9 +39,13 @@ type Demo struct {
 	Branch      string `json:"branch"`
 	URL         string `json:"url"`
 	Status      string `json:"status"` // "running" or "offline"
+	// Environment is the static environment the demo serves, "" for one at its own id's host.
+	Environment string `json:"environment,omitempty"`
 }
 
-// PublishRequest is what publishing a demo sends the gateway.
+// PublishRequest is what publishing a demo sends the gateway. Environment and Project are
+// left out for a demo at its own id's host, so a gateway without static environments takes it
+// as before.
 type PublishRequest struct {
 	Name        string `json:"name"`
 	Port        int    `json:"port"`
@@ -49,6 +53,8 @@ type PublishRequest struct {
 	SessionName string `json:"session_name"`
 	Root        string `json:"root"`
 	Branch      string `json:"branch"`
+	Environment string `json:"environment,omitempty"`
+	Project     string `json:"project,omitempty"` // with Environment: the project it is reserved for
 }
 
 var (
@@ -90,7 +96,16 @@ var labelPattern = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
 // DNS label too.
 var idPattern, namePattern = labelPattern, labelPattern
 
+// randomIDPattern is the shape of the gateway's random demo ids, which no environment may take.
+var randomIDPattern = regexp.MustCompile(`^[a-z2-7]{16}$`)
+
 func validID(id string) bool { return idPattern.MatchString(id) }
+
+// validEnvironment: a static environment's name, one lowercase DNS label that cannot be
+// mistaken for a random demo id.
+func validEnvironment(s string) bool {
+	return labelPattern.MatchString(s) && !randomIDPattern.MatchString(s)
+}
 
 // DefaultSocket is the gateway's control socket: $XDG_RUNTIME_DIR/remote-dev-desktop/demo.sock,
 // or under /run/user/<uid> when the variable is not set (some agents start MCP servers with a
@@ -289,8 +304,27 @@ func httpsURL(raw string) (*url.URL, bool) {
 // an origin without a path. The gateway's link stays its signed-in entry: a demo host without a
 // gateway session sends the browser there, through the desktop's sign-in, and back.
 func directURL(raw, site, name, id string) (string, bool) {
+	return hostURL(raw, site, name, id, id)
+}
+
+// demoURL is d's own origin: its environment's, https://<environment>.demo.<host>[:port]/, for
+// a static environment, else its id's (directURL). The gateway serves an environment's demo at
+// that host only.
+func demoURL(d Demo, site string) (string, bool) {
+	if d.Environment == "" {
+		return directURL(d.URL, site, d.Name, d.ID)
+	}
+	if !validEnvironment(d.Environment) {
+		return "", false
+	}
+	return hostURL(d.URL, site, d.Name, d.ID, d.Environment)
+}
+
+// hostURL checks the gateway's link raw as directURL does and returns the origin of the demo
+// host with label: the demo's id, or its environment.
+func hostURL(raw, site, name, id, label string) (string, bool) {
 	u, ok := httpsURL(raw)
-	if !ok || !validID(id) || !namePattern.MatchString(name) {
+	if !ok || !validID(id) || !namePattern.MatchString(name) || !labelPattern.MatchString(label) {
 		return "", false
 	}
 	if p, want := u.EscapedPath(), "/demo/"+name+"/"+id; p != want && p != want+"/" {
@@ -309,7 +343,7 @@ func directURL(raw, site, name, id string) (string, bool) {
 			return "", false
 		}
 	}
-	host = id + ".demo." + host
+	host = label + ".demo." + host
 	if len(host) > 253 {
 		return "", false
 	}

@@ -1,10 +1,13 @@
 // Command demo-gateway publishes web apps that agents run on this machine's loopback as
-// demos, each at https://<id>.demo.<site>/ behind the desktop's sign-in.
+// demos, each at https://<id>.demo.<site>/ behind the desktop's sign-in, or at
+// https://<environment>.demo.<site>/ for a static environment.
 //
 // HAProxy proxies to its loopback listener (--listen): the site's /demo/ entry after the
 // sign-in, and everything on the demo hosts, which the gateway checks itself. desktop-server
 // and the MCP tool register demos through its control API on a private Unix socket
-// (--socket). Demos live in memory only.
+// (--socket). Demos live in memory only; the reservations of static environments, which tie
+// each environment to the project that first published it, are kept in --state-dir
+// (~/.local/state/remote-dev-desktop/demo-gateway by default).
 //
 // A demo is normally a listener of this user's on 127.0.0.1. DEMO_ROOT_PORTS, a
 // comma-separated list of ports, also allows a listener of root's on 127.0.0.1 on those
@@ -33,6 +36,7 @@ func main() {
 	listen := flag.String("listen", "127.0.0.1:8091", "loopback address HAProxy proxies demo traffic to")
 	socket := flag.String("socket", demogateway.DefaultSocketPath(), "the control API's Unix socket, for desktop-server and the MCP tool")
 	site := flag.String("site", demogateway.DefaultSite, "the desktop's origin; demos are served at https://<id>.demo.<its host>")
+	stateDir := flag.String("state-dir", demogateway.DefaultStateDir(), "where the reservations of static environments are kept, in <dir>/environments")
 	debug := flag.Bool("debug", false, "log debug messages")
 	flag.Usage = func() {
 		fmt.Fprintf(flag.CommandLine.Output(), "Usage:\n  demo-gateway [flags]\n\nFlags:\n")
@@ -54,6 +58,10 @@ func main() {
 		fmt.Fprintln(os.Stderr, "demo-gateway: XDG_RUNTIME_DIR is not set; pass --socket")
 		os.Exit(2)
 	}
+	if *stateDir == "" {
+		fmt.Fprintln(os.Stderr, "demo-gateway: neither XDG_STATE_HOME nor the home directory is set; pass --state-dir")
+		os.Exit(2)
+	}
 
 	level := slog.LevelInfo
 	if *debug {
@@ -66,7 +74,7 @@ func main() {
 		log.Error("bad configuration", "error", err)
 		os.Exit(2)
 	}
-	gw, err := demogateway.New(demogateway.Options{Site: *site, Logger: log, RootPorts: rootPorts,
+	gw, err := demogateway.New(demogateway.Options{Site: *site, Logger: log, RootPorts: rootPorts, StateDir: *stateDir,
 		ReservedPorts: append(slices.Clone(demogateway.DefaultReservedPorts), port)})
 	if err != nil {
 		log.Error("bad configuration", "error", err)
@@ -98,7 +106,7 @@ func main() {
 	errc := make(chan error, 2)
 	go func() { errc <- pubSrv.Serve(pub) }()
 	go func() { errc <- ctlSrv.Serve(ctl) }()
-	log.Info("serving", "listen", *listen, "socket", *socket, "site", *site, "root_ports", rootPorts)
+	log.Info("serving", "listen", *listen, "socket", *socket, "site", *site, "state_dir", *stateDir, "root_ports", rootPorts)
 
 	code := 0
 	select {

@@ -73,8 +73,14 @@ func Tools(o ToolOptions) []codeview.MCPTool {
 				"(lowercase letters, digits and hyphens, at most 63, e.g. ai-agent-monitoring); root is the worktree " +
 				"or project directory the app is served from (absolute, or relative to the current directory), for the " +
 				"desktop's Published Sites menu. Publish only when the user asks to share or demo a running app, and post " +
-				"the link it returns. Publishing the same name, port and root again returns the same demo; after the app " +
-				"restarts, publish again for a new link. Publishing does not start, stop or change the app.",
+				"the link it returns. Publishing the same name, port, root and environment again returns the same demo. " +
+				"After the app restarts, publish again: a demo without an environment gets a new link, and one with an " +
+				"environment keeps its link and gets a new id. Publishing does not start, stop or change the app. " +
+				"environment is optional: only when the app needs a fixed address, such as for an SSO callback URL, give " +
+				"one lowercase DNS label (e.g. observability-local) and the demo is served at " +
+				"https://<environment>.demo.<site>/ instead of a random host. The first publication reserves the " +
+				"environment for this project (the repository, shared by its worktrees, or the directory without Git) on " +
+				"this machine for good; another project can never have it. Leave it out for an ordinary demo.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -84,6 +90,9 @@ func Tools(o ToolOptions) []codeview.MCPTool {
 						"description": "The port the app listens on, on 127.0.0.1."},
 					"root": map[string]any{"type": "string", "description": "The worktree or project directory the app " +
 						"is served from: absolute, or relative to the current directory."},
+					"environment": map[string]any{"type": "string", "pattern": labelPattern.String(), "maxLength": 63,
+						"description": "Optional: a static environment, one lowercase DNS label, served at " +
+							"https://<environment>.demo.<site>/ and reserved for this project. Only for an app that needs a fixed address."},
 				},
 				"required":             []string{"name", "port", "root"},
 				"additionalProperties": false,
@@ -96,8 +105,8 @@ func Tools(o ToolOptions) []codeview.MCPTool {
 		{
 			Name:  "demo_list",
 			Title: "List published demos",
-			Description: "List the demos this AoE session published, with each one's id, link, port, root, branch and " +
-				"whether its app is running. Demos of other sessions are counted, not listed.",
+			Description: "List the demos this AoE session published, with each one's id, link, port, root, branch, " +
+				"static environment if any, and whether its app is running. Demos of other sessions are counted, not listed.",
 			InputSchema: map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false},
 			Annotations: map[string]any{"readOnlyHint": true, "openWorldHint": false},
 			Call: func(ctx context.Context, c *codeview.MCPCaller, raw json.RawMessage) (string, error) {
@@ -145,11 +154,12 @@ func decode(raw json.RawMessage, v any, shape string) error {
 
 func (t *tools) publish(ctx context.Context, c caller, raw json.RawMessage) (string, error) {
 	var a struct {
-		Name string          `json:"name"`
-		Port json.RawMessage `json:"port"`
-		Root string          `json:"root"`
+		Name        string          `json:"name"`
+		Port        json.RawMessage `json:"port"`
+		Root        string          `json:"root"`
+		Environment string          `json:"environment"`
 	}
-	if err := decode(raw, &a, "{name, port, root}"); err != nil {
+	if err := decode(raw, &a, "{name, port, root[, environment]}"); err != nil {
 		return "", err
 	}
 	sess, err := c.Session()
@@ -161,6 +171,13 @@ func (t *tools) publish(ctx context.Context, c caller, raw json.RawMessage) (str
 		return "", fmt.Errorf("name %q is not a slug: use lowercase letters, digits and hyphens, at most 63, "+
 			"starting and ending with a letter or digit (e.g. ai-agent-monitoring)", a.Name)
 	}
+	env := a.Environment
+	if env != "" && !validEnvironment(env) {
+		return "", fmt.Errorf("environment %q is not an environment name: use one DNS label of lowercase letters, "+
+			"digits and hyphens, at most 63, starting and ending with a letter or digit (e.g. observability-local), "+
+			"and not 16 characters of a-z and 2-7, the shape of a random demo id; leave environment out for an "+
+			"ordinary demo", clean(env))
+	}
 	port, err := t.port(a.Port)
 	if err != nil {
 		return "", err
@@ -168,6 +185,15 @@ func (t *tools) publish(ctx context.Context, c caller, raw json.RawMessage) (str
 	co, err := c.Checkout(sess, a.Root)
 	if err != nil {
 		return "", err
+	}
+	req := PublishRequest{Name: name, Port: port, Session: sess.ID, SessionName: sess.Title, Root: co.Path, Branch: co.Branch}
+	if env != "" {
+		// The project the environment is reserved for: the repository, which every linked
+		// worktree of it shares, or the directory itself without Git.
+		req.Environment, req.Project = env, co.Path
+		if co.Git && co.CommonDir != "" {
+			req.Project = co.CommonDir
+		}
 	}
 	// What is already published, so that a demo the gateway hands back again (it answers an
 	// identical publication with the demo it has) is never taken down below.
@@ -179,26 +205,29 @@ func (t *tools) publish(ctx context.Context, c caller, raw json.RawMessage) (str
 	for _, b := range before {
 		existed[b.ID] = true
 	}
-	d, err := t.client.Publish(ctx, PublishRequest{Name: name, Port: port, Session: sess.ID, SessionName: sess.Title,
-		Root: co.Path, Branch: co.Branch})
+	d, err := t.client.Publish(ctx, req)
 	if err != nil {
 		return "", t.gatewayFailure(err, "nothing was published")
 	}
 	again := existed[d.ID]
-	link, ok := directURL(d.URL, c.PublicURL(), d.Name, d.ID)
+	link, ok := demoURL(d, c.PublicURL())
+	if ok && d.Environment != env {
+		// Never a demo of the other kind, or of another environment, in place of the one asked for.
+		ok = false
+	}
 	if !ok {
 		if again {
 			return "", fmt.Errorf("the demo gateway gave the link %q for demo %s, which was published before, not an "+
-				"https link under %s/demo/; the demo was left as it was. Check the gateway's --site, or end it with "+
-				"demo_unpublish(id %q)", clean(d.URL), d.ID, c.PublicURL(), d.ID)
+				"https link under %s/demo/ for %s; the demo was left as it was. Check the gateway's --site, or end it with "+
+				"demo_unpublish(id %q)", clean(d.URL), d.ID, c.PublicURL(), wanted(env), d.ID)
 		}
 		// A new demo whose link the user could not open: take it down again.
 		if uerr := t.client.Unpublish(ctx, d.ID, sess.ID); uerr != nil && !errors.Is(uerr, ErrNotFound) {
-			return "", fmt.Errorf("the demo gateway gave the link %q, not an https link under %s/demo/, and "+
-				"unpublishing it again failed (%v): end it with demo_unpublish(id %q)", clean(d.URL), c.PublicURL(), uerr, d.ID)
+			return "", fmt.Errorf("the demo gateway gave the link %q, not an https link under %s/demo/ for %s, and "+
+				"unpublishing it again failed (%v): end it with demo_unpublish(id %q)", clean(d.URL), c.PublicURL(), wanted(env), uerr, d.ID)
 		}
-		return "", fmt.Errorf("the demo gateway gave the link %q, not an https link under %s/demo/; it was "+
-			"unpublished again and nothing stays published. Check the gateway's --site", clean(d.URL), c.PublicURL())
+		return "", fmt.Errorf("the demo gateway gave the link %q, not an https link under %s/demo/ for %s; it was "+
+			"unpublished again and nothing stays published. Check the gateway's --site and version", clean(d.URL), c.PublicURL(), wanted(env))
 	}
 	where := co.Path
 	if co.Branch != "" {
@@ -216,6 +245,10 @@ func (t *tools) publish(ctx context.Context, c caller, raw json.RawMessage) (str
 		fmt.Sprintf("%s %s: %s", verb, d.Name, link),
 		fmt.Sprintf("id %s · app 127.0.0.1:%d · root %s · AoE session %q", d.ID, d.Port, where, sess.Title),
 	}
+	if env != "" {
+		lines = append(lines, fmt.Sprintf("Static environment %s, reserved for this project on this machine: the link stays "+
+			"the same when the project publishes it again, from any of its worktrees or sessions.", env))
+	}
 	if d.Status != "running" {
 		return "", fmt.Errorf("%s\nThe demo gateway reports the app %s: its link does not work yet. Check that the app "+
 			"still listens on 127.0.0.1:%d and see demo_list, or end it with demo_unpublish(id %q)",
@@ -232,6 +265,14 @@ func orUnknown(s string) string {
 		return "in an unknown state"
 	}
 	return clean(s)
+}
+
+// wanted names the host a publication asked for, for errors.
+func wanted(env string) string {
+	if env == "" {
+		return "a demo of its own (no environment)"
+	}
+	return "environment " + env
 }
 
 // port reads a port given as a JSON number or a numeric string and checks it may be published.
@@ -269,13 +310,14 @@ func (t *tools) gatewayFailure(err error, after string) error {
 }
 
 type listed struct {
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	URL    string `json:"url"` // the demo's own origin (directURL), "" when the gateway's link is not usable
-	Status string `json:"status"`
-	Port   int    `json:"port"`
-	Root   string `json:"root"`
-	Branch string `json:"branch,omitempty"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	URL         string `json:"url"` // the demo's own origin (demoURL), "" when the gateway's link is not usable
+	Status      string `json:"status"`
+	Port        int    `json:"port"`
+	Root        string `json:"root"`
+	Branch      string `json:"branch,omitempty"`
+	Environment string `json:"environment,omitempty"`
 }
 
 func (t *tools) list(ctx context.Context, c caller, raw json.RawMessage) (string, error) {
@@ -297,8 +339,13 @@ func (t *tools) list(ctx context.Context, c caller, raw json.RawMessage) (string
 			others++
 			continue
 		}
-		link, _ := directURL(d.URL, c.PublicURL(), d.Name, d.ID)
-		mine = append(mine, listed{ID: d.ID, Name: d.Name, URL: link, Status: d.Status, Port: d.Port, Root: d.Root, Branch: d.Branch})
+		link, _ := demoURL(d, c.PublicURL())
+		env := ""
+		if validEnvironment(d.Environment) {
+			env = d.Environment
+		}
+		mine = append(mine, listed{ID: d.ID, Name: d.Name, URL: link, Status: d.Status, Port: d.Port, Root: d.Root, Branch: d.Branch,
+			Environment: env})
 	}
 	sort.Slice(mine, func(i, j int) bool {
 		return mine[i].Name < mine[j].Name || mine[i].Name == mine[j].Name && mine[i].ID < mine[j].ID
