@@ -379,7 +379,8 @@ are never decoded, kept or sent.
 Needs Go (see `go.mod`); no other dependencies. The AoE history tests need `python3` (they are
 skipped without it, except in CI). With Node.js installed (18 or later), `make`
 also runs the page scripts' tests in `web/testdata/` (the last-hour filter, the grouping, the
-File Workspaces menu, the code panel and what the pages do across windows) on fixtures and a
+File Workspaces menu, the code panel, the code view's Changes in Tree and List, and what the
+pages do across windows) on fixtures and a
 small fake DOM, with nothing fetched; without Node they are skipped, except in CI.
 
 ```sh

@@ -1,6 +1,7 @@
 // Tests of the code view page's script (../code-view.js) in the desktop's code panel and
-// elsewhere: what its home button, Escape and moving between files do. The script runs in a
-// VM context on the fake DOM, with the API answered from fixtures.
+// elsewhere: what its home button, Escape and moving between files do, and its Files and
+// Changes tabs, with Changes in Tree and List, filtered, and opening each change's diff. The
+// script runs in a VM context on the fake DOM, with the API answered from fixtures.
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
