@@ -41,6 +41,10 @@
   //       button[type="button"][aria-label="Send message"]     with no turn running, or
   //       button[aria-label="Stop"] and
   //       button[type="button"][data-tour="acp-queue-send"]    while a turn runs.
+  // AoE v1.28.0 renders the same composer without the button's data-tour mark: while a turn
+  // runs, composer-actions holds, besides the plugins' actions, a button[type="button"] named
+  // Stop and one button[type="button"] named as one of TURN_NAMES (or, offline, TURN_OFFLINE).
+  // Unmarked, that button counts only in exactly that pair.
   // Inactive session views and a collapsed composer are inert; approvals and the agent's
   // questions are alert dialogs; AoE's dialogs are aria-modal.
   var STOP_LABEL = "Stop", QUEUE_TOUR = "acp-queue-send", PLUGIN_ACTION = "plugin-composer-action";
@@ -111,8 +115,9 @@
   function isOff(b) { return b.disabled === true || b.getAttribute("aria-disabled") === "true"; }
 
   // The native button the composer offers now, with what it does: {button, action, offline},
-  // or null when the composer's buttons are not one of AoE's two sets (Send alone, or Stop with
-  // the button beside it) or the button has a name the bar does not know.
+  // or null when the composer's buttons are not one of AoE's sets (Send alone; v1.27.0's marked
+  // button, beside Stop; v1.28.0's Stop and one unmarked button beside it) or the button has a
+  // name the bar does not know.
   function nativeAction(actions) {
     var buttons = actions.querySelectorAll("button"), stops = [], turn = [], other = [], i;
     for (i = 0; i < buttons.length; i++) {
@@ -130,8 +135,10 @@
       if (IDLE_OFFLINE.test(name)) return { button: button, action: SEND, offline: true };
       return null;
     }
-    if (turn.length !== 1 || stops.length > 1 || other.length) return null;
-    button = turn[0];
+    if (turn.length === 1 && stops.length <= 1 && !other.length) button = turn[0]; // v1.27.0
+    else if (!turn.length && stops.length === 1 && other.length === 1 && stops[0].getAttribute("type") === "button" &&
+      visible(stops[0])) button = other[0]; // v1.28.0: the one button beside a Stop on screen
+    else return null;
     name = button.getAttribute("aria-label") || "";
     if (TURN_NAMES.hasOwnProperty(name)) {
       var action = TURN_NAMES[name];

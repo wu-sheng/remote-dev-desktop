@@ -1,7 +1,8 @@
 // Tests of the desktop's phone Send message bar (../desktop-sendbar.js): when it shows, which of
 // AoE's composer buttons it stands for and how it labels them, and that a tap presses that native
-// button once. The dashboard is a fake DOM shaped like AoE v1.27.0's structured view; nothing is
-// fetched or sent, and the draft is never read (reading it throws). Run: node --test web/testdata/*.test.js
+// button once. The dashboard is a fake DOM shaped like AoE v1.27.0's and v1.28.0's structured
+// views; nothing is fetched or sent, and the draft is never read (reading it throws).
+// Run: node --test web/testdata/*.test.js
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
@@ -72,10 +73,11 @@ function desk(opt) {
 // A session's structured view in the dashboard, as AoE v1.27.0 renders it: the session's view
 // (inert and aria-hidden when another session's is shown), its composer box, the composer form
 // with its textarea and, in composer-actions, plugin actions and either Send message (idle) or
-// Stop and the button beside it (busy). Clicking a native button counts, and, as AoE does once
-// it has taken the message, empties the draft (its button goes off).
+// Stop and the button beside it (busy). With marked: false, as v1.28.0 renders it: the button
+// beside Stop has no data-tour mark. Clicking a native button counts, and, as AoE does once it
+// has taken the message, empties the draft (its button goes off).
 function aoe(fdoc, sid, opt) {
-  opt = Object.assign({ busy: false, label: null, title: null, disabled: false, blocked: false, plugins: 0,
+  opt = Object.assign({ busy: false, marked: true, label: null, title: null, disabled: false, blocked: false, plugins: 0,
     collapsed: false, inactive: false, clears: true }, opt);
   const view = mk(fdoc, "div", {}, fdoc.body);
   setActive(view, !opt.inactive);
@@ -103,8 +105,9 @@ function aoe(fdoc, sid, opt) {
     stop = mk(fdoc, "button", { type: "button", "aria-label": "Stop", title: "Stop the agent" }, actions);
     stop._rect = { left: 250, top: 700, width: 70, height: 32 };
     stop.addEventListener("click", () => clicks.stop++);
-    send = mk(fdoc, "button", { type: "button", "aria-label": opt.label || "Queue follow-up message", "data-tour": "acp-queue-send",
-      title: opt.title || (opt.disabled ? "Type a message to queue" : "Queue follow-up (sent when current turn ends), Enter") }, actions);
+    send = mk(fdoc, "button", Object.assign({ type: "button", "aria-label": opt.label || "Queue follow-up message",
+      title: opt.title || (opt.disabled ? "Type a message to queue" : "Queue follow-up (sent when current turn ends), Enter") },
+    opt.marked ? { "data-tour": "acp-queue-send" } : {}), actions);
   } else {
     send = mk(fdoc, "button", { type: "button", "aria-label": opt.label || "Send message",
       title: opt.title || (opt.disabled ? "Type a message to send" : "Send, Enter") }, actions);
@@ -251,7 +254,6 @@ test("any other set of composer buttons is left alone", () => {
     "Stop alone": (c) => c.send.remove(),
     "two Stops": (c) => mk(c.form.ownerDocument, "button", { type: "button", "aria-label": "Stop" }, c.actions),
     "an unknown button beside them": (c) => mk(c.form.ownerDocument, "button", { type: "button", "aria-label": "Retry" }, c.actions),
-    "queue name without its tour mark": (c) => c.send.removeAttribute("data-tour"),
     "an unknown name on the queue button": (c) => c.send.setAttribute("aria-label", "Queue follow-up"),
     "a submit button": (c) => c.send.setAttribute("type", "submit"),
     "Stop marked as the queue button": (c) => { c.send.remove(); c.stop.setAttribute("data-tour", "acp-queue-send"); },
@@ -273,6 +275,101 @@ test("any other set of composer buttons is left alone", () => {
     const c = aoe(win.document, SID);
     change(c);
     is(S.findSend(win.document, SID).button, null, name);
+  }
+});
+
+const MIDTURN = [["Queue follow-up message", "queue", "Queue message", "Queue follow-up (sent when current turn ends), Enter", "Type a message to queue"],
+  ["Send message into the current turn", "steer", "Send message", "Send into the current turn, Enter", "Type a message to send"]];
+
+test("busy on AoE v1.28.0: the unmarked button paired with Stop, ready or empty", () => {
+  for (const [label, mode, barLabel, title, emptyNote] of MIDTURN) {
+    for (const plugins of [0, 2]) {
+      const name = label + ", " + plugins + " plugins";
+      const win = new Window({ origin: ORIGIN });
+      const fdoc = win.document;
+      const c = aoe(fdoc, SID, { busy: true, marked: false, label, title, plugins });
+      assert.equal(c.send.hasAttribute("data-tour"), false, name);
+      let f = S.findSend(fdoc, SID);
+      is(f.button, c.send, name);
+      isNot(f.button, c.stop, name + ": Stop");
+      assert.deepEqual([f.kind, f.action.mode, f.action.label, f.note], ["ready", mode, barLabel, ""], name);
+      c.send.disabled = true;
+      f = S.findSend(fdoc, SID);
+      is(f.button, c.send, name + ", empty");
+      assert.deepEqual([f.kind, f.note], ["empty", emptyNote], name);
+      c.ta.disabled = true;
+      assert.equal(S.findSend(fdoc, SID).kind, "empty", name + ", blocked");
+    }
+  }
+  // Stop listed after the button pairs as well.
+  const win = new Window({ origin: ORIGIN });
+  const c = aoe(win.document, SID, { busy: true, marked: false });
+  c.actions.appendChild(c.stop);
+  is(S.findSend(win.document, SID).button, c.send, "Stop after the button");
+});
+
+test("busy on AoE v1.28.0 while the session is not connected: shown unavailable", () => {
+  const win = new Window({ origin: ORIGIN });
+  const fdoc = win.document;
+  let c = aoe(fdoc, SID, { busy: true, marked: false, title: "Queue follow-up, will send on resume, Enter" });
+  let f = S.findSend(fdoc, SID);
+  is(f.button, c.send);
+  assert.deepEqual([f.kind, f.action.label, f.note], ["offline", "Queue message", "Queuing is unavailable while the session is not connected"]);
+  c.send.setAttribute("title", "Something else");
+  assert.equal(S.findSend(fdoc, SID).kind, "offline", "a title the bar does not know is not ready");
+  for (const label of ["Pending until Codex is ready", "Pending until Kiro is ready", "Queue follow-up while disconnected, Enter"]) {
+    c.view.remove();
+    c = aoe(fdoc, SID, { busy: true, marked: false, label, title: label });
+    f = S.findSend(fdoc, SID);
+    is(f.button, c.send, label);
+    assert.deepEqual([f.kind, f.action.label], ["offline", "Queue message"], label);
+  }
+});
+
+test("busy on AoE v1.28.0: any other set of unmarked buttons is left alone", () => {
+  const add = (c, attrs) => mk(c.form.ownerDocument, "button", Object.assign({ type: "button" }, attrs), c.actions);
+  const cases = {
+    "Stop alone": (c) => c.send.remove(),
+    "no Stop": (c) => c.stop.remove(),
+    "two Stops": (c) => add(c, { "aria-label": "Stop" }),
+    "the other mid-turn button too": (c) => add(c, { "aria-label": c.send.getAttribute("aria-label") === "Queue follow-up message" ?
+      "Send message into the current turn" : "Queue follow-up message" }),
+    "the same mid-turn button twice": (c) => add(c, { "aria-label": c.send.getAttribute("aria-label") }),
+    "an idle Send beside them": (c) => add(c, { "aria-label": "Send message" }),
+    "an unknown button beside them": (c) => add(c, { "aria-label": "Retry" }),
+    "a nameless button beside them": (c) => add(c, {}),
+    "a marked queue button beside them": (c) => add(c, { "aria-label": "Queue follow-up message", "data-tour": "acp-queue-send" }),
+    "idle Send beside Stop": (c) => c.send.setAttribute("aria-label", "Send message"),
+    "a shortened name": (c) => c.send.setAttribute("aria-label", "Queue follow-up"),
+    "a name in another case": (c) => c.send.setAttribute("aria-label", c.send.getAttribute("aria-label").toLowerCase()),
+    "a name with a trailing space": (c) => c.send.setAttribute("aria-label", c.send.getAttribute("aria-label") + " "),
+    "a name with a period": (c) => c.send.setAttribute("aria-label", c.send.getAttribute("aria-label") + "."),
+    "no name, only the title": (c) => c.send.removeAttribute("aria-label"),
+    "the mid-turn button is a plugin action": (c) => c.send.setAttribute("data-testid", "plugin-composer-action"),
+    "a plugin action named Stop is no Stop": (c) => c.stop.setAttribute("data-testid", "plugin-composer-action"),
+    "Stop named in its title only": (c) => c.stop.removeAttribute("aria-label"),
+    "Stop renamed": (c) => c.stop.setAttribute("aria-label", "Stop the agent"),
+    "a submit Stop": (c) => c.stop.setAttribute("type", "submit"),
+    "Stop with no type": (c) => c.stop.removeAttribute("type"),
+    "Stop hidden": (c) => c.stop.setAttribute("hidden", ""),
+    "Stop not laid out": (c) => { c.stop.style.display = "none"; },
+    "Stop invisible": (c) => { c.stop.style.visibility = "hidden"; },
+    "Stop aria-hidden": (c) => c.stop.setAttribute("aria-hidden", "true"),
+    "a submit mid-turn button": (c) => c.send.setAttribute("type", "submit"),
+    "the mid-turn button not laid out": (c) => { c.send.style.display = "none"; },
+    "Stop marked as the queue button": (c) => { c.send.remove(); c.stop.setAttribute("data-tour", "acp-queue-send"); },
+    "the mid-turn button named Stop": (c) => c.send.setAttribute("aria-label", "Stop"),
+  };
+  for (const [label] of MIDTURN) {
+    for (const [name, change] of Object.entries(cases)) {
+      const win = new Window({ origin: ORIGIN });
+      const c = aoe(win.document, SID, { busy: true, marked: false, label, plugins: 1 });
+      is(S.findSend(win.document, SID).button, c.send, label + ", before: " + name);
+      change(c);
+      const f = S.findSend(win.document, SID);
+      is(f.button, null, label + ": " + name);
+      isNot(f.button, c.stop, label + ": " + name + ": Stop");
+    }
   }
 });
 
@@ -411,11 +508,41 @@ test("taps in a row press once; a key press works like a tap", async () => {
 });
 
 test("busy: a tap queues through AoE's own queue button and never presses Stop", async () => {
-  for (const label of ["Queue follow-up message", "Send message into the current turn"]) {
-    const d = open({ busy: true, label });
-    tap(d);
-    await settle();
-    assert.deepEqual(d.c.clicks, { send: 1, stop: 0, plugin: 0 }, label);
+  for (const marked of [true, false]) {
+    for (const [label, , barLabel] of MIDTURN) {
+      const name = label + (marked ? ", v1.27.0" : ", v1.28.0");
+      const d = open({ busy: true, marked, label, plugins: 1 });
+      assert.deepEqual([shown(d), enabled(d), d.label.textContent], [true, true, barLabel], name);
+      tap(d); tap(d);
+      await settle();
+      assert.deepEqual(d.c.clicks, { send: 1, stop: 0, plugin: 0 }, name);
+      tap(d);
+      await settle();
+      assert.deepEqual(d.c.clicks, { send: 1, stop: 0, plugin: 0 }, name + ": AoE emptied the draft");
+    }
+  }
+});
+
+test("busy on AoE v1.28.0: dialogs, approvals, edits and overlays take over; nothing is pressed", async () => {
+  const takeovers = {
+    approval: (c) => mk(c.form.ownerDocument, "div", { role: "alertdialog", "aria-label": "Approval needed: Bash" }, c.view),
+    question: (c) => mk(c.form.ownerDocument, "div", { role: "alertdialog", "aria-label": "Question from the agent" }, c.view),
+    dialog: (c) => mk(c.form.ownerDocument, "div", { role: "dialog", "aria-modal": "true" }, c.view),
+    edit: (c) => mk(c.form.ownerDocument, "form", { "data-aui-composer-type": "edit" }, c.view),
+    sheet: (c) => { mk(c.form.ownerDocument, "div", {}, c.form.ownerDocument.body)._rect = { left: 0, top: 500, width: 390, height: 344 }; },
+    "a desktop panel": (c, d) => d.block(true),
+  };
+  for (const [label] of MIDTURN) {
+    for (const [name, take] of Object.entries(takeovers)) {
+      const d = open({ busy: true, marked: false, label });
+      assert.equal(shown(d), true, label + ", before: " + name);
+      take(d.c, d);
+      d.sb.sync();
+      assert.equal(shown(d), false, label + ": " + name);
+      tap(d);
+      await settle();
+      assert.deepEqual(d.c.clicks, { send: 0, stop: 0, plugin: 0 }, label + ": " + name);
+    }
   }
 });
 
@@ -423,7 +550,12 @@ test("an unavailable action is never pressed", async () => {
   const cases = [[{ disabled: true }, "empty"], [{ blocked: true, disabled: true }, "blocked"],
     [{ label: "Queue message until session resumes" }, "idle, disconnected"],
     [{ busy: true, title: "Queue follow-up, will send on resume, Enter" }, "busy, disconnected"],
-    [{ busy: true, label: "Pending until Claude is ready", title: "Pending until Claude is ready" }, "busy, pending"]];
+    [{ busy: true, label: "Pending until Claude is ready", title: "Pending until Claude is ready" }, "busy, pending"],
+    [{ busy: true, marked: false, disabled: true }, "v1.28.0, empty"],
+    [{ busy: true, marked: false, label: "Send message into the current turn", disabled: true }, "v1.28.0, mid-turn send, empty"],
+    [{ busy: true, marked: false, title: "Queue follow-up, will send on resume, Enter" }, "v1.28.0, disconnected"],
+    [{ busy: true, marked: false, label: "Pending until Codex is ready", title: "Pending until Codex is ready" }, "v1.28.0, pending"],
+    [{ busy: true, marked: false, label: "Queue follow-up while disconnected, Enter", title: "Queue follow-up while disconnected, Enter" }, "v1.28.0, queue while disconnected"]];
   for (const [opt, name] of cases) {
     const d = open(opt);
     assert.equal(shown(d), true, name);
@@ -461,6 +593,27 @@ test("if the composer changes between the tap and the press, nothing is pressed"
   d.block(true);
   await settle();
   assert.equal(d.c.clicks.send, 0);
+  // On v1.28.0, the unmarked button is renamed, loses its pairing, or the turn ends.
+  const changes = {
+    "renamed to the mid-turn send": (c) => c.send.setAttribute("aria-label", "Send message into the current turn"),
+    "renamed to something else": (c) => c.send.setAttribute("aria-label", "Retry"),
+    "a second Stop": (c) => mk(c.form.ownerDocument, "button", { type: "button", "aria-label": "Stop" }, c.actions),
+    "Stop goes away": (c) => c.stop.remove(),
+    "an unknown button": (c) => mk(c.form.ownerDocument, "button", { type: "button", "aria-label": "Retry" }, c.actions),
+  };
+  for (const [name, change] of Object.entries(changes)) {
+    d = open({ busy: true, marked: false });
+    tap(d);
+    change(d.c);
+    await settle();
+    assert.deepEqual(d.c.clicks, { send: 0, stop: 0, plugin: 0 }, name);
+  }
+  d = open({ busy: true, marked: false });
+  tap(d);
+  d.c.view.remove();
+  const idle = aoe(d.fdoc(), SID);
+  await settle();
+  assert.deepEqual([d.c.clicks.send, d.c.clicks.stop, idle.clicks.send], [0, 0, 0], "the turn ends");
 });
 
 test("an autocorrect replacement is let into the draft before the press", async () => {
