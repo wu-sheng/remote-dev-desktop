@@ -23,8 +23,17 @@ var DesktopScript []byte
 // scriptMark is where the desktop page takes DesktopScript.
 const scriptMark = "/*desktop-workspaces.js*/"
 
+// SystemScript is the desktop page's System panel script: this machine's charts and top
+// processes. The page carries it inline too, and testdata/ has its tests.
+//
+//go:embed desktop-system.js
+var SystemScript []byte
+
+// systemMark is where the desktop page takes SystemScript.
+const systemMark = "/*desktop-system.js*/"
+
 // Desktop is the desktop frame page: the top bar and the dashboard in an iframe.
-var Desktop = bytes.Replace(desktopPage, []byte(scriptMark), DesktopScript, 1)
+var Desktop = bytes.Replace(bytes.Replace(desktopPage, []byte(scriptMark), DesktopScript, 1), []byte(systemMark), SystemScript, 1)
 
 // Login is the sign-in page HAProxy serves.
 //

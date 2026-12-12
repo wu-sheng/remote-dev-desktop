@@ -136,6 +136,66 @@ a.sname:hover{color:var(--accent)}
 #panel .accts{columns:2;column-gap:12px;padding:10px 12px 2px}
 #panel .acct{break-inside:avoid;border:1px solid #1f2530;border-radius:10px;margin-bottom:10px}
 }
+/* System: this machine's health, centered under the top bar, as wide as the window allows up
+   to 1400 px; its cards in one column on phones, two from 760 px, three from 1400 px. */
+#syspanel{position:fixed;z-index:3;top:calc(50px + env(safe-area-inset-top));left:max(8px,env(safe-area-inset-left));right:max(8px,env(safe-area-inset-right));margin:0 auto;max-width:1400px;max-height:calc(100dvh - 58px - env(safe-area-inset-top) - env(safe-area-inset-bottom));overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;background:var(--panel);border:1px solid #262c37;border-radius:12px;box-shadow:0 24px 60px rgba(0,0,0,.5);display:none}
+#syspanel.open{display:block}
+#syspanel:focus{outline:none}
+.syshdr{position:sticky;top:0;z-index:1;display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;padding:10px 14px;border-bottom:1px solid #1b2029;background:var(--panel)}
+.syshdr h2{margin:0;font-size:14px;font-weight:650}
+.sysinfo{color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
+.sysstatus{margin-left:auto;color:var(--ok);font-size:12px}
+.sysstatus.bad{color:var(--bad)}
+.syshdr .btn{height:26px}
+.sysstate{padding:18px 16px}
+.sysstate .btn{margin-top:8px}
+.sysgrid{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;padding:10px}
+@media (min-width:760px){.sysgrid{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;padding:12px}}
+@media (min-width:1400px){.sysgrid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.sysgrid[hidden],.sysstate[hidden],.syserr[hidden],.sysempty[hidden],.systable[hidden],#syspanel .sysnote[hidden]{display:none}
+.syscard{min-width:0;padding:12px 14px;border:1px solid #1f2530;border-radius:10px;background:#0e1118}
+.syscardh{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px}
+.syscard h3{margin:0;font-size:13px;font-weight:650}
+.sysmeta{color:var(--muted);font-size:11.5px;overflow-wrap:anywhere}
+.syschart{margin:10px 0 0}
+.sysplot{position:relative;height:120px}
+.sysplot svg{display:block;width:100%;height:100%;overflow:visible}
+.sysgrid-line{stroke:#232934;stroke-width:1}
+.sysline{stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+.sysarea{opacity:.16}
+.sysy{position:absolute;left:0;padding-right:4px;font-size:10.5px;line-height:1;color:var(--muted);background:#0e1118;font-variant-numeric:tabular-nums}
+.systop{top:3px}.sysmid{top:calc(50% + 3px)}
+.sysempty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:12px}
+.sysx{display:flex;justify-content:space-between;gap:8px;margin-top:4px;font-size:10.5px;color:var(--muted)}
+.syslegend{display:flex;flex-wrap:wrap;gap:4px 14px;margin:8px 0 0;padding:0;list-style:none;font-size:12px;color:#c4c9d3}
+.syslegend li{display:inline-flex;align-items:center;gap:6px;min-width:0;overflow-wrap:anywhere}
+.syslegend b{color:var(--text);font-weight:600;font-variant-numeric:tabular-nums}
+.sysswatch{flex:none;width:18px;height:0;border-top:2px solid}
+.sw-dashed{border-top-style:dashed}.sw-dotted{border-top-style:dotted}
+.syserr{margin:8px 0 0;font-size:12px;color:var(--bad);overflow-wrap:anywhere}
+#syspanel .sysnote{margin:8px 0 0;font-size:11.5px;color:var(--muted)}
+.sysfslist{display:flex;flex-direction:column;gap:8px;margin-top:12px}
+.sysfsh{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 10px;font-size:12.5px}
+.sysfsh b{font-weight:600;overflow-wrap:anywhere}
+.sysfsh span{color:#c4c9d3;font-variant-numeric:tabular-nums}
+.sysfs .bar{margin:4px 0 3px}
+.sysfs small{color:var(--muted);font-size:11px;overflow-wrap:anywhere}
+.sysprocs summary{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px;cursor:pointer;list-style:none}
+.sysprocs summary::-webkit-details-marker{display:none}
+.sysprocs summary h3::before{content:"▸";display:inline-block;width:14px;color:var(--muted);transition:transform .15s}
+.sysprocs details[open] summary h3::before{transform:rotate(90deg)}
+.sysprocs summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}
+.systools{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:10px;font-size:12px;color:var(--muted)}
+.systools .btn{height:26px}
+.systools .btn[aria-pressed="true"]{border-color:rgba(227,164,71,.55);background:rgba(227,164,71,.08);color:var(--accent)}
+.systable{width:100%;margin-top:8px;border-collapse:collapse;table-layout:fixed;font-size:12px}
+.systable th{padding:4px 6px;text-align:left;font-weight:600;color:var(--muted);border-bottom:1px solid #1b2029}
+.systable td{padding:5px 6px;border-bottom:1px solid #161a22;vertical-align:top}
+.systable .num{width:5.5em;text-align:right;font-variant-numeric:tabular-nums}
+.systable .pname b{display:block;font-weight:600;overflow-wrap:anywhere}
+.systable .pname small{color:var(--muted);font-size:11px;overflow-wrap:anywhere}
+.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+@media (max-width:700px){.sysplot{height:100px}.syshdr .btn,.systools .btn{height:34px}.sysinfo{order:1;flex-basis:100%}}
 @media (max-width:1600px){.tag{display:none}}
 @media (max-width:1250px){.host span{display:none}}
 @media (max-width:1100px){.upd{display:none}}
@@ -172,6 +232,7 @@ a.sname:hover{color:var(--accent)}
   <nav id="features" aria-label="Desktop tools">
     <button class="usage" id="usage" type="button" title="Agent usage" aria-expanded="false" aria-controls="panel"><span class="pill all"><span class="lbl">Usage</span></span></button>
     <button class="btn dropdown" id="codeBtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="codepanel">File Workspaces<svg class="chev" width="10" height="10" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    <button class="btn dropdown" id="sysBtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="syspanel" title="This machine's CPU, memory, disks and network">System<svg class="chev" width="10" height="10" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
   </nav>
   <span class="upd" id="upd"></span>
   <div class="host" id="host" title="Connection"><i></i><span id="hostname"></span></div>
@@ -186,6 +247,7 @@ a.sname:hover{color:var(--accent)}
 </header>
 <div id="panel" role="dialog" aria-label="Agent usage"></div>
 <div id="codepanel" role="dialog" aria-label="File Workspaces" tabindex="-1"></div>
+<div id="syspanel" role="dialog" aria-labelledby="sysTitle" tabindex="-1"></div>
 <div id="safeArea" aria-hidden="true"></div>
 <div id="stage">
   <iframe id="app" title="Agent of Empires dashboard" allow="clipboard-read; clipboard-write; fullscreen; microphone"></iframe>
@@ -202,6 +264,7 @@ a.sname:hover{color:var(--accent)}
   </section>
 </div>
 <script>/*desktop-workspaces.js*/</script>
+<script>/*desktop-system.js*/</script>
 <script>
 (function () {
   var frame = document.getElementById("app"), unframe = document.getElementById("unframe");
@@ -574,7 +637,7 @@ a.sname:hover{color:var(--accent)}
   usageBtn.addEventListener("click", function (e) {
     e.stopPropagation();
     var open = !panel.classList.contains("open");
-    closeMenu(); closeCode();
+    closeMenu(); closeCode(); closeSystem();
     panel.classList.toggle("open", open);
     usageBtn.setAttribute("aria-expanded", String(open));
     if (open) { renderPanel(); if (Date.now() - loadedAt > 30000) load(); }
@@ -586,7 +649,7 @@ a.sname:hover{color:var(--accent)}
   }
   menuToggle.addEventListener("click", function (e) {
     e.stopPropagation();
-    closePanel(); closeCode();
+    closePanel(); closeCode(); closeSystem();
     menuToggle.setAttribute("aria-expanded", String(features.classList.toggle("open")));
   });
   function closePanel() { panel.classList.remove("open"); usageBtn.setAttribute("aria-expanded", "false"); }
@@ -594,16 +657,18 @@ a.sname:hover{color:var(--accent)}
     if (!features.contains(e.target)) closeMenu();
     if (!panel.contains(e.target)) closePanel();
     if (!codePanel.contains(e.target)) closeCode();
+    if (!sysPanel.contains(e.target)) closeSystem();
   });
   // Escape closes the open menus; with none open, the code panel (which listens on the window).
   document.addEventListener("keydown", function (e) {
     if (e.key !== "Escape") return;
-    var any = panel.classList.contains("open") || codePanel.classList.contains("open") || features.classList.contains("open");
-    closePanel(); closeCode(true); closeMenu();
+    var any = panel.classList.contains("open") || codePanel.classList.contains("open") || features.classList.contains("open") ||
+      sysPanel.classList.contains("open");
+    closePanel(); closeCode(true); closeMenu(); closeSystem(true);
     if (any) e.preventDefault();
   });
   // Clicks inside the dashboard do not reach this document; close the panels on focus loss too.
-  window.addEventListener("blur", function () { closePanel(); closeCode(); closeMenu(); });
+  window.addEventListener("blur", function () { closePanel(); closeCode(); closeMenu(); closeSystem(); });
 
   // ---- code view (desktop platform: GET /desk-api/code-view/sessions/{id}) -------------
   // File Workspaces lists the sessions aoe shows that were active in the last hour, grouped as
@@ -622,7 +687,7 @@ a.sname:hover{color:var(--accent)}
     link: document.getElementById("viewerOpen"), closeBtn: document.getElementById("viewerClose")
   });
   function showCode(href, from) {
-    closePanel(); closeCode(); closeMenu();
+    closePanel(); closeCode(); closeMenu(); closeSystem();
     viewer.open(href, from);
   }
   // Code view links in the dashboard (an agent's link in a conversation) open in the panel too.
@@ -722,7 +787,7 @@ a.sname:hover{color:var(--accent)}
   codeBtn.addEventListener("click", function (e) {
     e.stopPropagation();
     var open = !codePanel.classList.contains("open");
-    closeMenu(); closePanel();
+    closeMenu(); closePanel(); closeSystem();
     codePanel.classList.toggle("open", open);
     codeBtn.setAttribute("aria-expanded", String(open));
     if (open) {
@@ -744,6 +809,40 @@ a.sname:hover{color:var(--accent)}
   addEventListener("storage", function (e) { if (e.key === W.RECENT_KEY && codePanel.classList.contains("open")) workspaces.showRecent(); });
   // An open File Workspaces menu follows aoe's list, and the last hour moves on.
   setInterval(function () { if (codePanel.classList.contains("open")) workspaces.refresh(); }, 30000);
+
+  // ---- System (desktop platform: GET /desk-api/system) -----------------------------------
+  // This machine's CPU, memory, disks and network as charts, and its top processes on demand.
+  // The panel reads only while it is open and the page is visible (see desktop-system.js).
+  var sysBtn = document.getElementById("sysBtn"), sysPanel = document.getElementById("syspanel");
+  var system = window.DeskSystem.createSystemPanel({
+    doc: document, container: sysPanel, getJSON: getJSON, now: function () { return Date.now(); },
+    hidden: function () { return document.visibilityState === "hidden"; },
+    onClose: function () { closeSystem(true); }
+  });
+  // System opens under the top bar; on phones its button is in the Menu dropdown.
+  function sysAnchor() { return shown(sysBtn) ? sysBtn : menuToggle; }
+  sysBtn.addEventListener("click", function (e) {
+    e.stopPropagation();
+    var open = !sysPanel.classList.contains("open");
+    closeMenu(); closePanel(); closeCode();
+    if (!open) { closeSystem(); return; }
+    sysPanel.classList.add("open");
+    sysBtn.setAttribute("aria-expanded", "true");
+    system.open();
+    // Opened from the keyboard, or on phones, where the button went away with the Menu
+    // dropdown, the focus goes into the panel.
+    if (e.detail === 0 || !shown(sysBtn)) sysPanel.focus({ preventScroll: true });
+  });
+  // Closes System, which stops its reads; with back, the focus goes back to its control when
+  // it was inside.
+  function closeSystem(back) {
+    var open = sysPanel.classList.contains("open"), inside = sysPanel.contains(document.activeElement);
+    if (open) system.close();
+    sysPanel.classList.remove("open"); sysBtn.setAttribute("aria-expanded", "false");
+    if (open && back && inside) sysAnchor().focus();
+  }
+  // A hidden page (another tab, a locked phone) reads nothing; shown again, it reads at once.
+  document.addEventListener("visibilitychange", function () { system.visibility(); });
 
   load();
   followSession(sessionOf(last));

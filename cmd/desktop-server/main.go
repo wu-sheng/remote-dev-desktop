@@ -1,7 +1,8 @@
 // Command desktop-server is the backend of the remote development desktop: the platform
 // the desktop's top bar talks to. Its modules today: desktop (the /desktop page itself),
-// usage (token, credit and quota usage of every agent account aoe has registered here) and
-// codeview (the read-only code view at /code-view/{id}).
+// usage (token, credit and quota usage of every agent account aoe has registered here),
+// codeview (the read-only code view at /code-view/{id}) and system (this machine's CPU,
+// memory, disks, network and top processes, read-only).
 //
 // `desktop-server mcp https://<site>` runs the code_view_link MCP tool on stdio instead, for
 // the agents aoe starts (see the README).
@@ -23,6 +24,7 @@ import (
 	"github.com/wu-sheng/remote-dev-desktop/internal/codeview"
 	"github.com/wu-sheng/remote-dev-desktop/internal/desktop"
 	"github.com/wu-sheng/remote-dev-desktop/internal/platform"
+	"github.com/wu-sheng/remote-dev-desktop/internal/system"
 	"github.com/wu-sheng/remote-dev-desktop/internal/usage"
 	"github.com/wu-sheng/remote-dev-desktop/web"
 )
@@ -89,6 +91,7 @@ func main() {
 		usage.New(usage.Options{Home: home, AOEConfig: *aoeConfig, ScanEvery: *scanEvery, QuotaEvery: *quotaEvery,
 			Watch: usage.Watch{Models: list(*watchModels), Efforts: list(*watchEfforts)}, Logger: log}),
 		codeview.New(codeview.Options{Home: home, AOEConfig: *aoeConfig, StateDir: *stateDir, Owner: *owner, Logger: log}),
+		system.New(system.Options{}),
 	)
 	ran := make(chan struct{})
 	go func() {
