@@ -92,7 +92,8 @@ func main() {
 	defer stop()
 
 	plat := platform.New(
-		desktop.New(*owner),
+		// The Slack mode lives at the AoE Channels plugin's fixed path under $HOME.
+		desktop.New(*owner, desktop.NewChannels(desktop.ChannelsFile(home), log)),
 		usage.New(usage.Options{Home: home, AOEConfig: *aoeConfig, ScanEvery: *scanEvery, QuotaEvery: *quotaEvery,
 			Watch: usage.Watch{Models: list(*watchModels), Efforts: list(*watchEfforts)}, Logger: log}),
 		codeview.New(codeview.Options{Home: home, AOEConfig: *aoeConfig, StateDir: *stateDir, Owner: *owner, Logger: log}),

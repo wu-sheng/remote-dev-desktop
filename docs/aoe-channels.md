@@ -39,7 +39,7 @@ in a sandbox relies on AoE's native MCP routing. See
 1. **[Create AoE Channels in Slack][create-app]**. Choose the workspace and review the prefilled
    permissions. To enter the manifest manually, open [Your Apps](https://api.slack.com/apps),
    choose **Create New App → From a manifest** and paste
-   [slack-app-manifest.yaml](https://raw.githubusercontent.com/wu-sheng/aoe-plugin-channels/v0.2.0/slack-app-manifest.yaml).
+   [slack-app-manifest.yaml](https://raw.githubusercontent.com/wu-sheng/aoe-plugin-channels/v0.3.0/slack-app-manifest.yaml).
 2. Install the app to the workspace. Copy the **Bot User OAuth Token** (`xoxb-…`).
 3. Under **Basic Information → App-Level Tokens**, generate a token with the
    `connections:write` scope. Copy this app token (`xapp-…`).
@@ -97,7 +97,7 @@ that account can still read it.
 ### 5. Set the channel and the allowlist
 
 Use the plugin's settings in the AoE dashboard, or edit AoE's `config.toml`. The IDs below are
-examples.
+examples. Replace the example dashboard origin with your site.
 
 ```toml
 [plugins."ws.remotedev.aoe.channels".settings]
@@ -105,6 +105,10 @@ team_id = "T0123ABCD"
 channel_id = "C0123ABCD"
 allowed_user_ids = ["U0123ABCD"]
 dashboard_wait_seconds = 120
+dashboard_activity_window_seconds = 1800
+slack_activity_window_seconds = 300
+blocking_question_timeout_seconds = 1800
+dashboard_url = "https://desktop.example.org"
 question_ttl_minutes = 1440
 max_active_questions = 200
 ```
@@ -114,7 +118,11 @@ max_active_questions = 200
 | `team_id` | The workspace. The worker checks the bot token's workspace with Slack's `auth.test` and stays offline when it differs. |
 | `channel_id` | The one channel for questions. Replies in other channels are ignored. |
 | `allowed_user_ids` | The Slack member IDs whose thread replies reach a session. With an empty list nobody gets through. |
-| `dashboard_wait_seconds` | This VM waits 120 seconds for an AoE dashboard reply. The plugin default of 0 sends immediately. |
+| `dashboard_wait_seconds` | Wait two minutes when a desktop tab is open but idle. |
+| `dashboard_activity_window_seconds` | Enable adaptive delivery and keep the website active for 30 minutes after input. A value of 0 disables adaptive delivery. |
+| `slack_activity_window_seconds` | In Auto, prefer Slack for five minutes after activity in the selected channel, until newer dashboard input. |
+| `blocking_question_timeout_seconds` | Remind once after 30 minutes if an active dashboard user left a blocking question unanswered. |
+| `dashboard_url` | HTTPS origin for links back to a native question or approval. |
 | `question_ttl_minutes` | How long a question stays linked to its session. The default is 24 hours, the maximum 30 days. |
 | `max_active_questions` | How many links the worker keeps. The oldest go first. |
 
@@ -139,28 +147,45 @@ reach those sessions in the meantime.
 
 ## Use it
 
-### Give the website two minutes
+### Auto and Leaving
 
-With `dashboard_wait_seconds = 120`, the agent shows its question in the session.
-Answer in that session's dashboard composer within two minutes to keep Slack quiet.
-If you leave it unanswered, the worker sends the question to Slack and routes thread
-replies back to that session.
+Open the profile at the right of the desktop header. The current mode applies to **every
+session** on this workstation, across browsers and devices. The same menu contains **Log out**.
+The separate connection light opens the host name, desktop health and usage update times.
+A green light confirms that the desktop server responded. Check Slack separately.
 
-| What happens during the two minutes | Result |
+**Leaving** sends new questions straight to Slack and releases unanswered questions already
+waiting. Replies stay in their original threads. A background tab or a quiet period on Slack
+leaves the mode unchanged. Choose **Auto** or interact with the dashboard inside the desktop
+to switch back. Opening the profile or checking the connection light keeps Leaving selected.
+
+In **Auto**, the most recent explicit input takes priority when both channels are active.
+
+| What you do | What happens |
 | --- | --- |
-| You send a message in the same session on the website | The worker suppresses that Slack notification. |
-| You open the page, scroll, type without sending, or leave a tab open | The timer continues. |
-| You answer in another session | Only that other session's pending question is affected. |
-| You archive, trash or delete the session | The worker cancels its pending question. |
+| Close the last desktop tab | Questions go straight to Slack once the server detects the closure. |
+| Leave a tab open without input | The plugin gives you two minutes to reply before sending. |
+| Type, submit a message or use a dashboard control | The website takes priority for 30 minutes. Routine questions stay quiet. |
+| Leave a blocking choice unanswered while using the website | The plugin reminds you once, 30 minutes after the question first appeared. Activity in other sessions cannot push that deadline back. |
+| Post or reply in the configured Slack channel | All sessions prefer Slack for five minutes. Only replies to known question threads go to an agent. |
 
-AoE can clear an unread indicator just because a tab is open. Instead, the worker
-looks for a new dashboard prompt in the session after the question was registered.
-It uses a read-only query against AoE 1.28's local `acp_events.db`. SQLite checks the
-event type, sequence, and source without returning message text. Any submitted dashboard
-message counts, even if it changes the subject. The worker cannot judge what an answer means.
-AoE plugin storage holds one pending question per session across restarts. A new question
-in that session replaces the previous one. If the worker cannot check the event database,
-it keeps Slack quiet and reports the problem to the session.
+The desktop registers each tab with a random ID and sends a heartbeat every ten seconds.
+A tab that closes normally reports its departure. A tab that disappears without reporting
+expires after 75 seconds, plus up to ten seconds for cleanup. Background browser throttling can
+also expire a tab. Presence and automatic return to Auto require the **/desktop** frame.
+Plain AoE pages, including unframed full-screen and standalone views, do not send these
+heartbeats. A worker checks for changes about every five seconds. If desktop state is stale,
+the ordinary dashboard wait provides a fallback.
+
+### Answering a question
+
+- **Channels questions** use the MCP tool `ask`. An agent can pass `blocking=true` when it
+  cannot proceed. A dashboard message submitted in that same session after the question
+  counts as an answer, even if the subject changes. The plugin checks event metadata in
+  AoE 1.28's local `acp_events.db`. Each session can have one pending MCP question.
+- **Native choices and approvals** use their own request IDs. Resolve them on the website.
+  Slack gets a reminder with the session name and a link when configured. The plugin leaves
+  the request text and options in AoE. Replying to a reminder in Slack cannot approve it.
 
 ### Try a question
 
@@ -177,9 +202,7 @@ Try this in a structured session.
 - **`reply(question_id, message)`** posts a follow-up in a thread this session started. An
   answer reaches Slack only when the agent calls `reply`.
 
-Slack sees only what these tools post. Ordinary chat, progress and transcripts stay in AoE. The
-plugin does not forward an agent's built-in question prompts, so tell the agent when to use
-`ask`. A new top-level message in the channel starts nothing.
+Slack sees only what these tools post. Ordinary chat, progress and transcripts stay in AoE. To receive a question you can answer in Slack, tell the agent to use `ask`. A new top-level message in the channel starts nothing.
 
 ## Trust limits
 
@@ -213,7 +236,7 @@ plugin does not forward an agent's built-in question prompts, so tell the agent 
 `scripts/check-boot.sh` does not check AoE Channels or Slack. Check them by hand.
 
 1. Run `aoe plugin list`. Look for `ws.remotedev.aoe.channels` with state `enabled`.
-   Dashboard delay requires version 0.2.0 or later.
+   Adaptive delivery requires version 0.3.0 or later.
 2. Run `aoe plugin logs ws.remotedev.aoe.channels`. It prints the path of the worker's latest
    log. These lines in that log point to a setup problem.
 
@@ -226,8 +249,7 @@ plugin does not forward an agent's built-in question prompts, so tell the agent 
    | `socketmode: could not open a connection, retrying` | The outbound connection to Slack fails. Check the app token. |
 
    The worker never logs the credential file's contents.
-3. In a new structured session, run the prompt from [Use it](#use-it). Leave it unanswered
-   until the delay expires. Check that one question appears in Slack, your thread reply
+3. In a new structured session, run the prompt from [Use it](#use-it). Choose **Leaving** after the question appears. Check that one question appears in Slack, your thread reply
    reaches the session, and the agent's `reply` lands in the same thread.
 4. Repeat step 3 with Codex or Kiro to check the connector path.
 

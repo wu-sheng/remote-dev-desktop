@@ -43,11 +43,14 @@ func TestDesktopCarriesItsScript(t *testing.T) {
 		t.Fatal("the desktop page does not carry its System script inline")
 	}
 	// The scripts are inlined in <script> elements of a page whose owner's name is filled in.
+	if bytes.Contains(Desktop, []byte(channelsMark)) || !bytes.Contains(Desktop, ChannelsScript) {
+		t.Fatal("the desktop page does not carry its Slack mode script inline")
+	}
 	if bytes.Contains(Desktop, []byte(demosMark)) || !bytes.Contains(Desktop, DemosScript) {
 		t.Fatal("the desktop page does not carry its Published Sites script inline")
 	}
 	for name, script := range map[string][]byte{"desktop-workspaces.js": DesktopScript, "desktop-system.js": SystemScript,
-		"desktop-demos.js": DemosScript} {
+		"desktop-demos.js": DemosScript, "desktop-channels.js": ChannelsScript} {
 		low := strings.ToLower(string(script))
 		for _, bad := range []string{"</script", "<!--", ownerMark} {
 			if strings.Contains(low, bad) {
@@ -195,5 +198,41 @@ func TestDesktopReachesCodeThroughFileWorkspaces(t *testing.T) {
 	}
 	if rows < 5 {
 		t.Errorf("found %d File Workspaces row styles", rows)
+	}
+}
+
+// The profile menu holds Slack mode and log out; the connection light stays its own header
+// button, and the host and plan-limit time are in its panel, not the header.
+func TestDesktopProfileAndConnectionMarkup(t *testing.T) {
+	page := string(Desktop)
+	part := func(start, end string) string {
+		i := strings.Index(page, start)
+		if i < 0 {
+			t.Fatalf("no %q in the desktop page", start)
+		}
+		j := strings.Index(page[i:], end)
+		if j < 0 {
+			t.Fatalf("no %q after %q", end, start)
+		}
+		return page[i : i+j]
+	}
+	header := part("<header>", "</header>")
+	profile := part(`<div id="profilepanel"`, `<div id="codepanel"`)
+	conn := part(`<div id="connpanel"`, `<div id="profilepanel"`)
+	for _, want := range []string{`id="slackMode"`, `href="/logout"`} {
+		if !strings.Contains(profile, want) {
+			t.Errorf("the profile menu lacks %s", want)
+		}
+	}
+	if !strings.Contains(header, `id="connBtn"`) || strings.Contains(profile, `id="connBtn"`) {
+		t.Error("the connection light must be a header button outside the profile menu")
+	}
+	for _, id := range []string{`id="hostname"`, `id="upd"`} {
+		if !strings.Contains(conn, id) || strings.Contains(header, id) {
+			t.Errorf("%s belongs in the connection panel, not the header", id)
+		}
+	}
+	if !regexp.MustCompile(`@media \(max-width:379px\),\(min-width:701px\) and \(max-width:796px\)\{\.brand b\{display:none\}\}`).MatchString(page) {
+		t.Error("the brand is not icon-only at its tight widths")
 	}
 }

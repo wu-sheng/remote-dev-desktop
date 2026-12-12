@@ -23,14 +23,16 @@ header{position:relative;z-index:2;flex:none;display:flex;align-items:center;gap
 .brand{display:flex;align-items:center;gap:10px;min-width:0;flex:0 1 auto}
 .brand svg{flex:none}
 .brand b{font-weight:650;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.brand .short,.btn .label-short{display:none}
+.brand .short,.brand .tiny,.btn .label-short{display:none}
+/* the name shrinks and ellipsizes on one line, so a large font never pushes it over the controls */
+.brand{overflow:hidden}
+.brand b{flex:0 1 auto;min-width:0}
 .tag{font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--accent);border:1px solid rgba(227,164,71,.32);background:rgba(227,164,71,.07);padding:2px 8px;border-radius:999px;white-space:nowrap}
 .spacer{flex:1;min-width:8px}
 .usage{display:flex;align-items:center;gap:6px;min-width:0;overflow:hidden;border:0;background:none;color:inherit;font:inherit;cursor:pointer;padding:0}
 .pill{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 9px;border-radius:999px;border:1px solid var(--line);background:#121620;font-size:12px;white-space:nowrap;color:#c9cdd6}
 .usage:hover .pill{border-color:#2f3643}
 .usage.alert{box-shadow:0 0 0 1.5px var(--orange);border-radius:999px;padding:2px}
-.upd{color:var(--muted);font-size:11.5px;white-space:nowrap}
 .pill i,.dot{width:7px;height:7px;border-radius:50%;background:var(--muted);flex:none}
 .pill b{font-weight:600;font-variant-numeric:tabular-nums;color:var(--text)}
 .lv-ok{background:var(--ok)!important}.lv-warn{background:var(--warn)!important}.lv-bad{background:var(--bad)!important}
@@ -72,9 +74,42 @@ header{position:relative;z-index:2;flex:none;display:flex;align-items:center;gap
  .rfiles .codeitem{grid-template-columns:minmax(0,1fr);padding-left:32px}.rfiles .codeitem .when{grid-column:1}
 }
 .cnote{padding:4px 16px;color:var(--muted);font-size:12px}
-.host{display:flex;align-items:center;gap:7px;color:var(--muted);font-size:12.5px;white-space:nowrap}
-.host i{width:7px;height:7px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 3px rgba(63,191,169,.16)}
-.host.off i{background:var(--bad);box-shadow:0 0 0 3px rgba(240,122,128,.16)}
+/* The connectivity light: a dot only; its popover says what it means. */
+.conn{display:inline-flex;align-items:center;justify-content:center;flex:none;width:28px;height:28px;padding:0;border-radius:7px;border:1px solid transparent;background:none;cursor:pointer}
+.conn:hover,.conn[aria-expanded="true"]{border-color:var(--line);background:#141821}
+.conn:focus-visible,.profile:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.conn i{width:8px;height:8px;border-radius:50%;background:var(--muted);box-shadow:0 0 0 3px rgba(138,145,160,.16)}
+.conn[data-state="ok"] i{background:var(--ok);box-shadow:0 0 0 3px rgba(63,191,169,.16)}
+.conn[data-state="off"] i{background:var(--bad);box-shadow:0 0 0 3px rgba(240,122,128,.16)}
+/* The profile control: avatar, current Slack mode and a chevron; its dropdown holds the mode and Log out. */
+.profile{display:inline-flex;align-items:center;gap:7px;flex:none;height:28px;padding:0 8px 0 3px;border-radius:999px;border:1px solid var(--line);background:#141821;color:var(--text);font:inherit;font-size:12.5px;cursor:pointer;white-space:nowrap}
+.profile:hover{border-color:#343b48;background:#181d27}
+.profile[aria-expanded="true"]{border-color:#3a4252;background:#1a1f2a}
+.avatar{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:50%;background:#1d2430;color:#c9cdd6;flex:none}
+.profile .pmode{display:inline-block;min-width:48px;color:#c9cdd6}
+.profile[data-mode="leaving"] .avatar{background:rgba(255,138,61,.16);color:var(--orange)}
+.profile[data-mode="leaving"] .pmode{color:#ffc29b}
+.profile .chev{color:var(--muted);transition:transform .15s}
+.profile[aria-expanded="true"] .chev{transform:rotate(180deg);color:var(--text)}
+/* the connection and profile popovers, anchored under their buttons (see placePop) */
+.pop{position:fixed;z-index:3;top:calc(50px + env(safe-area-inset-top));right:max(8px,env(safe-area-inset-right));width:min(300px,calc(100vw - 16px));max-height:calc(100dvh - 64px - env(safe-area-inset-top));overflow-y:auto;overflow-x:hidden;background:var(--panel);border:1px solid #262c37;border-radius:12px;box-shadow:0 24px 60px rgba(0,0,0,.5);padding:12px 14px;display:none;font-size:12.5px}
+.pop.open{display:block}
+.pop:focus{outline:none}
+.pop h3{display:flex;align-items:center;gap:8px;margin:0 0 8px;font-size:13.5px;font-weight:650}
+.pop dl{display:grid;grid-template-columns:auto minmax(0,1fr);gap:5px 12px;margin:0}
+.pop dt{color:var(--muted)}
+.pop dd{margin:0;color:#c9cdd6;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.pop .psec{padding:10px 0;border-top:1px solid #1b2029}
+.pop .psec:first-child{padding-top:0;border-top:0}.pop .psec:last-child{padding-bottom:0}
+.pop .phint{margin:6px 0 0;color:var(--muted);font-size:12px;line-height:1.45}
+.pop .plabel{margin:0 0 6px;font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.pop .who{display:flex;align-items:center;gap:10px}
+.pop .who .avatar{width:30px;height:30px}
+.pop .who b{display:block;font-weight:650;overflow-wrap:anywhere}
+.pop .who small{color:var(--muted);font-size:12px;overflow-wrap:anywhere}
+.pop .btn{width:100%;justify-content:flex-start;height:34px}
+.pop .slack{display:flex;width:100%;height:auto}
+.pop .slack button{flex:1;min-height:30px}
 .btn{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:7px;border:1px solid var(--line);background:#141821;color:var(--text);font:inherit;font-size:12.5px;text-decoration:none;cursor:pointer;white-space:nowrap}
 .btn:hover{border-color:#343b48;background:#181d27}
 .btn.logout:hover{border-color:rgba(240,122,128,.55);color:#ffb1b5}
@@ -242,11 +277,18 @@ a.sname:hover{color:var(--accent)}
 .derr{grid-column:1/-1;margin:0;font-size:12px;color:var(--bad);overflow-wrap:anywhere}
 @media (max-width:700px){.dhdr .btn,.demo .btn{height:34px}}
 @media (max-width:1600px){.tag{display:none}}
-@media (max-width:1250px){.host span{display:none}}
-@media (max-width:1100px){.upd{display:none}#demoBtn .label-wide{display:none}#demoBtn .label-short{display:inline}}
+@media (max-width:1100px){#demoBtn .label-wide{display:none}#demoBtn .label-short{display:inline}}
 @media (max-width:900px){.brand .full,.btn .label-wide{display:none}.brand .short,.btn .label-short{display:inline}.usage{flex:none}.viewer{width:100%;border-left:0}}
-/* With every tool in the bar (701–900 px), Log out is an icon, as Full screen is, so the name keeps its room. */
-@media (min-width:701px) and (max-width:900px){.btn.logout span{display:none}}
+/* The Slack mode (desktop-channels.js), in the profile dropdown: a two-way switch, Auto or Leaving. */
+.slack{display:inline-flex;align-items:center;gap:2px;height:28px;padding:2px;border-radius:8px;border:1px solid var(--line);background:#0f1219;flex:none}
+.slack .slbl{display:inline-flex;align-items:center;gap:5px;padding:0 6px 0 5px;color:var(--muted);font-size:12px;white-space:nowrap}
+.slack button{height:22px;padding:0 9px;border:0;border-radius:6px;background:none;color:#aab1bf;font:inherit;font-size:12px;cursor:pointer;white-space:nowrap}
+.slack button:hover{color:var(--text);background:#181d27}
+.slack button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.slack button[aria-checked="true"]{background:#1d2430;color:var(--text);font-weight:600;box-shadow:inset 0 0 0 1px #2f3643}
+.slack[data-mode="leaving"] button[aria-checked="true"]{background:rgba(255,138,61,.16);color:#ffc29b;box-shadow:inset 0 0 0 1px rgba(255,138,61,.5)}
+.slack[data-mode="leaving"] .slbl{color:var(--orange)}
+.slack[aria-busy="true"]{opacity:.8}
 #features{display:flex;align-items:center;gap:10px}
 #menuToggle{display:none}
 .csec summary{cursor:pointer;padding:6px 16px;color:var(--text);font-weight:600}
@@ -265,7 +307,12 @@ a.sname:hover{color:var(--accent)}
  #features .btn .label-wide{display:inline}#features .btn .label-short{display:none}
  .vbar{height:46px}.vbar .btn{height:34px}
 }
-@media (max-width:520px){.host,#unframe,.btn.logout span{display:none}header{gap:8px}}
+@media (max-width:700px){.conn{width:34px;height:34px}.profile{height:34px}.pop .btn{height:40px}.pop .slack button{min-height:36px}}
+/* 701-800 px and phones: the brand is the icon and "Desktop", so the tools keep their room */
+@media (max-width:800px){header{gap:8px}#features{gap:6px}.brand{gap:8px}.brand .full,.brand .short{display:none!important}.brand .tiny{display:inline}}
+@media (max-width:520px){#unframe{display:none}}
+/* where even "Desktop" would touch the controls, the brand is its icon alone */
+@media (max-width:379px),(min-width:701px) and (max-width:796px){.brand b{display:none}}
 /* The phone Send message bar (desktop-sendbar.js): under the dashboard, outside its frame, so
    the dashboard's composer sits above it. Its button, 60% of the screen's width in portrait and
    landscape, presses the composer's own Send message (while a turn runs, its Queue follow-up or
@@ -290,7 +337,7 @@ html.desk-kb .sendbar{padding-bottom:6px}
 <header>
   <div class="brand">
     <svg width="24" height="24" viewBox="0 0 34 34" aria-hidden="true"><rect x="1" y="1" width="32" height="32" rx="9" fill="#151922" stroke="#2c3340"/><path d="M9.5 12.5l5 4.5-5 4.5" fill="none" stroke="#e3a447" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M17 22h7.5" stroke="#e8eaef" stroke-width="2.4" stroke-linecap="round"/><circle cx="25.5" cy="10" r="2.6" fill="#3fbfa9"/></svg>
-    <b><span class="full"><!--owner-->Remote Development Desktop</span><span class="short"><!--owner-->Desktop</span></b>
+    <b><span class="full"><!--owner-->Remote Development Desktop</span><span class="short"><!--owner-->Desktop</span><span class="tiny">Desktop</span></b>
     <span class="tag">AI agent workstation</span>
   </div>
   <div class="spacer"></div>
@@ -301,18 +348,46 @@ html.desk-kb .sendbar{padding-bottom:6px}
     <button class="btn dropdown" id="sysBtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="syspanel" title="This machine's CPU, memory, disks and network">System<svg class="chev" width="10" height="10" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
     <button class="btn dropdown" id="demoBtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="demopanel" title="Web apps the agents published, each at a link of its own"><span class="label-wide">Published Sites</span><span class="label-short">Sites</span><svg class="chev" width="10" height="10" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
   </nav>
-  <span class="upd" id="upd"></span>
-  <div class="host" id="host" title="Connection"><i></i><span id="hostname"></span></div>
+  <button class="conn" id="connBtn" type="button" data-state="unknown" aria-haspopup="dialog" aria-expanded="false" aria-controls="connpanel" aria-label="Connection: checking" title="Connection"><i></i></button>
   <a class="btn" id="unframe" href="/" target="_top" title="Open the dashboard without this frame">
     <svg width="13" height="13" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M19 14v5a1 1 0 01-1 1H5a1 1 0 01-1-1V6a1 1 0 011-1h5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
     <span class="label-wide">Full screen</span>
   </a>
-  <a class="btn logout" href="/logout" target="_top" title="Log out">
-    <svg width="13" height="13" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H6a2 2 0 00-2 2v12a2 2 0 002 2h3M16 17l5-5-5-5M21 12H9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-    <span>Log out</span>
-  </a>
+  <button class="profile" id="profileBtn" type="button" data-mode="auto" aria-haspopup="dialog" aria-expanded="false" aria-controls="profilepanel" title="Profile, Slack notifications and log out"><span class="avatar"><svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.5" r="3.6" fill="none" stroke="currentColor" stroke-width="2"/><path d="M5 19.5c1.3-3.3 4-4.8 7-4.8s5.7 1.5 7 4.8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span><span class="pmode" id="profileMode">Auto</span><span class="vh"> Slack notifications, profile menu</span><svg class="chev" width="10" height="10" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
 </header>
 <div id="panel" role="dialog" aria-label="Agent usage"></div>
+<div id="connpanel" class="pop" role="dialog" aria-labelledby="connTitle" tabindex="-1">
+  <div class="psec">
+    <h3 id="connTitle">Connection</h3>
+    <dl>
+      <dt>Desktop</dt><dd id="connStatus" role="status">Checking…</dd>
+      <dt>Host</dt><dd id="hostname"></dd>
+      <dt>Last check</dt><dd id="connChecked">not yet</dd>
+    </dl>
+  </div>
+  <div class="psec">
+    <p class="plabel">Plan limits</p>
+    <dl><dt>Updated</dt><dd id="upd">not yet</dd></dl>
+  </div>
+</div>
+<div id="profilepanel" class="pop" role="dialog" aria-labelledby="profileTitle" tabindex="-1">
+  <div class="psec who"><span class="avatar"><svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.5" r="3.6" fill="none" stroke="currentColor" stroke-width="2"/><path d="M5 19.5c1.3-3.3 4-4.8 7-4.8s5.7 1.5 7 4.8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span><span><b id="profileTitle">Desktop profile</b><small>Signed in on this browser</small><span id="ownerPrefix" hidden><!--owner--></span></span></div>
+  <div class="psec">
+    <p class="plabel" id="slackLbl">Slack notifications</p>
+    <div class="slack" id="slackMode" role="radiogroup" aria-labelledby="slackLbl" aria-describedby="slackNote">
+      <button type="button" role="radio" data-mode="auto" aria-checked="true">Auto</button><button type="button" role="radio" data-mode="leaving" aria-checked="false" tabindex="-1">Leaving</button>
+      <span class="vh" id="slackNote">Auto adapts to your activity. Leaving sends questions to Slack until you use the dashboard again.</span>
+      <span class="vh" id="slackStatus" role="status"></span>
+    </div>
+    <p class="phint" aria-hidden="true"><b>Auto</b> adapts to your activity. <b>Leaving</b> sends questions to Slack until you use the dashboard again.</p>
+  </div>
+  <div class="psec">
+    <a class="btn logout" href="/logout" target="_top">
+      <svg width="13" height="13" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H6a2 2 0 00-2 2v12a2 2 0 002 2h3M16 17l5-5-5-5M21 12H9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <span>Log out</span>
+    </a>
+  </div>
+</div>
 <div id="codepanel" role="dialog" aria-label="File Workspaces" tabindex="-1"></div>
 <div id="syspanel" role="dialog" aria-labelledby="sysTitle" tabindex="-1"></div>
 <div id="demopanel" role="dialog" aria-labelledby="demoTitle" tabindex="-1"></div>
@@ -342,6 +417,7 @@ html.desk-kb .sendbar{padding-bottom:6px}
 <script>/*desktop-system.js*/</script>
 <script>/*desktop-demos.js*/</script>
 <script>/*desktop-sendbar.js*/</script>
+<script>/*desktop-channels.js*/</script>
 <script>
 (function () {
   var frame = document.getElementById("app"), unframe = document.getElementById("unframe");
@@ -399,7 +475,6 @@ html.desk-kb .sendbar{padding-bottom:6px}
     sendBar.sync();
   }, 500);
 
-  var host = document.getElementById("host");
   // Open an aoe session in the frame: through the dashboard's own router when it is loaded
   // (no reload), otherwise by loading the session page.
   function sessionPath(id) { return "/session/" + encodeURIComponent(id); }
@@ -534,8 +609,8 @@ html.desk-kb .sendbar{padding-bottom:6px}
   function every(sec) { return sec >= 3600 ? Math.round(sec / 3600) + " h" : Math.round(sec / 60) + " min"; }
   function renderUpdated() {
     var upd = document.getElementById("upd"), t = limitsChecked();
-    if (!report || t == null) { upd.textContent = ""; return; }
-    upd.textContent = "updated " + agoShort(t);
+    if (!report || t == null) { upd.textContent = report ? "not checked yet" : "not loaded yet"; return; }
+    upd.textContent = agoShort(t);
     upd.title = "Plan limits checked " + agoShort(t) + ", every " + every(report.schedule.limits_seconds) +
       "; tokens and sessions read every " + every(report.schedule.logs_seconds);
   }
@@ -694,7 +769,6 @@ html.desk-kb .sendbar{padding-bottom:6px}
       .then(function (r) {
         if (r.status === 401) { signedOut(); return null; }
         if (!r.ok) throw new Error("HTTP " + r.status);
-        host.classList.remove("off"); host.title = "Connected";
         return r.json();
       })
       .then(function (j) {
@@ -705,17 +779,13 @@ html.desk-kb .sendbar{padding-bottom:6px}
         if (j.accounts.some(function (a) { return a.quota && a.quota.source === "pending"; })) setTimeout(load, 10000);
         if (panel.classList.contains("open")) renderPanel();
       })
-      .catch(function () {
-        // The dot shows whether the desktop platform answers, not only the browser's network.
-        host.classList.add("off");
-        host.title = navigator.onLine ? "The desktop platform is not answering" : "Offline";
-      });
+      .catch(function () {}); // usage errors never touch the connection light (see checkHealth)
   }
 
   usageBtn.addEventListener("click", function (e) {
     e.stopPropagation();
     var open = !panel.classList.contains("open");
-    closeMenu(); closeCode(); closeSystem(); closeDemos();
+    closeMenu(); closeCode(); closeSystem(); closeDemos(); closeConn(); closeProfile();
     panel.classList.toggle("open", open);
     usageBtn.setAttribute("aria-expanded", String(open));
     if (open) { renderPanel(); if (Date.now() - loadedAt > 30000) load(); }
@@ -727,7 +797,7 @@ html.desk-kb .sendbar{padding-bottom:6px}
   }
   menuToggle.addEventListener("click", function (e) {
     e.stopPropagation();
-    closePanel(); closeCode(); closeSystem(); closeDemos();
+    closePanel(); closeCode(); closeSystem(); closeDemos(); closeConn(); closeProfile();
     menuToggle.setAttribute("aria-expanded", String(features.classList.toggle("open")));
   });
   function closePanel() { panel.classList.remove("open"); usageBtn.setAttribute("aria-expanded", "false"); }
@@ -737,18 +807,122 @@ html.desk-kb .sendbar{padding-bottom:6px}
     if (!codePanel.contains(e.target)) closeCode();
     if (!sysPanel.contains(e.target)) closeSystem();
     if (!demoPanel.contains(e.target)) closeDemos();
+    if (!connPanel.contains(e.target) && !connBtn.contains(e.target)) closeConn();
+    if (!profilePanel.contains(e.target) && !profileBtn.contains(e.target)) closeProfile();
   });
   // Escape closes the open menus; with none open, the code panel (which listens on the window).
   document.addEventListener("keydown", function (e) {
     if (e.key !== "Escape") return;
     var any = panel.classList.contains("open") || codePanel.classList.contains("open") || features.classList.contains("open") ||
-      sysPanel.classList.contains("open") || demoPanel.classList.contains("open");
+      sysPanel.classList.contains("open") || demoPanel.classList.contains("open") ||
+      connPanel.classList.contains("open") || profilePanel.classList.contains("open");
+    closeConn(true); closeProfile(true);
     closePanel(); closeCode(true); closeMenu(); closeSystem(true); closeDemos(true);
     if (any) e.preventDefault();
   });
+  // ---- connection light and profile dropdown -----------------------------------------
+  // The light is the desktop server's own health check (GET /desk-api/healthz): one request at
+  // a time, each cut off after HEALTH_TIMEOUT, on load, when the popover opens, when the network
+  // comes back, every HEALTH_MS, and at once off when the browser goes offline. Usage calls
+  // never change it.
+  var connBtn = document.getElementById("connBtn"), connPanel = document.getElementById("connpanel");
+  var profileBtn = document.getElementById("profileBtn"), profilePanel = document.getElementById("profilepanel");
+  var HEALTH_MS = 45000, HEALTH_TIMEOUT = 8000;
+  // The profile names the owner alone: the server fills ownerPrefix with "Sheng's " (escaped).
+  (function () {
+    var name = document.getElementById("ownerPrefix").textContent.trim().replace(/['\u2019]s$/, "").trim();
+    if (name) document.getElementById("profileTitle").textContent = name;
+  })();
+  var health = { state: "unknown", at: 0, inflight: null };
+  function agoLong(ms) {
+    var s = Math.max(0, Math.round((Date.now() - ms) / 1000));
+    if (s < 5) return "just now";
+    if (s < 90) return s + " s ago";
+    return agoShort(ms);
+  }
+  function renderConn() {
+    var st = health.state, text = st === "ok" ? "Online" : st === "off" ?
+      (navigator.onLine === false ? "Offline: this browser has no network" : "Not answering: the desktop server did not reply") : "Checking…";
+    connBtn.setAttribute("data-state", st);
+    connBtn.setAttribute("aria-label", "Connection: " + (st === "ok" ? "online" : st === "off" ? "offline" : "checking"));
+    connBtn.title = "Connection: " + text;
+    var cs = document.getElementById("connStatus");
+    if (cs.textContent !== text) cs.textContent = text;
+    document.getElementById("connChecked").textContent = health.at ? agoLong(health.at) : "not yet";
+  }
+  function checkHealth() {
+    if (health.inflight) return health.inflight;
+    if (navigator.onLine === false) { health.state = "off"; health.at = Date.now(); renderConn(); return Promise.resolve(); }
+    var ctl = typeof AbortController === "function" ? new AbortController() : null;
+    var cut = setTimeout(function () { if (ctl) ctl.abort(); }, HEALTH_TIMEOUT);
+    var req = Promise.race([
+      fetch("/desk-api/healthz", { cache: "no-store", credentials: "same-origin", signal: ctl ? ctl.signal : undefined }),
+      new Promise(function (_, no) { setTimeout(function () { no(new Error("timeout")); }, HEALTH_TIMEOUT + 500); })
+    ]).then(function (r) {
+      if (r.status === 401) { signedOut(); return "off"; }
+      return r.ok ? r.json().then(function (j) { return j && j.ok ? "ok" : "off"; }, function () { return "off"; }) : "off";
+    }, function () { return "off"; }).then(function (st) {
+      clearTimeout(cut);
+      health.state = st; health.at = Date.now(); health.inflight = null;
+      renderConn();
+    });
+    health.inflight = req;
+    return req;
+  }
+  // placePop puts a popover under its button, its right edge on the button's, inside the screen.
+  function placePop(btn, pop) {
+    var r = btn.getBoundingClientRect(), vw = document.documentElement.clientWidth;
+    var w = Math.min(300, vw - 16), left = Math.max(8, Math.min(r.right - w, vw - w - 8));
+    pop.style.top = Math.round(r.bottom + 6) + "px";
+    pop.style.left = Math.round(left) + "px"; pop.style.right = "auto"; pop.style.width = w + "px";
+    pop.style.maxHeight = Math.max(160, innerHeight - r.bottom - 16) + "px";
+  }
+  function togglePop(btn, pop, e, focusIn) {
+    var open = !pop.classList.contains("open");
+    closeMenu(); closePanel(); closeCode(); closeSystem(); closeDemos();
+    if (pop === connPanel) closeProfile(); else closeConn();
+    if (!open) { closePop(btn, pop, false); return false; }
+    placePop(btn, pop);
+    pop.classList.add("open");
+    btn.setAttribute("aria-expanded", "true");
+    // From the keyboard or a touch screen the focus goes in; a mouse click leaves it on the button.
+    if (e.detail === 0 || matchMedia("(pointer: coarse)").matches) (focusIn() || pop).focus();
+    return true;
+  }
+  function closePop(btn, pop, back) {
+    if (!pop.classList.contains("open")) return;
+    var had = pop.contains(document.activeElement);
+    pop.classList.remove("open");
+    btn.setAttribute("aria-expanded", "false");
+    if (back || had) btn.focus();
+  }
+  function closeConn(back) { closePop(connBtn, connPanel, back); }
+  function closeProfile(back) { closePop(profileBtn, profilePanel, back); }
+  connBtn.addEventListener("click", function (e) {
+    e.stopPropagation();
+    if (togglePop(connBtn, connPanel, e, function () { return null; })) { renderConn(); renderUpdated(); checkHealth(); }
+  });
+  profileBtn.addEventListener("click", function (e) {
+    e.stopPropagation();
+    togglePop(profileBtn, profilePanel, e, function () { return profilePanel.querySelector('[role="radio"][aria-checked="true"]'); });
+  });
+  addEventListener("resize", function () {
+    if (connPanel.classList.contains("open")) placePop(connBtn, connPanel);
+    if (profilePanel.classList.contains("open")) placePop(profileBtn, profilePanel);
+  });
+  addEventListener("online", checkHealth);
+  addEventListener("offline", function () { health.state = "off"; health.at = Date.now(); renderConn(); });
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState === "visible" && Date.now() - health.at > HEALTH_MS) checkHealth();
+  });
+  setInterval(function () { if (document.visibilityState !== "hidden") checkHealth(); else renderConn(); }, HEALTH_MS);
+  setInterval(function () { if (connPanel.classList.contains("open")) renderConn(); }, 5000);
+  renderConn();
+  checkHealth();
+
   // Clicks inside the dashboard do not reach this document; close the panels on focus loss too.
   window.addEventListener("blur", function () {
-    closePanel(); closeCode(); closeMenu();
+    closePanel(); closeCode(); closeMenu(); closeConn(); closeProfile();
     // System stays open when the window loses the focus to another app or tab (it pauses while
     // the page is hidden); a click in the dashboard, which moves the focus into it, closes it.
     setTimeout(function () { if (document.activeElement === frame) closeSystem(); }, 0);
@@ -878,7 +1052,7 @@ html.desk-kb .sendbar{padding-bottom:6px}
   codeBtn.addEventListener("click", function (e) {
     e.stopPropagation();
     var open = !codePanel.classList.contains("open");
-    closeMenu(); closePanel(); closeSystem(); closeDemos();
+    closeMenu(); closePanel(); closeSystem(); closeDemos(); closeConn(); closeProfile();
     codePanel.classList.toggle("open", open);
     codeBtn.setAttribute("aria-expanded", String(open));
     if (open) {
@@ -915,7 +1089,7 @@ html.desk-kb .sendbar{padding-bottom:6px}
   sysBtn.addEventListener("click", function (e) {
     e.stopPropagation();
     var open = !sysPanel.classList.contains("open");
-    closeMenu(); closePanel(); closeCode(); closeDemos();
+    closeMenu(); closePanel(); closeCode(); closeDemos(); closeConn(); closeProfile();
     if (!open) { closeSystem(); return; }
     sysPanel.classList.add("open");
     sysBtn.setAttribute("aria-expanded", "true");
@@ -951,7 +1125,7 @@ html.desk-kb .sendbar{padding-bottom:6px}
   demoBtn.addEventListener("click", function (e) {
     e.stopPropagation();
     var open = !demoPanel.classList.contains("open");
-    closeMenu(); closePanel(); closeCode(); closeSystem();
+    closeMenu(); closePanel(); closeCode(); closeSystem(); closeConn(); closeProfile();
     if (!open) { closeDemos(); return; }
     demoPanel.classList.add("open");
     demoBtn.setAttribute("aria-expanded", "true");
@@ -987,6 +1161,20 @@ html.desk-kb .sendbar{padding-bottom:6px}
   });
   frame.addEventListener("load", function () { sendBar.sync(); });
   sendBar.sync();
+
+  // ---- Slack mode and web presence (desktop-channels.js) -----------------------------
+  // The mode is global: every tab and device shows and sets the server's. Heartbeats tell the
+  // AoE Channels plugin a desktop is open, and when a person last used it.
+  var slack = window.DeskChannels.createSlackMode({
+    win: window, group: document.getElementById("slackMode"), status: document.getElementById("slackStatus"),
+    fetch: function (url, init) { return fetch(url, init); }, frame: function () { return frame; }, signedOut: signedOut,
+    onMode: function (m) {
+      profileBtn.setAttribute("data-mode", m);
+      document.getElementById("profileMode").textContent = m === "leaving" ? "Leaving" : "Auto";
+      profileBtn.title = "Profile · Slack notifications: " + (m === "leaving" ? "Leaving" : "Auto") + " · Log out";
+    }
+  });
+  slack.start();
 
   load();
   followSession(sessionOf(last));

@@ -10,7 +10,7 @@ import (
 
 func TestServesDesktopPage(t *testing.T) {
 	mux := http.NewServeMux()
-	New("Sheng").Register(mux)
+	New("Sheng", NewChannels(t.TempDir()+"/channels.json", nil)).Register(mux)
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
 	resp, err := http.Get(srv.URL + "/desktop")

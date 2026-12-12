@@ -1,0 +1,382 @@
+package desktop
+
+// The global Slack mode of the AoE Channels plugin, set from the desktop's top bar, and the
+// web presence the plugin reads beside it. The plugin is a separate program; its contract is
+// the file ChannelsFile, written atomically (mode 600) as
+//
+//	{"mode": "auto"|"leaving", "online": bool, "webAt": <ms>, "updatedAt": <ms>}
+//
+// with every time in this server's Unix epoch milliseconds. mode and webAt (the latest
+// explicit human input on a desktop tab, 0 before any) survive restarts; online is true while
+// at least one desktop window sends heartbeats; updatedAt is refreshed at least every
+// refreshEvery, so the plugin can tell a stopped server from an idle one.
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"mime"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/wu-sheng/remote-dev-desktop/internal/platform"
+)
+
+const (
+	ModeAuto    = "auto"
+	ModeLeaving = "leaving"
+
+	// csrfHeader must be on every POST, as on the demos' DELETE: another site cannot send it
+	// without a CORS preflight, which this server never allows.
+	csrfHeader = "X-Desk-Request"
+
+	refreshEvery = 10 * time.Second // updatedAt's refresh, and how often abandoned windows are swept
+	windowTTL    = 75 * time.Second // a window without a heartbeat for this long is gone (hidden tabs' timers run once a minute)
+	maxWindows   = 64               // open windows tracked; the oldest goes first
+	maxBody      = 512              // bytes of a request body
+
+	// restartGrace keeps a fresh online=true from before a restart while tabs reconnect, so
+	// the plugin does not flush to Slack on a server restart alone.
+	restartGrace = 20 * time.Second
+	freshFor     = 3 * refreshEvery // how recent updatedAt must be for restartGrace
+)
+
+// ChannelsFile is the plugin's fixed state file under home. It deliberately ignores
+// $XDG_STATE_HOME: the plugin looks for it at this one path.
+func ChannelsFile(home string) string {
+	return filepath.Join(home, ".local", "state", "remote-dev-desktop", "channels.json")
+}
+
+// channelsState is the file's content.
+type channelsState struct {
+	Mode      string `json:"mode"`
+	Online    bool   `json:"online"`
+	WebAt     int64  `json:"webAt"`
+	UpdatedAt int64  `json:"updatedAt"`
+}
+
+// Channels keeps the mode and presence and writes them to the plugin's file.
+type Channels struct {
+	path string
+	log  *slog.Logger
+	now  func() time.Time
+
+	mu      sync.Mutex // guards everything below and serializes writes
+	mode    string
+	webAt   int64
+	rev     int64                // grows on every mode change, so a page can drop answers older than its own change
+	windows map[string]time.Time // window id → last heartbeat
+	online  bool                 // as last written
+	graceAt time.Time            // until then online stays true after a restart; cleared by a tab's heartbeat
+}
+
+// NewChannels reads the mode and webAt kept in path, if any; a missing or unreadable file
+// starts in Auto with no web activity. Nothing is written until Run or a request.
+func NewChannels(path string, log *slog.Logger) *Channels {
+	if log == nil {
+		log = slog.Default()
+	}
+	c := &Channels{path: path, log: log, now: time.Now, mode: ModeAuto, windows: map[string]time.Time{}}
+	c.rev = c.now().UnixMilli()
+	if b, err := os.ReadFile(path); err == nil {
+		var s channelsState
+		if json.Unmarshal(b, &s) == nil && validMode(s.Mode) && s.WebAt >= 0 {
+			c.mode, c.webAt = s.Mode, s.WebAt
+			if age := c.now().UnixMilli() - s.UpdatedAt; s.Online && age >= 0 && age <= freshFor.Milliseconds() {
+				c.graceAt, c.online = c.now().Add(restartGrace), true // as on disk
+			}
+		} else {
+			log.Warn("channels state unreadable; starting in auto", "path", path)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		log.Warn("channels state unreadable; starting in auto", "error", err)
+	}
+	return c
+}
+
+func validMode(m string) bool { return m == ModeAuto || m == ModeLeaving }
+
+// sweep drops windows past windowTTL; c.mu held.
+func (c *Channels) sweep(now time.Time) {
+	for id, at := range c.windows {
+		if now.Sub(at) > windowTTL {
+			delete(c.windows, id)
+		}
+	}
+}
+
+// onlineAt is whether a window is open, or the restart grace still runs; c.mu held.
+func (c *Channels) onlineAt(now time.Time) bool {
+	return len(c.windows) > 0 || now.Before(c.graceAt)
+}
+
+// write saves the state atomically: a private temporary file in the same directory, synced
+// and renamed over the old one. c.mu held.
+func (c *Channels) write(now time.Time) error {
+	online := c.onlineAt(now)
+	b, _ := json.Marshal(channelsState{Mode: c.mode, Online: online, WebAt: c.webAt, UpdatedAt: now.UnixMilli()})
+	dir := filepath.Dir(c.path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, ".channels-*.tmp") // mode 600
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	_, err = f.Write(append(b, '\n'))
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(tmp, c.path)
+	}
+	if err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	c.online = online
+	return nil
+}
+
+// refresh sweeps and rewrites the file with a fresh updatedAt.
+func (c *Channels) refresh() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := c.now()
+	c.sweep(now)
+	if err := c.write(now); err != nil {
+		c.log.Warn("channels state not written", "error", err)
+	}
+}
+
+// view is what every answer carries: the mode and its revision.
+type view struct {
+	Mode string `json:"mode"`
+	Rev  int64  `json:"rev"`
+}
+
+func (c *Channels) viewLocked() view { return view{Mode: c.mode, Rev: c.rev} }
+
+// SetMode changes the mode; it is kept only once it is on disk. Choosing Auto from Leaving is
+// a return to the dashboard, so it also sets webAt.
+func (c *Channels) SetMode(mode string) (view, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if mode == c.mode {
+		return c.viewLocked(), nil
+	}
+	now := c.now()
+	c.sweep(now)
+	if err := c.switchLocked(mode, now); err != nil {
+		return c.viewLocked(), err
+	}
+	return c.viewLocked(), nil
+}
+
+// switchLocked writes mode (and, on a return to Auto, webAt) and bumps rev, or rolls both back
+// when the write fails; c.mu held.
+func (c *Channels) switchLocked(mode string, now time.Time) error {
+	oldMode, oldWeb := c.mode, c.webAt
+	c.mode = mode
+	if mode == ModeAuto && oldMode == ModeLeaving {
+		c.webAt = max(c.webAt, now.UnixMilli())
+	}
+	if err := c.write(now); err != nil {
+		c.mode, c.webAt = oldMode, oldWeb
+		return err
+	}
+	c.rev++
+	return nil
+}
+
+// Heartbeat records that window id is open (or, with gone, closed) and, with active, that a
+// person just used it. The file is written when that changes online or webAt; otherwise the
+// next refresh carries it. The first active heartbeat in Leaving is the person back on the
+// web: it switches to Auto in the same write.
+func (c *Channels) Heartbeat(id string, active, gone bool) view {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := c.now()
+	c.sweep(now)
+	c.graceAt = time.Time{} // a real tab reports
+	if gone {
+		delete(c.windows, id)
+	} else {
+		if _, ok := c.windows[id]; !ok && len(c.windows) >= maxWindows {
+			var oldest string
+			for k, at := range c.windows {
+				if oldest == "" || at.Before(c.windows[oldest]) {
+					oldest = k
+				}
+			}
+			delete(c.windows, oldest)
+		}
+		c.windows[id] = now
+	}
+	if active && !gone && c.mode == ModeLeaving {
+		if err := c.switchLocked(ModeAuto, now); err != nil {
+			c.log.Warn("channels state not written", "error", err)
+		}
+		return c.viewLocked()
+	}
+	dirty := c.onlineAt(now) != c.online
+	if active && !gone {
+		if ms := now.UnixMilli(); ms > c.webAt {
+			c.webAt = ms
+			dirty = true
+		}
+	}
+	if dirty {
+		if err := c.write(now); err != nil {
+			c.log.Warn("channels state not written", "error", err)
+		}
+	}
+	return c.viewLocked()
+}
+
+// Mode is the current mode.
+func (c *Channels) Mode() view {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.viewLocked()
+}
+
+// Run writes the state at start and every refreshEvery until ctx ends.
+func (c *Channels) Run(ctx context.Context) {
+	c.refresh()
+	t := time.NewTicker(refreshEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			c.refresh()
+		}
+	}
+}
+
+var windowID = regexp.MustCompile(`^[A-Za-z0-9_-]{8,64}$`)
+
+// register serves the mode and heartbeats under /desk-api/channels.
+func (c *Channels) register(mux *http.ServeMux) {
+	mux.HandleFunc("GET "+platform.Prefix+"channels", func(w http.ResponseWriter, r *http.Request) {
+		reply(w, http.StatusOK, c.Mode())
+	})
+	mux.HandleFunc("POST "+platform.Prefix+"channels/mode", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Mode string `json:"mode"`
+		}
+		if !readJSON(w, r, &req) {
+			return
+		}
+		if !validMode(req.Mode) {
+			reply(w, http.StatusBadRequest, map[string]string{"error": "mode must be auto or leaving"})
+			return
+		}
+		v, err := c.SetMode(req.Mode)
+		if err != nil {
+			c.log.Warn("channels mode not saved", "error", err)
+			reply(w, http.StatusInternalServerError, map[string]string{"error": "the mode could not be saved"})
+			return
+		}
+		reply(w, http.StatusOK, v)
+	})
+	mux.HandleFunc("POST "+platform.Prefix+"channels/heartbeat", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ID     string `json:"id"`
+			Active bool   `json:"active"`
+			Gone   bool   `json:"gone"`
+		}
+		if !readJSON(w, r, &req) {
+			return
+		}
+		if !windowID.MatchString(req.ID) {
+			reply(w, http.StatusBadRequest, map[string]string{"error": "bad window id"})
+			return
+		}
+		reply(w, http.StatusOK, c.Heartbeat(req.ID, req.Active, req.Gone))
+	})
+}
+
+func reply(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	platform.WriteJSON(w, code, v) // no-store
+}
+
+// readJSON checks a POST comes from the desktop page and decodes its small JSON body into v;
+// otherwise it answers and returns false.
+func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
+	if err := sameOrigin(r); err != nil {
+		reply(w, http.StatusForbidden, map[string]string{"error": err.Error()})
+		return false
+	}
+	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
+		reply(w, http.StatusUnsupportedMediaType, map[string]string{"error": "the body must be application/json"})
+		return false
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody))
+	dec.DisallowUnknownFields()
+	err := dec.Decode(v)
+	if err == nil {
+		if _, e := dec.Token(); e != io.EOF {
+			err = errors.New("one JSON object only")
+		}
+	}
+	if err != nil {
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			reply(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "body too large"})
+		} else {
+			reply(w, http.StatusBadRequest, map[string]string{"error": "bad JSON body"})
+		}
+		return false
+	}
+	return true
+}
+
+// sameOrigin lets a change through only from the desktop page itself, as the demos module
+// does: CSRFHeader, an Origin that is exactly this site's (plain http only on loopback, for a
+// local run), and, where the browser says, a same-origin fetch.
+func sameOrigin(r *http.Request) error {
+	if r.Header.Get(csrfHeader) != "1" {
+		return errors.New("refused: the request does not come from the desktop page")
+	}
+	host := strings.ToLower(r.Host)
+	origin := r.Header.Get("Origin")
+	if host == "" || origin == "" || strings.ContainsAny(host, "/@ \t") {
+		return errors.New("refused: the request does not say where it comes from")
+	}
+	if origin != "https://"+host && !(loopback(host) && origin == "http://"+host) {
+		return fmt.Errorf("refused: the request comes from another site")
+	}
+	if s := r.Header.Get("Sec-Fetch-Site"); s != "" && s != "same-origin" {
+		return errors.New("refused: the request comes from another site")
+	}
+	return nil
+}
+
+func loopback(hostport string) bool {
+	h := hostport
+	if host, _, err := net.SplitHostPort(hostport); err == nil {
+		h = host
+	}
+	if h == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(strings.Trim(h, "[]"))
+	return ip != nil && ip.IsLoopback()
+}

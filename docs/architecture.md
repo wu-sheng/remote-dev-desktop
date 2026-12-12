@@ -58,7 +58,8 @@ flowchart TB
   desk -->|"quota CLIs"| providers
   aoe -->|"starts"| agents
   aoe -->|"starts plugin"| worker
-  worker -.->|"dashboard reply check"| files
+  desk -.->|"mode and activity, channels.json"| worker
+  worker -.->|"dashboard replies and pending choices"| files
   agents -.->|"AoE MCP endpoint,<br/>Claude Code"| aoe
   agents -->|"stdio"| mcp
   agents -.->|"stdio, Codex and Kiro"| connector
@@ -214,10 +215,18 @@ See [Published Sites](../README.md#published-sites).
 AoE Channels is a separate AoE plugin that lets an agent session ask a question in a Slack
 thread. Its worker is a process that `aoe serve` starts, so it runs inside
 `aoe-dashboard.service`. It keeps an outbound connection to Slack and adds no public listener,
-no systemd unit and no HAProxy rule. With the optional dashboard delay enabled, the worker
-keeps a pending question in AoE plugin storage and checks local event metadata for a
-dashboard reply before posting. The timer runs on the VM even when the browser is closed.
-See [AoE Channels](aoe-channels.md#give-the-website-two-minutes).
+no systemd unit and no HAProxy rule.
+
+The desktop shares the mode and activity of all desktop tabs with the plugin through
+`~/.local/state/remote-dev-desktop/channels.json`. Only the workstation account can read
+this file by default. The server replaces it atomically. It contains the selected mode,
+whether any desktop tab is online, the time of the last explicit interaction and a freshness
+timestamp. It contains no messages or Slack credentials.
+
+With adaptive delivery enabled, the worker checks this file and reads event metadata from
+AoE’s local SQLite database. It uses the session and request IDs to match native questions
+and approvals to their resolutions. The worker sends reminders and handles Slack threads
+even when the browser is closed. See [Auto and Leaving](aoe-channels.md#auto-and-leaving).
 
 ## Boot and lifecycles
 

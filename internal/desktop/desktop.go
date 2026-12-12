@@ -14,19 +14,24 @@ import (
 const csp = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; " +
 	"img-src 'self' data:; manifest-src 'self'; frame-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
 
-// Module serves the desktop page.
+// Module serves the desktop page and the global Slack mode (channels.go).
 type Module struct {
-	page []byte
+	page     []byte
+	channels *Channels
 }
 
-// New returns the desktop page module; owner names whose desktop it is ("" for none).
-func New(owner string) *Module { return &Module{page: web.Render(web.Desktop, owner)} }
+// New returns the desktop page module; owner names whose desktop it is ("" for none), and
+// channels keeps the Slack mode and web presence.
+func New(owner string, channels *Channels) *Module {
+	return &Module{page: web.Render(web.Desktop, owner), channels: channels}
+}
 
 // Name is the module name on the platform.
 func (*Module) Name() string { return "desktop" }
 
-// Register serves GET /desktop.
+// Register serves GET /desktop and the Slack mode calls.
 func (m *Module) Register(mux *http.ServeMux) {
+	m.channels.register(mux)
 	mux.HandleFunc("GET /desktop", func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("Content-Type", "text/html; charset=utf-8")
@@ -41,5 +46,5 @@ func (m *Module) Register(mux *http.ServeMux) {
 	})
 }
 
-// Run has no background work.
-func (*Module) Run(ctx context.Context) { <-ctx.Done() }
+// Run keeps the Slack mode's state file fresh.
+func (m *Module) Run(ctx context.Context) { m.channels.Run(ctx) }

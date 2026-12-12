@@ -52,12 +52,22 @@ var DemosScript []byte
 // demosMark is where the desktop page takes DemosScript.
 const demosMark = "/*desktop-demos.js*/"
 
+// ChannelsScript is the desktop page's Slack mode switch and web presence heartbeats. The page
+// carries it inline too; testdata/desktop-channels.test.js has its tests.
+//
+//go:embed desktop-channels.js
+var ChannelsScript []byte
+
+// channelsMark is where the desktop page takes ChannelsScript.
+const channelsMark = "/*desktop-channels.js*/"
+
 // Desktop is the desktop frame page with its menu and phone controls.
 var Desktop = []byte(strings.NewReplacer(
 	scriptMark, string(DesktopScript),
 	systemMark, string(SystemScript),
 	sendBarMark, string(SendBarScript),
 	demosMark, string(DemosScript),
+	channelsMark, string(ChannelsScript),
 ).Replace(string(desktopPage)))
 
 // Login is the sign-in page HAProxy serves.

@@ -10,6 +10,7 @@ bar. A platform server, desktop-server, feeds the top bar's features.
   registered on the machine, in one call.
 - **File Workspaces** and the **code view** show the agents' worktrees, read-only.
 - **System** charts the machine's CPU, memory, disks and network over the last 15 minutes.
+- **[Auto and Leaving](docs/aoe-channels.md#auto-and-leaving)** control Slack delivery for all agent sessions.
 - **Published Sites** gives web apps that agents run on the machine an https link each.
 
 It works in a desktop browser, on a phone and as an installed home-screen app.
@@ -48,7 +49,7 @@ connections, SSO for demo apps, token sync, certificate renewal and AoE Channels
 - **`/login`** is a static page HAProxy serves itself, so signing in works even when
   desktop-server is down.
 - **`/desktop`** is the desktop frame. desktop-server serves it. Its top bar (usage, File
-  Workspaces, System, Published Sites, connection, full screen, log out) sits above the
+  Workspaces, System, Published Sites, Slack mode, connection, full screen, log out) sits above the
   dashboard in a same-origin iframe. If desktop-server is down, HAProxy sends `/desktop` to the
   plain dashboard instead. A browser that opens the site's root (`/`) itself is sent to
   `/desktop`. The dashboard in the frame, the "Full screen" button (`/?plain`) and the installed
@@ -77,8 +78,8 @@ connections, SSO for demo apps, token sync, certificate renewal and AoE Channels
   [haproxy/demo-setup.md](haproxy/demo-setup.md).
 - **aoe** runs as its own user service, `aoe-dashboard.service`, and starts the agent sessions.
   The optional [AoE Channels](docs/aoe-channels.md) plugin can
-  [give you two minutes to answer on the website](docs/aoe-channels.md#give-the-website-two-minutes)
-  before posting an unanswered question to Slack. Each thread belongs to the session that asked.
+  [adjust Slack notifications](docs/aoe-channels.md#auto-and-leaving) when you switch between
+  the desktop and your phone. Each question thread belongs to the session that asked.
 
 ## Layout
 
@@ -131,6 +132,9 @@ All calls need a signed-in session (HAProxy returns 401 otherwise).
 | `GET /desk-api/code-view/roots/{id}/find?q=<text>&scope=all\|changes&changes=worktree\|main` | file names matching `q`, ranked: across the tree (`all`) or within a Changes scope (`changes`): `{"query", "scope", "results": [{"path", "name", "dir"}], "total", "truncated", "git"}` |
 | `GET /desk-api/code-view/roots/{id}/changes?scope=worktree\|main` | the working tree's changes, or the commits compared with `main`: `{"scope", "changes": [{"path", "orig", "status", "short", "staged", "unstaged", "untracked"}], "state", "branch", "base", "ahead", "truncated"}` |
 | `GET /desk-api/code-view/roots/{id}/diff?scope=worktree\|main&path=<file>&side=staged\|unstaged` | one change's read-only diff: `{"scope", "path", "orig", "side", "status", "state", "left", "right", "diff": {"hunks": […], "added", "removed", "truncated"}}` |
+| `GET /desk-api/channels` | workstation Slack mode and revision |
+| `POST /desk-api/channels/mode` | select `auto` or `leaving` for all sessions |
+| `POST /desk-api/channels/heartbeat` | report an open or closing desktop tab and explicit dashboard activity |
 | `GET /desk-api/demos` | the published sites, by name (see [Published Sites](#published-sites)): `{"demos": [{"id", "name", "url", "status", "session_title"}]}`, with `url` the demo's own origin (`https://<id>.demo.<domain>/`, or `https://<environment>.demo.<domain>/` for a static environment; `""` when the gateway's link is not of the expected shape) and `session_title` only while aoe has the session that published the site; `503 {"state": "offline"}` while the demo gateway is not running |
 | `DELETE /desk-api/demos/{id}` | unpublishes a demo, whichever session published it; the app keeps running. Needs `X-Desk-Request: 1` and the site's own `Origin`, otherwise `403`; `204` when done |
 
