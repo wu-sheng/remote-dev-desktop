@@ -1,0 +1,219 @@
+#!/usr/bin/python3 -I
+"""Certbot manual-auth hook: answer the demo certificate's DNS-01 challenge through acme-dns.
+
+Install root-owned and executable as /usr/local/sbin/aoe-demos-auth (see demo-renewal.md).
+Certbot runs it as root once per name, with CERTBOT_DOMAIN (or CERTBOT_IDENTIFIER) and
+CERTBOT_VALIDATION set. The hook:
+
+1. accepts only DOMAIN, with an optional "*." prefix, and a 43-character base64url value;
+2. reads the acme-dns registration from CREDENTIALS, which must be a regular file (never a
+   symlink) owned by root with no group or other access, whose fulldomain is its subdomain
+   under API_HOST;
+3. checks that _acme-challenge.DOMAIN is a CNAME to that fulldomain;
+4. posts the value to https://API_HOST/update (no proxy, no redirects, bounded timeouts);
+5. waits until every authoritative server of API_HOST answers with the new TXT value and,
+   after the last challenge, SETTLE seconds more for Let's Encrypt's resolvers.
+
+acme-dns keeps the two latest values and drops older ones, so no cleanup hook is needed.
+Errors name the step that failed and never a credential; no secret goes to argv or output.
+"""
+import errno
+import http.client
+import json
+import os
+import re
+import signal
+import ssl
+import stat
+import subprocess
+import sys
+import time
+
+DOMAIN = "demo.remotedev.ws"
+CHALLENGE = "_acme-challenge." + DOMAIN
+CREDENTIALS = "/etc/letsencrypt/aoe-demos-acme-dns.json"
+API_HOST = "auth.acme-dns.io"
+DIG = "/usr/bin/dig"
+ROOT_UID = 0
+
+HTTP_TIMEOUT = 15    # seconds for each connect, send or receive
+DIG_TIMEOUT = 20     # seconds for one dig run
+TXT_WAIT = 120       # seconds to wait for the new TXT value
+POLL = 5             # seconds between TXT checks
+SETTLE = 30          # seconds for Let's Encrypt's resolvers, after the last challenge
+TOTAL_TIMEOUT = 300  # hard cap for one run
+MAX_FILE = 4096      # bytes of credentials file or API response
+MAX_SERVERS = 8
+
+VALIDATION_RE = re.compile(r"[A-Za-z0-9_-]{43}")
+UUID_RE = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+PASSWORD_RE = re.compile(r"[A-Za-z0-9_-]{40}")
+HOST_RE = re.compile(r"(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.){2,8}")
+
+# Seams for the tests.
+HTTPSConnection = http.client.HTTPSConnection
+_sleep = time.sleep
+_monotonic = time.monotonic
+
+
+class HookError(Exception):
+    """A failure whose message is safe to print: it never holds a credential."""
+
+
+def check_inputs(env):
+    """Return CERTBOT_VALIDATION after checking it and the name it is for."""
+    names = [env[key] for key in ("CERTBOT_DOMAIN", "CERTBOT_IDENTIFIER") if env.get(key)]
+    if not names:
+        raise HookError("CERTBOT_DOMAIN is not set")
+    if any(name not in (DOMAIN, "*." + DOMAIN) for name in names):
+        raise HookError("unexpected domain: this hook answers only for " + DOMAIN)
+    token = env.get("CERTBOT_VALIDATION", "")
+    if not VALIDATION_RE.fullmatch(token):
+        raise HookError("CERTBOT_VALIDATION is not a 43-character base64url value")
+    return token
+
+
+def load_credentials():
+    """Return (username, password, subdomain, fulldomain) from the private registration file."""
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOCTTY | os.O_CLOEXEC
+    try:
+        fd = os.open(CREDENTIALS, flags)
+    except OSError as e:
+        reason = "it is a symlink" if e.errno == errno.ELOOP else errno.errorcode.get(e.errno, "error")
+        raise HookError(f"cannot open the credentials file: {reason}") from None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise HookError("the credentials file is not a regular file")
+        if st.st_uid != ROOT_UID:
+            raise HookError("the credentials file is not owned by root")
+        if st.st_mode & 0o077:
+            raise HookError("the credentials file is readable or writable by others: use mode 600")
+        data = os.read(fd, MAX_FILE + 1)
+    finally:
+        os.close(fd)
+    if len(data) > MAX_FILE:
+        raise HookError("the credentials file is too large")
+    try:
+        creds = json.loads(data)
+    except ValueError:
+        raise HookError("the credentials file is not valid JSON") from None
+    if not isinstance(creds, dict):
+        raise HookError("the credentials file is not a JSON object")
+    for key, pattern in (("username", UUID_RE), ("password", PASSWORD_RE), ("subdomain", UUID_RE)):
+        value = creds.get(key)
+        if not isinstance(value, str) or not pattern.fullmatch(value):
+            raise HookError(f"the credentials file's {key} is missing or malformed")
+    if creds.get("fulldomain") != creds["subdomain"] + "." + API_HOST:
+        raise HookError(f"the credentials file's fulldomain is not its subdomain + '.{API_HOST}'")
+    return creds["username"], creds["password"], creds["subdomain"], creds["fulldomain"]
+
+
+def dig(*args):
+    """Return dig's answer lines, or None when dig failed."""
+    try:
+        done = subprocess.run([DIG, "+short", "+time=3", "+tries=2", *args],
+                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL, env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"},
+                              timeout=DIG_TIMEOUT, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if done.returncode != 0:
+        return None
+    lines = done.stdout[:65536].decode("ascii", "replace").splitlines()
+    return [line.strip() for line in lines if line.strip() and not line.startswith(";")]
+
+
+def check_cname(fulldomain):
+    answer = dig("-c", "IN", "-t", "CNAME", "-q", CHALLENGE + ".")
+    if answer is None:
+        raise HookError(f"the CNAME lookup of {CHALLENGE} failed")
+    if [name.lower() for name in answer] != [fulldomain.lower() + "."]:
+        raise HookError(f"{CHALLENGE} is not a CNAME to the account's fulldomain")
+
+
+def authoritative_servers():
+    """API_HOST's name servers; API_HOST itself (acme-dns serves its own zone) if none are found."""
+    answer = dig("-c", "IN", "-t", "NS", "-q", API_HOST + ".") or []
+    servers = sorted({name.lower() for name in answer if HOST_RE.fullmatch(name)})
+    return servers[:MAX_SERVERS] or [API_HOST + "."]
+
+
+def tls_context():
+    context = ssl.create_default_context()
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    return context
+
+
+def update(username, password, subdomain, token):
+    """POST the new TXT value to acme-dns; redirects are not followed, no proxy is used."""
+    body = json.dumps({"subdomain": subdomain, "txt": token}).encode()
+    headers = {"X-Api-User": username, "X-Api-Key": password, "Content-Type": "application/json",
+               "Accept": "application/json", "User-Agent": "aoe-demos-auth"}
+    conn = HTTPSConnection(API_HOST, 443, timeout=HTTP_TIMEOUT, context=tls_context())
+    try:
+        conn.request("POST", "/update", body=body, headers=headers)
+        response = conn.getresponse()
+        status = response.status
+        data = response.read(MAX_FILE + 1)
+    except (OSError, http.client.HTTPException) as e:
+        raise HookError(f"the acme-dns update failed: {type(e).__name__}") from None
+    finally:
+        conn.close()
+    if status != 200:
+        raise HookError(f"the acme-dns update failed: HTTP {int(status)}")
+    try:
+        answer = json.loads(data) if len(data) <= MAX_FILE else None
+    except ValueError:
+        answer = None
+    if not isinstance(answer, dict) or answer.get("txt") != token:
+        raise HookError("the acme-dns update failed: unexpected response")
+
+
+def wait_for_txt(servers, fulldomain, token):
+    want = '"' + token + '"'
+    deadline = _monotonic() + TXT_WAIT
+    while True:
+        missing = [server for server in servers
+                   if want not in (dig("@" + server, "+norecurse", "-c", "IN", "-t", "TXT",
+                                       "-q", fulldomain + ".") or ())]
+        if not missing:
+            return
+        if _monotonic() >= deadline:
+            raise HookError(f"the new TXT value is missing on {len(missing)} of {len(servers)} "
+                            f"authoritative servers after {TXT_WAIT} s")
+        _sleep(POLL)
+
+
+def main(env=None):
+    env = os.environ if env is None else env
+    try:
+        token = check_inputs(env)
+        username, password, subdomain, fulldomain = load_credentials()
+        if not os.access(DIG, os.X_OK):
+            raise HookError(f"{DIG} is missing: install dig (bind9-dnsutils)")
+        check_cname(fulldomain)
+        servers = authoritative_servers()
+        update(username, password, subdomain, token)
+        wait_for_txt(servers, fulldomain, token)
+        remaining = env.get("CERTBOT_REMAINING_CHALLENGES", "")
+        if not (remaining.isascii() and remaining.isdigit() and int(remaining) > 0):
+            _sleep(SETTLE)
+    except HookError as e:
+        print(f"aoe-demos-auth: {e}", file=sys.stderr)
+        return 1
+    except Exception as e:  # never print the message: it could quote a credential
+        print(f"aoe-demos-auth: unexpected {type(e).__name__}", file=sys.stderr)
+        return 1
+    print(f"aoe-demos-auth: TXT value set and seen on {len(servers)} authoritative server(s)")
+    return 0
+
+
+def _timed_out(signum, frame):
+    raise HookError(f"timed out after {TOTAL_TIMEOUT} s")
+
+
+if __name__ == "__main__":
+    signal.signal(signal.SIGALRM, _timed_out)
+    signal.alarm(TOTAL_TIMEOUT)
+    sys.exit(main())
