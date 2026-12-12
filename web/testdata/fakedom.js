@@ -1,6 +1,12 @@
 // A small stand-in for the browser's DOM, enough for the desktop's scripts: elements with
 // attributes, classes and children, events with capture and bubbling, focus, a simple
-// selector engine, windows with history, and iframes with their own windows. Tests only.
+// selector engine, windows with history, and iframes with their own windows. Layout is what a
+// test sets: an element's _rect (its client rect) and style.display, style.visibility and
+// style.pointerEvents. Tests only.
+//
+// Compare these objects by identity in a predicate (assert.ok(a === b, "…")), never with
+// assert.equal or deepEqual: on failure Node inspects both values 1000 levels deep, and the links
+// between elements, documents, windows and frames make that walk grow until memory runs out.
 "use strict";
 
 const REFLECT = ["id", "href", "src", "title", "target", "rel", "type", "name", "allow"];
@@ -57,6 +63,13 @@ class Text {
   remove() { if (this.parentNode) this.parentNode.removeChild(this); }
 }
 
+// An element's inline style: properties, and custom properties through setProperty.
+class Style {
+  setProperty(k, v) { this[k] = String(v); }
+  removeProperty(k) { const v = this[k]; delete this[k]; return v == null ? "" : v; }
+  getPropertyValue(k) { return this[k] == null ? "" : this[k]; }
+}
+
 class ClassList {
   constructor(el) { this.el = el; }
   _get() { return this.el.className.split(/\s+/).filter(Boolean); }
@@ -81,7 +94,7 @@ class Element extends Target {
     this.childNodes = [];
     this.parentNode = null;
     this.attributes = new Map();
-    this.style = {};
+    this.style = new Style();
     this.scrollTop = 0;
     this.classList = new ClassList(this);
     this.open = false; // <details>
@@ -92,6 +105,8 @@ class Element extends Target {
   get hidden() { return this.hasAttribute("hidden"); }
   set hidden(v) { if (v) this.setAttribute("hidden", ""); else this.removeAttribute("hidden"); }
   get inert() { return this.hasAttribute("inert"); }
+  get disabled() { return this.hasAttribute("disabled"); }
+  set disabled(v) { if (v) this.setAttribute("disabled", ""); else this.removeAttribute("disabled"); }
   setAttribute(k, v) { this.attributes.set(k, String(v)); }
   getAttribute(k) { return this.attributes.has(k) ? this.attributes.get(k) : null; }
   hasAttribute(k) { return this.attributes.has(k); }
@@ -151,8 +166,13 @@ class Element extends Target {
   blur() { if (this.ownerDocument.activeElement === this) this.ownerDocument.activeElement = this.ownerDocument.body; }
   click(init) { return this.dispatchEvent(makeEvent("click", init)); }
   getClientRects() {
-    for (let x = this; x && x.nodeType === 1; x = x.parentNode) if (x.hidden) return [];
+    for (let x = this; x && x.nodeType === 1; x = x.parentNode) if (x.hidden || x.style.display === "none") return [];
     return [{}];
+  }
+  // The rect a test gave the element (_rect: left, top, width, height), none when it is not laid out.
+  getBoundingClientRect() {
+    const r = this.getClientRects().length && this._rect ? this._rect : { left: 0, top: 0, width: 0, height: 0 };
+    return { left: r.left, top: r.top, width: r.width, height: r.height, right: r.left + r.width, bottom: r.top + r.height, x: r.left, y: r.top };
   }
   scrollIntoView() {}
   matches(sel) { return sel === "*" || parseSelector(sel).some((chain) => matchChain(this, chain)); }
@@ -234,6 +254,21 @@ class Document extends Target {
   querySelector(sel) { return this.documentElement.matches(sel) ? this.documentElement : this.documentElement.querySelector(sel); }
   querySelectorAll(sel) { return this.documentElement.querySelectorAll(sel); }
   contains(n) { return this.documentElement.contains(n); }
+  // The last element in document order, laid out, whose rect holds the point: later elements
+  // paint over earlier ones. As in a browser, inert elements and those with visibility: hidden
+  // or pointer-events: none are passed over (AoE's background session views are all three).
+  elementFromPoint(x, y) {
+    const view = this.defaultView;
+    let hit = null;
+    for (const e of this.documentElement.querySelectorAll("*")) {
+      if (!e._rect || !e.getClientRects().length || e.closest("[inert]")) continue;
+      const st = view ? view.getComputedStyle(e) : null;
+      if (st && (st.visibility === "hidden" || st.pointerEvents === "none")) continue;
+      const r = e._rect;
+      if (x >= r.left && x < r.left + r.width && y >= r.top && y < r.top + r.height) hit = e;
+    }
+    return hit;
+  }
   _path() { return this.defaultView ? [this, this.defaultView] : [this]; }
 }
 
@@ -305,6 +340,16 @@ class Window extends Target {
     setTimeout(() => this.dispatchEvent(makeEvent("message", { bubbles: false, cancelable: false, data: clone(data), origin: source.location.origin, source })), 0);
   }
   postMessage(data, targetOrigin) { this.receive(data, targetOrigin, this); }
+  setTimeout(fn, ms) { return setTimeout(fn, ms); }
+  clearTimeout(id) { clearTimeout(id); }
+  // display, visibility and pointer-events as set on the element, the last two inherited.
+  getComputedStyle(el) {
+    const inherited = (k, initial) => {
+      for (let x = el; x && x.nodeType === 1; x = x.parentNode) if (x.style[k]) return x.style[k];
+      return initial;
+    };
+    return { display: el.style.display || "block", visibility: inherited("visibility", "visible"), pointerEvents: inherited("pointerEvents", "auto") };
+  }
 }
 
 // Waits for the timers the fakes and the scripts set (history traversal, message delivery,
