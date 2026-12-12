@@ -14,12 +14,14 @@ const { Window, makeEvent, tick } = require("./fakedom.js");
 // A page with the switch and a dashboard frame; every request waits for the test to answer it.
 function setup(opt) {
   opt = opt || {};
+  let t = null;
   const win = new Window({ path: "/desktop" }), doc = win.document;
   const intervals = [];
   win.setInterval = (fn, ms) => { intervals.push({ fn, ms, on: true }); return intervals.length; };
   win.clearInterval = (n) => { if (intervals[n - 1]) intervals[n - 1].on = false; };
   const timeouts = [];
-  win.setTimeout = (fn, ms) => { timeouts.push({ fn, ms, on: true }); return timeouts.length; };
+  // Each timeout records when it is due, on the test's clock (t.clock, set below).
+  win.setTimeout = (fn, ms) => { timeouts.push({ fn, ms, on: true, at: (t ? t.clock : 0) + ms }); return timeouts.length; };
   win.clearTimeout = (n) => { if (timeouts[n - 1]) timeouts[n - 1].on = false; };
   win.crypto = { getRandomValues: (a) => { for (let i = 0; i < a.length; i++) a[i] = (i * 37 + 11) & 255; return a; } };
   if (opt.bus) {
@@ -46,9 +48,10 @@ function setup(opt) {
   doc.body.appendChild(offline);
   const frame = doc.createElement("iframe");
   doc.body.appendChild(frame);
-  const t = { win, doc, group, status, hint, offline, conn: [], frame, intervals, timeouts, reqs: [], clock: 1000, signedOut: 0 };
+  t = { win, doc, group, status, hint, offline, conn: [], frame, intervals, timeouts, reqs: [], clock: 1000, signedOut: 0, seen: [] };
   t.ctl = C.createSlackMode({
     win, group, status, hint, offline, onConnected: (c) => { t.conn.push(c); }, frame: () => frame, now: () => t.clock, signedOut: () => { t.signedOut++; },
+    onCountdown: (s) => { t.seen.push(s); },
     fetch: (url, init) => new Promise((resolve, reject) => {
       t.reqs.push({ url, init, body: JSON.parse(init.body), resolve, reject });
     })
@@ -663,4 +666,312 @@ test("recordInput sends an active heartbeat at once, replacing a queued one, off
   await t.ctl.recordInput();
   await tick();
   assert.equal(t.reqs.length, n, "no post after pagehide");
+});
+
+// ---- Auto's countdown (autoInMs) ------------------------------------------------------------
+
+// countdownSetup is a page whose t.seen records what onCountdown reported. t.ticks() are the
+// countdown's own pending timers; t.advance(ms) moves the clock and fires those that are due.
+function countdownSetup(opt) {
+  const t = setup(opt);
+  t.ticks = () => t.pending().filter((x) => x.ms <= 1005);
+  t.advance = (ms) => {
+    const end = t.clock + ms;
+    for (;;) {
+      const next = t.ticks()[0];
+      if (!next || next.at > end) break;
+      t.clock = next.at;
+      next.on = false;
+      next.fn();
+    }
+    t.clock = end;
+  };
+  t.beat = async (body) => {
+    t.intervals[t.intervals.length - 1].fn();
+    await tick();
+    t.answer(t.beats()[t.beats().length - 1], 200, body);
+    await tick();
+  };
+  t.start = async (body) => {
+    t.ctl.start();
+    await tick();
+    t.answer(t.beats()[t.beats().length - 1], 200, body);
+    await tick();
+  };
+  return t;
+}
+
+test("clock and profileView: m:ss with ceil seconds, Leave (Auto) at zero, labels that do not tick", () => {
+  assert.equal(C.clock(1799), "29:59");
+  assert.equal(C.clock(60), "1:00");
+  assert.equal(C.clock(9), "0:09");
+  assert.equal(C.clock(3600), "1:00:00");
+  assert.equal(C.clock(-3), "0:00");
+  const a = C.profileView(true, "auto", 1799), b = C.profileView(true, "auto", 1798);
+  assert.equal(a.state, "timer");
+  assert.equal(a.mode, "Auto");
+  assert.equal(a.time, "29:59");
+  assert.equal(a.note, "Slack forwarding in 29:59");
+  assert.equal(a.label, b.label, "the accessible name does not change each second");
+  assert.equal(a.title, b.title);
+  assert.doesNotMatch(a.label, /\d/);
+  const z = C.profileView(true, "auto", 0);
+  assert.equal(z.state, "auto-leave");
+  assert.equal(z.mode, "Leave (Auto)");
+  assert.equal(z.time, "");
+  assert.equal(z.note, "Leave (Auto) · Forwarding questions to Slack");
+  const l = C.profileView(true, "leaving", 0);
+  assert.equal(l.state, "leaving", "manual Leaving stays distinct, whatever the countdown");
+  assert.equal(l.mode, "Leaving");
+  assert.equal(l.note, "");
+  assert.deepEqual([C.profileView(true, "auto", null).state, C.profileView(true, "auto", null).mode, C.profileView(true, "auto", null).time], ["auto", "Auto", ""]);
+  const off = C.profileView(false, "auto", 120);
+  assert.equal(off.state, "off");
+  assert.equal(off.label, "Profile");
+  assert.equal(off.note, "");
+});
+
+test("autoInMs counts down in ceil seconds from a local deadline, one timer, no extra calls", async () => {
+  const t = countdownSetup();
+  await t.start({ mode: "auto", rev: 1, connected: true, autoInMs: 1799000 });
+  assert.equal(t.ctl.countdown(), 1799);
+  assert.equal(t.seen[t.seen.length - 1], 1799);
+  assert.equal(t.ticks().length, 1, "one per-second timer");
+  t.advance(1);
+  assert.equal(t.ctl.countdown(), 1799, "1798.999 s left shows 29:59 (ceil)");
+  t.advance(999);
+  assert.equal(t.ctl.countdown(), 1798);
+  const calls = t.reqs.length;
+  t.advance(60000);
+  assert.equal(t.ctl.countdown(), 1738);
+  assert.equal(t.reqs.length, calls, "the countdown makes no API calls");
+  assert.equal(t.ticks().length, 1);
+  // Each second is reported once.
+  const reported = t.seen.filter((s) => s === 1750);
+  assert.equal(reported.length, 1);
+  assert.equal(t.reqs.filter((r) => r.url === C.MODE_URL).length, 0);
+});
+
+test("boundaries: 1 ms is 1 s, 1000 ms is 1 s, 1001 ms is 2 s; zero is Leave (Auto) and stays Auto", async () => {
+  const t = countdownSetup();
+  await t.start({ mode: "auto", rev: 1, connected: true, autoInMs: 1001 });
+  assert.equal(t.ctl.countdown(), 2);
+  t.advance(1);
+  assert.equal(t.ctl.countdown(), 1, "exactly 1000 ms left");
+  t.advance(999);
+  assert.equal(t.ctl.countdown(), 1, "1 ms left");
+  t.advance(1);
+  assert.equal(t.ctl.countdown(), 0);
+  t.advance(10); // the tick fires just after the second turns
+  assert.equal(t.seen[t.seen.length - 1], 0);
+  assert.equal(t.ticks().length, 0, "the timer stops at zero");
+  assert.equal(t.ctl.mode(), "auto", "the actual mode is still Auto");
+  assert.equal(t.btn("auto").getAttribute("aria-checked"), "true");
+  assert.equal(t.reqs.filter((r) => r.url === C.MODE_URL).length, 0, "no write on the timer");
+  t.advance(600000);
+  assert.equal(t.ctl.countdown(), 0, "never below zero");
+  // autoInMs: 0 from the server is Leave (Auto) at once.
+  const z = countdownSetup();
+  await z.start({ mode: "auto", rev: 1, connected: true, autoInMs: 0 });
+  assert.equal(z.ctl.countdown(), 0);
+  assert.equal(z.ticks().length, 0);
+  assert.equal(z.ctl.mode(), "auto");
+  // A negative or fractional value is clamped and rounded.
+  await z.beat({ mode: "auto", rev: 1, connected: true, autoInMs: -50 });
+  assert.equal(z.ctl.countdown(), 0);
+  await z.beat({ mode: "auto", rev: 1, connected: true, autoInMs: 1500.4 });
+  assert.equal(z.ctl.countdown(), 2);
+});
+
+test("legacy answers without autoInMs, manual Leaving and a disconnect show no timer", async () => {
+  const t = countdownSetup();
+  await t.start({ mode: "auto", rev: 1, connected: true });
+  assert.equal(t.ctl.countdown(), null, "no autoInMs: plain Auto");
+  assert.equal(t.ticks().length, 0);
+  for (const bad of ["600000", null, NaN, Infinity, true]) {
+    await t.beat({ mode: "auto", rev: 1, connected: true, autoInMs: bad });
+    assert.equal(t.ctl.countdown(), null, "autoInMs " + String(bad));
+  }
+  await t.beat({ mode: "auto", rev: 1, connected: true, autoInMs: 60000 });
+  assert.equal(t.ctl.countdown(), 60);
+  await t.beat({ mode: "auto", rev: 1, connected: true });
+  assert.equal(t.ctl.countdown(), null, "an answer without it drops the timer");
+  assert.equal(t.ticks().length, 0);
+  await t.beat({ mode: "leaving", rev: 2, connected: true, autoInMs: 60000 });
+  assert.equal(t.ctl.countdown(), null, "Leaving carries no timer, even if one is sent");
+  assert.equal(t.ctl.mode(), "leaving");
+  await t.beat({ mode: "auto", rev: 3, connected: true, autoInMs: 60000 });
+  assert.equal(t.ctl.countdown(), 60);
+  await t.beat({ mode: "auto", rev: 3, connected: false, autoInMs: 60000 });
+  assert.equal(t.ctl.countdown(), null, "not connected: no timer");
+  assert.equal(t.seen[t.seen.length - 1], null);
+  assert.equal(t.ticks().length, 0);
+  await t.beat({ mode: "auto", rev: 3, connected: true, autoInMs: 30000 });
+  assert.equal(t.ctl.countdown(), 30, "reconnecting brings it back");
+  t.intervals[t.intervals.length - 1].fn();
+  await tick();
+  t.beats()[t.beats().length - 1].reject(new Error("offline"));
+  await tick();
+  assert.equal(t.ctl.countdown(), null, "a failed heartbeat drops it");
+});
+
+test("a reset to a later deadline is taken; latency jitter does not jump the digits back", async () => {
+  const t = countdownSetup();
+  await t.start({ mode: "auto", rev: 1, connected: true, autoInMs: 600000 });
+  t.advance(10000);
+  assert.equal(t.ctl.countdown(), 590);
+  // The next answer says 590.3 s left: 300 ms of extra latency. The digits stay.
+  await t.beat({ mode: "auto", rev: 1, connected: true, autoInMs: 590300 });
+  assert.equal(t.ctl.countdown(), 590);
+  t.advance(1);
+  assert.equal(t.ctl.countdown(), 590, "the earlier deadline is kept");
+  // An earlier deadline (the server is ahead) is taken.
+  await t.beat({ mode: "auto", rev: 1, connected: true, autoInMs: 500000 });
+  assert.equal(t.ctl.countdown(), 500);
+  // Activity on another device resets the timer: much later, taken.
+  await t.beat({ mode: "auto", rev: 1, connected: true, autoInMs: 1800000 });
+  assert.equal(t.ctl.countdown(), 1800);
+  // From Leave (Auto) back to a fresh timer.
+  await t.beat({ mode: "auto", rev: 1, connected: true, autoInMs: 0 });
+  assert.equal(t.ctl.countdown(), 0);
+  await t.beat({ mode: "auto", rev: 1, connected: true, autoInMs: 400 });
+  assert.equal(t.ctl.countdown(), 1, "a new short timer after zero");
+  assert.equal(t.ticks().length, 1);
+});
+
+test("late or skipped timers never drift: the countdown follows the deadline and the local clock", async () => {
+  const t = countdownSetup();
+  await t.start({ mode: "auto", rev: 1, connected: true, autoInMs: 120000 });
+  // The browser throttles the page: the tick fires 37 s late.
+  const tk = t.ticks()[0];
+  t.clock += 37000;
+  tk.on = false; tk.fn();
+  assert.equal(t.ctl.countdown(), 83);
+  // Each next tick is set for the next whole second of the deadline, not a fixed 1000 ms.
+  const next = t.ticks()[0];
+  assert.equal(next.ms, 1005, "83.000 s left: the next whole second, plus a margin");
+  t.clock += 400;
+  next.on = false; next.fn();
+  assert.equal(t.ticks()[0].ms, 605, "82.6 s left: due at 82.0, not a fixed 1000 ms");
+  // The server's clock is irrelevant: only the relative autoInMs and the local clock count,
+  // even after the local clock jumps.
+  t.clock = 5e12;
+  await t.beat({ mode: "auto", rev: 1, connected: true, autoInMs: 42000, serverTime: 1 });
+  assert.equal(t.ctl.countdown(), 42);
+});
+
+test("pagehide pauses the tick and pageshow resyncs; hidden pages do not tick", async () => {
+  const t = countdownSetup();
+  t.doc.visibilityState = "visible";
+  await t.start({ mode: "auto", rev: 1, connected: true, autoInMs: 300000 });
+  assert.equal(t.ticks().length, 1);
+  t.win.dispatchEvent(makeEvent("pagehide", { bubbles: false }));
+  assert.equal(t.ticks().length, 0, "no tick after pagehide");
+  t.clock += 100000; // suspended in the back-forward cache
+  t.win.dispatchEvent(makeEvent("pageshow", { bubbles: false, persisted: true }));
+  assert.equal(t.ctl.countdown(), 200, "from the deadline at once");
+  assert.equal(t.ticks().length, 1);
+  await tick();
+  // The heartbeat sent on pageshow resyncs it.
+  t.answer(t.beats()[t.beats().length - 1], 200, { mode: "auto", rev: 1, connected: true, autoInMs: 1800000 });
+  await tick();
+  assert.equal(t.ctl.countdown(), 1800);
+  // Hidden: the tick stops; shown: it goes on, and a heartbeat asks the server.
+  t.doc.visibilityState = "hidden";
+  t.doc.dispatchEvent(makeEvent("visibilitychange", { bubbles: false }));
+  assert.equal(t.ticks().length, 0);
+  t.clock += 60000;
+  const before = t.beats().length;
+  t.doc.visibilityState = "visible";
+  t.doc.dispatchEvent(makeEvent("visibilitychange", { bubbles: false }));
+  assert.equal(t.ctl.countdown(), 1740);
+  assert.equal(t.ticks().length, 1);
+  await tick();
+  assert.equal(t.beats().length, before + 1);
+});
+
+test("stale and out-of-order answers do not regress the countdown", async () => {
+  const t = countdownSetup();
+  await t.start({ mode: "auto", rev: 1, connected: true, autoInMs: 1800000 });
+  const iv = t.intervals[t.intervals.length - 1];
+  iv.fn(); iv.fn();
+  await tick();
+  const [older, newer] = t.beats().slice(-2);
+  t.answer(newer, 200, { mode: "auto", rev: 1, connected: true, autoInMs: 1200000 });
+  await tick();
+  assert.equal(t.ctl.countdown(), 1200);
+  t.answer(older, 200, { mode: "auto", rev: 1, connected: true, autoInMs: 5000 }); // sent first
+  await tick();
+  assert.equal(t.ctl.countdown(), 1200, "an older request's timer is stale");
+  // An older request's failure does not drop a newer timer.
+  iv.fn(); iv.fn();
+  await tick();
+  const [a, b] = t.beats().slice(-2);
+  t.answer(b, 200, { mode: "auto", rev: 1, connected: true, autoInMs: 900000 });
+  await tick();
+  a.reject(new Error("timed out"));
+  await tick();
+  assert.equal(t.ctl.countdown(), 900);
+  // An older answer with an older revision on another mode changes nothing.
+  iv.fn(); iv.fn();
+  await tick();
+  const [c, d] = t.beats().slice(-2);
+  t.answer(d, 200, { mode: "auto", rev: 5, connected: true, autoInMs: 600000 });
+  await tick();
+  t.answer(c, 200, { mode: "leaving", rev: 4, connected: true });
+  await tick();
+  assert.equal(t.ctl.mode(), "auto");
+  assert.equal(t.ctl.countdown(), 600);
+});
+
+test("a mode change hides the timer while it is out; the answer gives the new one", async () => {
+  const t = countdownSetup();
+  await t.start({ mode: "auto", rev: 1, connected: true, autoInMs: 0 });
+  assert.equal(t.ctl.countdown(), 0);
+  t.btn("leaving").dispatchEvent(makeEvent("click"));
+  await tick();
+  assert.equal(t.ctl.countdown(), null, "Leaving chosen: no Leave (Auto)");
+  t.answer(t.reqs.find((r) => r.url === C.MODE_URL), 200, { mode: "leaving", rev: 2, connected: true });
+  await tick();
+  assert.equal(t.ctl.countdown(), null);
+  t.btn("auto").dispatchEvent(makeEvent("click"));
+  await tick();
+  assert.equal(t.ctl.countdown(), null, "nothing until the server answers");
+  t.answer(t.reqs.filter((r) => r.url === C.MODE_URL)[1], 200, { mode: "auto", rev: 3, connected: true, autoInMs: 1800000 });
+  await tick();
+  assert.equal(t.ctl.countdown(), 1800);
+});
+
+test("BroadcastChannel: a change carries the timer; an older or same-mode message does not regress it", async () => {
+  const bus = [];
+  const t = countdownSetup({ bus }), other = countdownSetup({ bus });
+  await t.start({ mode: "leaving", rev: 1, connected: true });
+  await other.start({ mode: "leaving", rev: 1, connected: true });
+  t.ctl.setMode("auto");
+  await tick();
+  t.answer(t.reqs.find((r) => r.url === C.MODE_URL), 200, { mode: "auto", rev: 2, connected: true, autoInMs: 1800000 });
+  await tick();
+  assert.equal(other.ctl.mode(), "auto");
+  assert.equal(other.ctl.countdown(), 1800, "the other tab shows the timer at once");
+  other.advance(100000);
+  assert.equal(other.ctl.countdown(), 1700);
+  // A stale message (older revision) and a same-mode one leave the countdown alone.
+  const sender = bus[0]; // t's channel
+  sender.postMessage({ mode: "leaving", rev: 1 });
+  sender.postMessage({ mode: "auto", rev: 2, autoInMs: 0 });
+  await tick();
+  assert.equal(other.ctl.mode(), "auto");
+  assert.equal(other.ctl.countdown(), 1700);
+  assert.equal(other.reqs.filter((r) => r.url === C.MODE_URL).length, 0);
+});
+
+test("desktop.html: the badge's digits are aria-hidden, the dropdown status is not a live region", () => {
+  const fs = require("node:fs"), path = require("node:path");
+  const html = fs.readFileSync(path.join(__dirname, "..", "desktop.html"), "utf8");
+  assert.match(html, /<span class="ptime" id="profileTime" hidden aria-hidden="true"><\/span>/);
+  const p = html.match(/<p class="ptimer" id="slackTimer"[^>]*>/);
+  assert.ok(p, "the dropdown status line");
+  assert.doesNotMatch(p[0], /aria-live|role="status"|role="alert"/);
+  assert.match(html, /onCountdown:/);
+  assert.match(html, /font-variant-numeric:tabular-nums/);
 });

@@ -36,7 +36,7 @@ in a sandbox relies on AoE's native MCP routing. See
 
 ### 1. Create the Slack app
 
-**For a personal DM**, use [Slack Apps](https://api.slack.com/apps) → **Create New App → From a manifest** and paste the [DM manifest](https://raw.githubusercontent.com/wu-sheng/aoe-plugin-channels/v0.5.0/slack-dm-manifest.yaml).
+**For a personal DM**, use [Slack Apps](https://api.slack.com/apps) → **Create New App → From a manifest** and paste the [DM manifest](https://raw.githubusercontent.com/wu-sheng/aoe-plugin-channels/v0.6.0/slack-dm-manifest.yaml).
 It enables replies in **App Home → Messages Tab** and subscribes to `message.im`. Install the
 app and generate both tokens as in steps 2 and 3 below. Skip the channel invitation. Set
 `channel_id` to the DM conversation ID, the `D…` part following `/archives/` in a copied
@@ -47,7 +47,7 @@ Slack message link. Limit `allowed_user_ids` to your member ID.
 1. **[Create AoE Channels in Slack][create-app]**. Choose the workspace and review the prefilled
    permissions. To enter the manifest manually, open [Your Apps](https://api.slack.com/apps),
    choose **Create New App → From a manifest** and paste
-   [slack-app-manifest.yaml](https://raw.githubusercontent.com/wu-sheng/aoe-plugin-channels/v0.5.0/slack-app-manifest.yaml).
+   [slack-app-manifest.yaml](https://raw.githubusercontent.com/wu-sheng/aoe-plugin-channels/v0.6.0/slack-app-manifest.yaml).
 2. Install the app to the workspace. Copy the **Bot User OAuth Token** (`xoxb-…`).
 3. Under **Basic Information → App-Level Tokens**, generate a token with the
    `connections:write` scope. Copy this app token (`xapp-…`).
@@ -128,7 +128,7 @@ max_active_questions = 200
 | `session_search_agent` | With plugin 0.5.0, set this to `"claude"` for assisted search in DMs. The default empty string keeps searches local. |
 | `channel_id` | The one DM or channel for questions. Messages elsewhere are ignored. |
 | `allowed_user_ids` | The Slack member IDs whose thread replies reach a session. With an empty list nobody gets through. |
-| `dashboard_wait_seconds` | Wait two minutes when a desktop tab is open but idle. |
+| `dashboard_wait_seconds` | Wait two minutes if the desktop is open with no known input, or its status is unavailable. |
 | `dashboard_activity_window_seconds` | Enable adaptive delivery and keep the website active for 30 minutes after input. A value of 0 disables adaptive delivery. |
 | `slack_activity_window_seconds` | In Auto, prefer Slack for five minutes after activity in the selected channel, until newer dashboard input. |
 | `blocking_question_timeout_seconds` | Remind once after 30 minutes if an active dashboard user left a blocking question unanswered. |
@@ -189,12 +189,17 @@ waiting. Replies stay in their original threads. A background tab or a quiet per
 leaves the mode unchanged. Choose **Auto** or interact with the dashboard inside the desktop
 to switch back. Using the phone toolbar to send or queue a message also counts. Web input clears Leaving even during a Slack disconnect. Opening the profile or checking the connection light keeps Leaving selected.
 
-In **Auto**, the most recent explicit input takes priority when both channels are active.
+With AoE Channels 0.6.0 or later, **Auto 29:59** in the profile shows minutes and seconds until Slack takes over. The timer starts from the last dashboard input on any device. Reading the page or opening the menu leaves it running. At zero, **Leave (Auto)** means the plugin forwards new questions immediately and checks unanswered ones on its next poll. The switch stays on Auto. No message is sent just because the clock reaches zero.
+
+The next dashboard input restarts the timer. A newer Slack message can also put the profile in **Leave (Auto)** during the Slack activity window. The timer describes global forwarding. A blocking question can have an earlier reminder of its own.
+
+In **Auto**, the most recent explicit input takes priority when both channels are active. These examples use the settings above.
 
 | What you do | What happens |
 | --- | --- |
 | Close the last desktop tab | Questions go straight to Slack once the server detects the closure. |
-| Leave a tab open without input | The plugin gives you two minutes to reply before sending. |
+| Open a tab with no recorded input | The profile shows **Auto**. The plugin gives you two minutes to reply to each question. |
+| Leave the dashboard idle for 30 minutes after input | **Leave (Auto)** appears even with the tab open. Unanswered and new questions go to Slack. |
 | Type, submit a message or use a dashboard control | The website takes priority for 30 minutes. Routine questions stay quiet. |
 | Leave a blocking choice unanswered while using the website | The plugin reminds you once, 30 minutes after the question first appeared. Activity in other sessions cannot push that deadline back. |
 | Post or reply in the configured Slack channel | All sessions prefer Slack for five minutes. Only replies in linked threads reach an agent. |

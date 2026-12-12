@@ -64,7 +64,7 @@ flowchart TB
   rank -.->|"ranking request"| providers
   agents -.->|"one-use DM reply via Unix socket"| worker
   desk -.->|"mode and activity, channels.json"| worker
-  worker -.->|"Slack connection, slack-status.json"| desk
+  worker -.->|"Slack connection and timing, slack-status.json"| desk
   worker -.->|"dashboard replies and pending choices"| files
   agents -.->|"AoE MCP endpoint,<br/>Claude Code"| aoe
   agents -->|"stdio"| mcp
@@ -241,13 +241,22 @@ The desktop shares the mode and activity of all desktop tabs with the plugin thr
 `~/.local/state/remote-dev-desktop/channels.json`. Only the workstation account can read
 this file by default. The server replaces it atomically. It contains the selected mode,
 whether any desktop tab is online, the time of the last explicit interaction and a freshness
-timestamp. It contains no messages or Slack credentials.
+timestamp. The `autoLeave` flag tells a compatible plugin to forward questions after the
+last web interaction ages out. The file contains no messages or Slack credentials.
 
-The plugin publishes `slack-status.json` in the same directory. It contains only the
-connection flag, worker process ID and timestamp. The desktop accepts a positive status
+The plugin publishes `slack-status.json` in the same directory. It supplies the connection
+flag, worker process ID and timestamp. Starting with version 0.6.0, it can include the web
+and Slack activity windows, the most recent native dashboard input time and the most recent
+Slack input time. The desktop accepts a positive status
 from a live worker for 30 seconds. While connected, the worker refreshes it every ten
 seconds. With no valid report, the desktop hides the Slack controls and refuses manual mode changes.
-Explicit dashboard input still returns Leaving to Auto while Slack is disconnected. The desktop API reports only the connection flag alongside the mode and revision.
+Explicit dashboard input still returns Leaving to Auto while Slack is disconnected. The desktop API adds an optional `autoInMs` duration to the mode, revision and connection flag. It keeps raw activity times private.
+
+The worker and desktop both use the later of the desktop input and native dashboard prompt
+times. A newer Slack message inside its own window takes priority. Zero means Slack delivery is
+immediate. For an open tab without input history or an older plugin, the desktop omits the
+duration. The browser counts down between heartbeat responses without sending extra requests or
+changing the selected mode. The worker remains responsible for checking answers and sending messages.
 
 With adaptive delivery enabled, the worker checks `channels.json` and reads event metadata from
 AoE’s local SQLite database. It uses the session and request IDs to match native questions

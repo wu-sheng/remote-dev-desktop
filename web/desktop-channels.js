@@ -28,6 +28,21 @@
 // later still gives a newer mode revision, but never its connection. Losing or regaining the
 // connection keeps queued activity: input counts whether or not Slack is connected. The
 // heartbeat is the only poll.
+//
+// Auto's countdown. While connected and on Auto, an answer may carry autoInMs: the milliseconds
+// until Auto starts forwarding questions to Slack by itself (0: it does now, "Leave (Auto)").
+// The mode stays Auto either way; the page never writes on the timer. An answer without it (an
+// older server) has no timer, plain Auto. The page turns the relative time into a deadline on
+// its own clock when the answer arrives, so the server's clock never matters, and counts down
+// to it once a second, from the deadline, so a late or suspended timer never drifts. Like the
+// connection, the countdown follows only the newest request heard back from, and a failure or
+// a not-connected answer drops it. A mode taken from an older answer drops it until the next
+// answer; another tab's message carries its own when it changes the mode, and one that does not
+// change the mode leaves the countdown alone. A new deadline later than the current one by less
+// than DRIFT_MS keeps the current, so network latency does not make the digits jump back; an
+// earlier one, or a reset (later by more), is taken. The tick stops on
+// pagehide and while the page is hidden, and resumes from the deadline when shown; the
+// heartbeat sent then resyncs it.
 (function (root, factory) {
   var api = factory();
   if (typeof module === "object" && module.exports) module.exports = api;
@@ -36,7 +51,7 @@
   "use strict";
 
   var MODE_URL = "/desk-api/channels/mode", BEAT_URL = "/desk-api/channels/heartbeat";
-  var BEAT_MS = 10000, ACTIVE_MS = 5000;
+  var BEAT_MS = 10000, ACTIVE_MS = 5000, DRIFT_MS = 1000;
   var MODES = ["auto", "leaving"];
   var INPUTS = ["input", "paste", "submit", "keydown", "click"];
   // Controls whose press answers or sends: buttons and the roles AoE uses for options.
@@ -95,6 +110,9 @@
     var connSeq = 0;     // the number of the request the connection was last taken from
     var modeSeq = 0;     // the number of the latest mode change sent
     var latestOk = false;
+    var deadline = null; // the local time Auto starts forwarding to Slack, or null: no timer
+    var timerSeq = 0;    // the number of the request the countdown was last taken from
+    var tickTimer = 0, lastSecs;
     var buttons = Array.prototype.slice.call(group.querySelectorAll("[data-mode]"));
 
     function now() { return o.now ? o.now() : Date.now(); }
@@ -102,6 +120,40 @@
 
     // renderConnection shows the switch or the offline note. Focus inside the hidden switch moves
     // to the note, so it is never lost.
+    // countdown is the whole seconds left before Auto forwards to Slack (0: it does), or null
+    // when there is no timer to show: not connected, not on Auto, a change in flight, or an
+    // answer without autoInMs.
+    function countdown() {
+      if (!connected || deadline === null || want || !best || best.mode !== "auto") return null;
+      return Math.max(0, Math.ceil((deadline - now()) / 1000));
+    }
+    function hiddenPage() { return doc.visibilityState === "hidden"; }
+    // tick shows the countdown and sets the next tick for when the shown second changes.
+    function tick() {
+      if (tickTimer) win.clearTimeout(tickTimer);
+      tickTimer = 0;
+      var s = countdown();
+      if (s !== lastSecs) { lastSecs = s; if (o.onCountdown) o.onCountdown(s); }
+      if (s === null || s === 0 || gone || hiddenPage()) return;
+      var wait = (deadline - now()) % 1000;
+      tickTimer = win.setTimeout(tick, (wait > 0 ? wait : 1000) + 5);
+    }
+    // setDeadline takes a remaining time in ms; anything but a finite number means no timer.
+    function setDeadline(ms) {
+      var t = now(), d = null;
+      if (typeof ms === "number" && isFinite(ms)) d = t + Math.max(0, Math.round(ms));
+      // A slightly later deadline is the same one, measured after more latency: keep it.
+      if (d !== null && deadline !== null && deadline > t && d > deadline && d - deadline < DRIFT_MS) d = deadline;
+      deadline = d;
+    }
+    // timing takes the countdown from the answer to request n, unless a newer request was
+    // heard back from already.
+    function timing(n, v) {
+      if (n < timerSeq) return;
+      timerSeq = n;
+      setDeadline(v && v.connected === true && v.mode === "auto" ? v.autoInMs : null);
+    }
+
     function renderConnection() {
       var had = !connected && group.contains && group.contains(doc.activeElement);
       group.hidden = !connected;
@@ -109,6 +161,7 @@
       if (o.offline) o.offline.hidden = connected;
       if (had && o.offline) o.offline.focus();
       if (o.onConnected) o.onConnected(connected, shown());
+      tick();
     }
     function setConnected(c) {
       c = c === true;
@@ -127,6 +180,7 @@
       });
       group.setAttribute("aria-busy", String(posting > 0));
       if (o.onMode) o.onMode(m);
+      tick();
     }
     // dropActive cancels a queued active heartbeat and resets the throttle, so input from
     // before Leaving cannot switch it back.
@@ -143,18 +197,23 @@
     // connection takes the connection from the answer to (or failure of) request n, unless a
     // newer request was heard back from already.
     function connection(n, c) {
+      if (!c) timing(n, null);
       if (n < connSeq) return;
       connSeq = n;
       setConnected(c);
+      tick();
     }
     // take keeps a mode only if it is not older than what this page has. A message from another
     // tab carries only the mode.
-    function take(v) {
+    // A changed mode drops the countdown, which belonged to the old one; timing, or the other
+    // tab's message, gives the new one's.
+    function take(v, fromTab) {
       if (!valid(v)) return false;
       if (best && v.rev < best.rev) return false;
       var changed = !best || best.mode !== v.mode;
       best = { mode: v.mode, rev: v.rev };
       if (changed && v.mode === "leaving") dropActive();
+      if (changed) setDeadline(fromTab && v.mode === "auto" ? v.autoInMs : null);
       if (changed) render();
       return true;
     }
@@ -163,6 +222,7 @@
     function answer(n, v) {
       if (!valid(v)) { connection(n, false); return false; }
       var kept = take(v);
+      timing(n, v);
       connection(n, v.connected === true);
       return kept;
     }
@@ -205,7 +265,7 @@
         });
       }, function () { return false; }).then(function (ok) {
         posting--;
-        if (ok && bc) try { bc.postMessage(best); } catch (e) {}
+        if (ok && bc) try { bc.postMessage(message()); } catch (e) {}
         // Only the latest choice speaks: an earlier one answered after it is not a failure.
         if (n === modeSeq) { want = null; latestOk = ok; }
         if (!connected) say("");
@@ -214,6 +274,13 @@
         }
         render();
       });
+    }
+    // message is what other tabs get after a change made here: the mode, its revision and, on
+    // Auto with a timer, the time left.
+    function message() {
+      var m = { mode: best.mode, rev: best.rev };
+      if (best.mode === "auto" && deadline !== null) m.autoInMs = Math.max(0, deadline - now());
+      return m;
     }
     function label(m) { return m === "leaving" ? "Leaving" : "Auto"; }
 
@@ -252,6 +319,7 @@
 
     function start() {
       gone = false;
+      tick();
       if (timer) win.clearInterval(timer);
       timer = win.setInterval(function () { beat(false); }, BEAT_MS);
       return beat(false);
@@ -261,7 +329,8 @@
       gone = true;
       if (timer) win.clearInterval(timer);
       if (activeTimer) win.clearTimeout(activeTimer);
-      timer = activeTimer = 0; pendingActive = false;
+      if (tickTimer) win.clearTimeout(tickTimer);
+      timer = activeTimer = tickTimer = 0; pendingActive = false;
       post(BEAT_URL, { id: id, gone: true }, true).catch(function () {});
     }
 
@@ -289,10 +358,11 @@
     // Back from the back-forward cache: the window is open again.
     win.addEventListener("pageshow", function (e) { if (e.persisted || gone) start(); });
     // Shown again: catch up on the mode at once.
-    doc.addEventListener("visibilitychange", function () { if (doc.visibilityState === "visible") beat(false); });
+    // Hidden, the countdown's tick stops; shown, it goes on from the deadline.
+    doc.addEventListener("visibilitychange", function () { tick(); if (doc.visibilityState === "visible") beat(false); });
     try {
       bc = new win.BroadcastChannel("desk-channels");
-      bc.onmessage = function (e) { take(e.data); };
+      bc.onmessage = function (e) { take(e.data, true); };
     } catch (e) { bc = null; }
     render();
     renderConnection();
@@ -300,10 +370,41 @@
     return {
       start: start, stop: stop, setMode: setMode, mode: shown, id: function () { return id; },
       connected: function () { return connected; },
+      countdown: countdown,
       watchFrame: watchFrame,
       recordInput: recordInput
     };
   }
 
-  return { MODE_URL: MODE_URL, BEAT_URL: BEAT_URL, BEAT_MS: BEAT_MS, ACTIVE_MS: ACTIVE_MS, createSlackMode: createSlackMode };
+  // clock gives whole seconds as m:ss, or h:mm:ss from an hour.
+  function clock(secs) {
+    secs = Math.max(0, Math.floor(secs));
+    var h = Math.floor(secs / 3600), m = Math.floor(secs / 60) % 60, s = secs % 60;
+    var ss = (s < 10 ? "0" : "") + s;
+    return h ? h + ":" + (m < 10 ? "0" : "") + m + ":" + ss : m + ":" + ss;
+  }
+  // profileView is what the profile button and its dropdown show for a connection, a mode and
+  // a countdown (whole seconds, or null). state: "off" (not connected), "auto" (no timer),
+  // "timer", "auto-leave" (the countdown reached zero; still Auto) or "leaving" (chosen).
+  // label and title change with the state only, never each second, so screen readers are not
+  // read the countdown over and over; note is the dropdown's visible status line, or "".
+  function profileView(on, mode, secs) {
+    if (!on) return { state: "off", mode: "", time: "", label: "Profile", title: "Profile", note: "" };
+    if (mode === "leaving") {
+      return { state: "leaving", mode: "Leaving", time: "", label: "Profile, Slack notifications: Leaving",
+        title: "Profile · Slack notifications: Leaving · Log out", note: "" };
+    }
+    if (typeof secs === "number" && secs <= 0) {
+      return { state: "auto-leave", mode: "Leave (Auto)", time: "", label: "Profile, Slack notifications: Auto, now forwarding questions to Slack",
+        title: "Profile · Slack notifications: Leave (Auto), forwarding questions to Slack · Log out", note: "Leave (Auto) · Forwarding questions to Slack" };
+    }
+    if (typeof secs === "number") {
+      return { state: "timer", mode: "Auto", time: clock(secs), label: "Profile, Slack notifications: Auto, Slack forwarding on a timer",
+        title: "Profile · Slack notifications: Auto, forwarding to Slack when the timer ends · Log out", note: "Slack forwarding in " + clock(secs) };
+    }
+    return { state: "auto", mode: "Auto", time: "", label: "Profile, Slack notifications: Auto",
+      title: "Profile · Slack notifications: Auto · Log out", note: "" };
+  }
+
+  return { clock: clock, profileView: profileView, DRIFT_MS: DRIFT_MS, MODE_URL: MODE_URL, BEAT_URL: BEAT_URL, BEAT_MS: BEAT_MS, ACTIVE_MS: ACTIVE_MS, createSlackMode: createSlackMode };
 });

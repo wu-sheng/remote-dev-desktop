@@ -41,7 +41,7 @@ func newTestChannels(t *testing.T) (*Channels, *clock, string) {
 
 // slackUp makes c see Slack as connected, without a status file.
 func slackUp(c *Channels) *Channels {
-	c.slack = func(time.Time) bool { return true }
+	c.slack = func(time.Time) slackInfo { return slackInfo{connected: true} }
 	return c
 }
 
@@ -56,6 +56,9 @@ func readState(t *testing.T, path string) channelsState {
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&s); err != nil {
 		t.Fatalf("state %q: %v", b, err)
+	}
+	if !s.AutoLeave {
+		t.Fatalf("state %q does not advertise autoLeave", b)
 	}
 	return s
 }
@@ -574,5 +577,334 @@ func TestChannelsSlackGate(t *testing.T) {
 	r = post(t, srv, "/desk-api/channels/mode", `{"mode":"leaving"}`, nil)
 	if v := decode(r); r.StatusCode != 200 || !v.Connected || v.Mode != ModeLeaving {
 		t.Fatalf("mode after recovery: %d %+v", r.StatusCode, v)
+	}
+}
+
+// slackWith makes c see Slack as connected with the plugin's auto state a (nil: none).
+func slackWith(c *Channels, a *pluginAuto) {
+	c.slack = func(time.Time) slackInfo { return slackInfo{connected: true, auto: a} }
+}
+
+func autoString(p *int64) string {
+	if p == nil {
+		return "omitted"
+	}
+	return fmt.Sprint(*p)
+}
+
+func TestChannelsFileAdvertisesAutoLeave(t *testing.T) {
+	c, _, path := newTestChannels(t)
+	c.refresh()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{"mode": true, "online": true, "webAt": true, "updatedAt": true, "autoLeave": true}
+	for k := range m {
+		if !want[k] {
+			t.Errorf("unexpected key %q in %s", k, b)
+		}
+	}
+	if m["autoLeave"] != true || len(m) != len(want) {
+		t.Fatalf("state %s", b)
+	}
+	// A file written before autoLeave still loads.
+	if err := os.WriteFile(path, []byte(`{"mode":"leaving","online":false,"webAt":7,"updatedAt":1}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if c2 := NewChannels(path, nil); c2.mode != ModeLeaving || c2.webAt != 7 {
+		t.Fatalf("legacy file: %q %d", c2.mode, c2.webAt)
+	}
+}
+
+func TestReadSlackStatusAuto(t *testing.T) {
+	channels := filepath.Join(t.TempDir(), "state", "channels.json")
+	now := time.UnixMilli(1_800_000_000_000)
+	ms := now.UnixMilli()
+	me := os.Getpid()
+	alive := func(pid int) bool { return pid == me }
+	body := func(connected bool, auto string) string {
+		s := fmt.Sprintf(`{"connected":%t,"updatedAt":%d,"pid":%d`, connected, ms-1000, me)
+		if auto != "" {
+			s += `,"auto":` + auto
+		}
+		return s + "}"
+	}
+	good := fmt.Sprintf(`{"webWindowMs":600000,"nativeWebAt":%d,"slackAt":%d,"slackWindowMs":300000}`, ms-5000, ms-9000)
+	p := writeSlackStatus(t, channels, body(true, good), 0o600)
+	got := readSlackStatus(p, now, alive)
+	want := pluginAuto{WebWindowMs: 600000, NativeWebAt: ms - 5000, SlackAt: ms - 9000, SlackWindowMs: 300000}
+	if !got.connected || got.auto == nil || *got.auto != want {
+		t.Fatalf("good auto: %+v %+v", got, got.auto)
+	}
+	// Edges that are valid.
+	for _, a := range []string{
+		`{"webWindowMs":1,"nativeWebAt":0,"slackAt":0,"slackWindowMs":0}`,
+		fmt.Sprintf(`{"webWindowMs":86400000,"nativeWebAt":%d,"slackAt":%d,"slackWindowMs":86400000}`, ms+2000, ms+2000),
+	} {
+		p := writeSlackStatus(t, channels, body(true, a), 0o600)
+		if s := readSlackStatus(p, now, alive); !s.connected || s.auto == nil {
+			t.Errorf("valid auto %s dropped", a)
+		}
+	}
+	// A bad auto is dropped and the connection stands.
+	bad := map[string]string{
+		"null":                  `null`,
+		"array":                 `[]`,
+		"string":                `"x"`,
+		"missing field":         `{"webWindowMs":600000,"nativeWebAt":0,"slackAt":0}`,
+		"string field":          `{"webWindowMs":"600000","nativeWebAt":0,"slackAt":0,"slackWindowMs":0}`,
+		"float field":           `{"webWindowMs":600000.5,"nativeWebAt":0,"slackAt":0,"slackWindowMs":0}`,
+		"null field":            `{"webWindowMs":600000,"nativeWebAt":null,"slackAt":0,"slackWindowMs":0}`,
+		"zero web window":       `{"webWindowMs":0,"nativeWebAt":0,"slackAt":0,"slackWindowMs":0}`,
+		"huge web window":       `{"webWindowMs":86400001,"nativeWebAt":0,"slackAt":0,"slackWindowMs":0}`,
+		"negative slack window": `{"webWindowMs":1000,"nativeWebAt":0,"slackAt":0,"slackWindowMs":-1}`,
+		"huge slack window":     `{"webWindowMs":1000,"nativeWebAt":0,"slackAt":0,"slackWindowMs":86400001}`,
+		"negative web at":       `{"webWindowMs":1000,"nativeWebAt":-1,"slackAt":0,"slackWindowMs":0}`,
+		"future web at":         fmt.Sprintf(`{"webWindowMs":1000,"nativeWebAt":%d,"slackAt":0,"slackWindowMs":0}`, ms+2001),
+		"future slack at":       fmt.Sprintf(`{"webWindowMs":1000,"nativeWebAt":0,"slackAt":%d,"slackWindowMs":0}`, ms+3_600_000),
+		"overflow":              `{"webWindowMs":1000,"nativeWebAt":99999999999999999999,"slackAt":0,"slackWindowMs":0}`,
+	}
+	for name, a := range bad {
+		p := writeSlackStatus(t, channels, body(true, a), 0o600)
+		if s := readSlackStatus(p, now, alive); !s.connected || s.auto != nil {
+			t.Errorf("%s: %+v", name, s)
+		}
+	}
+	// Legacy: no auto at all.
+	p = writeSlackStatus(t, channels, body(true, ""), 0o600)
+	if s := readSlackStatus(p, now, alive); !s.connected || s.auto != nil {
+		t.Errorf("legacy: %+v", s)
+	}
+	// Disconnected, stale or dead: no auto even when it is valid.
+	for name, b := range map[string]string{
+		"disconnected": body(false, good),
+		"stale":        fmt.Sprintf(`{"connected":true,"updatedAt":%d,"pid":%d,"auto":%s}`, ms-31000, me, good),
+		"dead":         fmt.Sprintf(`{"connected":true,"updatedAt":%d,"pid":%d,"auto":%s}`, ms, me+1, good),
+	} {
+		p := writeSlackStatus(t, channels, b, 0o600)
+		if s := readSlackStatus(p, now, alive); s.connected || s.auto != nil {
+			t.Errorf("%s: %+v", name, s)
+		}
+	}
+	// Readable by others: nothing.
+	p = writeSlackStatus(t, channels, body(true, good), 0o644)
+	if s := readSlackStatus(p, now, alive); s.connected || s.auto != nil {
+		t.Errorf("readable by others: %+v", s)
+	}
+}
+
+func TestChannelsAutoIn(t *testing.T) {
+	const window = 600_000
+	c, clk, _ := newTestChannels(t)
+	ms := func() int64 { return clk.now().UnixMilli() }
+	a := &pluginAuto{WebWindowMs: window, SlackWindowMs: 300_000}
+	slackWith(c, a)
+	check := func(name, want string) {
+		t.Helper()
+		if got := autoString(c.Mode().AutoInMs); got != want {
+			t.Errorf("%s: autoInMs %s, want %s", name, got, want)
+		}
+	}
+
+	// No tab open: 0, even with no history.
+	check("no tabs, no history", "0")
+	// A tab open, no web input anywhere: omitted.
+	c.Heartbeat("window-aaaa", false, false)
+	check("no history", "omitted")
+	// The plugin's own web input counts.
+	a.NativeWebAt = ms() - 60_000
+	check("native web input", fmt.Sprint(window-60_000))
+	// Active input resets the countdown to the full window.
+	clk.add(time.Second)
+	c.Heartbeat("window-aaaa", true, false)
+	check("active input", fmt.Sprint(window))
+	// Passive heartbeats never reset it.
+	clk.add(30 * time.Second)
+	c.Heartbeat("window-aaaa", false, false)
+	check("passive", fmt.Sprint(window-30_000))
+	// A second tab keeps the desktop online after the first leaves.
+	c.Heartbeat("window-bbbb", false, false)
+	c.Heartbeat("window-aaaa", false, true)
+	check("one of two tabs left", fmt.Sprint(window-30_000))
+	// A tab past windowTTL no longer counts, before any sweep.
+	clk.add(windowTTL + time.Second)
+	check("tab expired", "0")
+	c.Heartbeat("window-bbbb", false, false)
+	// The newer of the two web inputs wins.
+	a.NativeWebAt = ms() - 1000
+	check("newer native", fmt.Sprint(window-1000))
+	a.NativeWebAt = 0
+
+	// Slack answered after the web input and within its window: 0.
+	web := c.webAt
+	a.SlackAt = ms() - 1000
+	check("slack recent", "0")
+	// Slack exactly as new as the web input counts as Slack's.
+	a.SlackAt = web
+	check("slack equals web", "0")
+	// Slack's window elapsed: back to the web countdown.
+	a.SlackWindowMs = ms() - web
+	check("slack window boundary", fmt.Sprint(max(0, web+window-ms())))
+	a.SlackWindowMs = 300_000
+	// Slack older than the web input: the web countdown.
+	a.SlackAt = web - 1
+	check("slack older", fmt.Sprint(max(0, web+window-ms())))
+	a.SlackAt = 0
+
+	// The countdown ends at 0 and stays there, without changing the mode.
+	clk.set(time.UnixMilli(web + window))
+	c.Heartbeat("window-bbbb", false, false)
+	r0 := c.Mode().Rev
+	check("boundary", "0")
+	clk.add(time.Hour)
+	c.Heartbeat("window-bbbb", false, false)
+	check("long past", "0")
+	if v := c.Mode(); v.Mode != ModeAuto || v.Rev != r0 {
+		t.Fatalf("the timer reaching zero changed the mode: %+v", v)
+	}
+	clk.set(time.UnixMilli(web + window - 1))
+	check("one ms left", "1")
+
+	// A local webAt from a clock far ahead is not used: the countdown is never above the window.
+	clk.set(time.UnixMilli(web))
+	c.webAt = web + 3_600_000
+	c.Heartbeat("window-bbbb", false, false)
+	check("future local webAt", "omitted")
+	a.NativeWebAt = web - 10_000
+	check("future local webAt, native used", fmt.Sprint(window-10_000))
+	c.webAt, a.NativeWebAt = web, 0
+
+	// Leaving, disconnected, or no plugin auto: omitted.
+	if _, err := c.SetMode(ModeLeaving); err != nil {
+		t.Fatal(err)
+	}
+	check("leaving", "omitted")
+	c.Heartbeat("window-bbbb", true, false) // back to Auto
+	check("back to auto", fmt.Sprint(window))
+	slackWith(c, nil)
+	check("legacy plugin", "omitted")
+	c.slack = func(time.Time) slackInfo { return slackInfo{auto: a} }
+	check("disconnected", "omitted")
+}
+
+// One heartbeat reads the plugin's status once.
+func TestChannelsHeartbeatReadsStatusOnce(t *testing.T) {
+	c, _, _ := newTestChannels(t)
+	n := 0
+	c.slack = func(time.Time) slackInfo { n++; return slackInfo{connected: true} }
+	for _, tc := range []struct{ active, gone bool }{{false, false}, {true, false}, {false, true}} {
+		n = 0
+		c.Heartbeat("window-aaaa", tc.active, tc.gone)
+		if n != 1 {
+			t.Errorf("heartbeat %+v read the status %d times", tc, n)
+		}
+	}
+	if _, err := c.SetMode(ModeLeaving); err != nil {
+		t.Fatal(err)
+	}
+	n = 0
+	c.Heartbeat("window-aaaa", true, false) // switches back to Auto
+	if n != 1 {
+		t.Errorf("switching heartbeat read the status %d times", n)
+	}
+	n = 0
+	if _, err := c.SetMode(ModeLeaving); err != nil || n != 1 {
+		t.Errorf("SetMode read the status %d times (%v)", n, err)
+	}
+}
+
+// The real status file through the API: autoInMs is in the JSON, 0 included, and nothing else
+// about the activity is.
+func TestChannelsAutoAPI(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state", "channels.json")
+	clk := &clock{t: time.Now().Truncate(time.Millisecond)}
+	c := NewChannels(path, nil)
+	c.now = clk.now
+	mux := http.NewServeMux()
+	c.register(mux)
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	status := func(auto string) {
+		b := fmt.Sprintf(`{"connected":true,"updatedAt":%d,"pid":%d`, clk.now().UnixMilli(), os.Getpid())
+		if auto != "" {
+			b += `,"auto":` + auto
+		}
+		writeSlackStatus(t, path, b+"}", 0o600)
+	}
+	raw := func(r *http.Response) map[string]any {
+		t.Helper()
+		defer r.Body.Close()
+		var m map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&m); err != nil {
+			t.Fatal(err)
+		}
+		for k := range m {
+			switch k {
+			case "mode", "rev", "connected", "autoInMs":
+			default:
+				t.Errorf("answer exposes %q: %v", k, m)
+			}
+		}
+		return m
+	}
+	get := func() map[string]any {
+		t.Helper()
+		g, err := http.Get(srv.URL + "/desk-api/channels")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw(g)
+	}
+	auto := func(slackAt int64) string {
+		return fmt.Sprintf(`{"webWindowMs":600000,"nativeWebAt":0,"slackAt":%d,"slackWindowMs":300000}`, slackAt)
+	}
+
+	status(auto(0))
+	if m := get(); m["autoInMs"] != float64(0) || m["connected"] != true {
+		t.Fatalf("no tabs: %v", m)
+	}
+	r := post(t, srv, "/desk-api/channels/heartbeat", `{"id":"abcdefgh12345678"}`, nil)
+	if m := raw(r); m["autoInMs"] != nil || m["connected"] != true {
+		t.Fatalf("a tab, no history: %v", m)
+	}
+	r = post(t, srv, "/desk-api/channels/heartbeat", `{"id":"abcdefgh12345678","active":true}`, nil)
+	if m := raw(r); m["autoInMs"] != float64(600000) {
+		t.Fatalf("active input: %v", m)
+	}
+	clk.add(10 * time.Second)
+	status(auto(0))
+	if m := get(); m["autoInMs"] != float64(590000) {
+		t.Fatalf("10 s later: %v", m)
+	}
+	status(auto(clk.now().UnixMilli()))
+	if m := get(); m["autoInMs"] != float64(0) {
+		t.Fatalf("slack priority: %v", m)
+	}
+	// A malformed auto drops autoInMs but keeps the connection.
+	status(`{"webWindowMs":"x"}`)
+	if m := get(); m["autoInMs"] != nil || m["connected"] != true {
+		t.Fatalf("bad auto: %v", m)
+	}
+	status("")
+	if m := get(); m["autoInMs"] != nil || m["connected"] != true {
+		t.Fatalf("legacy plugin: %v", m)
+	}
+	// Leaving: omitted.
+	status(auto(0))
+	r = post(t, srv, "/desk-api/channels/mode", `{"mode":"leaving"}`, nil)
+	if m := raw(r); r.StatusCode != 200 || m["mode"] != ModeLeaving || m["autoInMs"] != nil {
+		t.Fatalf("leaving: %d %v", r.StatusCode, m)
+	}
+	// Stale status: disconnected, omitted.
+	r = post(t, srv, "/desk-api/channels/mode", `{"mode":"auto"}`, nil)
+	_ = raw(r)
+	clk.add(slackFreshFor + time.Second)
+	if m := get(); m["autoInMs"] != nil || m["connected"] != false {
+		t.Fatalf("stale status: %v", m)
 	}
 }

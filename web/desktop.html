@@ -89,6 +89,13 @@ header{position:relative;z-index:2;flex:none;display:flex;align-items:center;gap
 .profile .pmode{display:inline-block;min-width:48px;color:#c9cdd6}
 .profile[data-mode="leaving"] .avatar{background:rgba(255,138,61,.16);color:var(--orange)}
 .profile[data-mode="leaving"] .pmode{color:#ffc29b}
+.profile[data-slack="auto-leave"] .avatar{background:rgba(255,138,61,.16);color:var(--orange)}
+.profile[data-slack="auto-leave"] .pmode{color:#ffc29b}
+.profile[data-slack="auto-leave"]{border-color:rgba(255,138,61,.4)}
+/* Auto's countdown beside the mode: tabular digits, set off by a thin rule */
+.profile .ptime{display:inline-block;padding-left:7px;margin-left:-2px;border-left:1px solid #2c3340;color:var(--muted);font-variant-numeric:tabular-nums;letter-spacing:.01em}
+.profile .ptime[hidden]{display:none}
+.profile[data-slack="timer"] .pmode{min-width:0}
 .profile .chev{color:var(--muted);transition:transform .15s}
 .profile[aria-expanded="true"] .chev{transform:rotate(180deg);color:var(--text)}
 /* the connection and profile popovers, anchored under their buttons (see placePop) */
@@ -114,6 +121,12 @@ header{position:relative;z-index:2;flex:none;display:flex;align-items:center;gap
 .pop .poff{margin:0;color:#c9cdd6;overflow-wrap:anywhere;min-width:0}
 .pop .poff:focus{outline:none}.pop .poff:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .pop .slack button{flex:1;min-height:30px}
+/* Auto's countdown in the dropdown, under the switch */
+.pop .ptimer{display:flex;align-items:center;gap:7px;margin:8px 0 0;padding:6px 9px;border-radius:7px;background:#141821;border:1px solid #232935;color:#c9cdd6;font-size:12px;line-height:1.4;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;min-width:0}
+.pop .ptimer[hidden]{display:none}
+.pop .ptimer i{flex:none;width:7px;height:7px;border-radius:50%;background:var(--muted)}
+.pop .ptimer[data-slack="auto-leave"]{background:rgba(255,138,61,.08);border-color:rgba(255,138,61,.35);color:#ffc29b}
+.pop .ptimer[data-slack="auto-leave"] i{background:var(--orange)}
 .btn{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:7px;border:1px solid var(--line);background:#141821;color:var(--text);font:inherit;font-size:12.5px;text-decoration:none;cursor:pointer;white-space:nowrap}
 .btn:hover{border-color:#343b48;background:#181d27}
 .btn.logout:hover{border-color:rgba(240,122,128,.55);color:#ffb1b5}
@@ -330,6 +343,8 @@ a.sname:hover{color:var(--accent)}
 @media (max-width:520px){#unframe{display:none}}
 /* where even "Desktop" would touch the controls, the brand is its icon alone */
 @media (max-width:379px),(min-width:701px) and (max-width:796px){.brand b{display:none}}
+/* the narrowest phones: the profile's countdown or Leave (Auto) keeps its room */
+@media (max-width:379px){.profile{gap:5px;padding-right:6px}.profile .ptime{padding-left:5px}}
 /* The phone Send message bar (desktop-sendbar.js): under the dashboard, outside its frame, so
    the dashboard's composer sits above it. Its button, 60% of the screen's width in portrait and
    landscape, presses the composer's own Send message (while a turn runs, its Queue follow-up or
@@ -370,7 +385,7 @@ html.desk-kb .sendbar{padding-bottom:6px}
     <svg width="13" height="13" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M19 14v5a1 1 0 01-1 1H5a1 1 0 01-1-1V6a1 1 0 011-1h5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
     <span class="label-wide">Full screen</span>
   </a>
-  <button class="profile" id="profileBtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="profilepanel" aria-label="Profile" title="Profile"><span class="avatar"><svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.5" r="3.6" fill="none" stroke="currentColor" stroke-width="2"/><path d="M5 19.5c1.3-3.3 4-4.8 7-4.8s5.7 1.5 7 4.8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span><span class="pmode" id="profileMode" hidden>Auto</span><svg class="chev" width="10" height="10" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+  <button class="profile" id="profileBtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="profilepanel" aria-label="Profile" title="Profile"><span class="avatar"><svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.5" r="3.6" fill="none" stroke="currentColor" stroke-width="2"/><path d="M5 19.5c1.3-3.3 4-4.8 7-4.8s5.7 1.5 7 4.8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span><span class="pmode" id="profileMode" hidden>Auto</span><span class="ptime" id="profileTime" hidden aria-hidden="true"></span><svg class="chev" width="10" height="10" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
 </header>
 <div id="panel" role="dialog" aria-label="Agent usage"></div>
 <div id="connpanel" class="pop" role="dialog" aria-labelledby="connTitle" tabindex="-1">
@@ -397,6 +412,7 @@ html.desk-kb .sendbar{padding-bottom:6px}
       <span class="vh" id="slackNote">Auto adapts to your activity. Leaving sends questions to Slack until you use the dashboard again.</span>
       <span class="vh" id="slackStatus" role="status"></span>
     </div>
+    <p class="ptimer" id="slackTimer" hidden><i aria-hidden="true"></i><span id="slackTimerText"></span></p>
     <p class="phint" id="slackHint" hidden aria-hidden="true"><b>Auto</b> adapts to your activity. <b>Leaving</b> sends questions to Slack until you use the dashboard again.</p>
   </div>
   <div class="psec">
@@ -1226,28 +1242,38 @@ html.desk-kb .sendbar{padding-bottom:6px}
   // ---- Slack mode and web presence (desktop-channels.js) -----------------------------
   // The mode is global: every tab and device shows and sets the server's. Heartbeats tell the
   // AoE Channels plugin a desktop is open, and when a person last used it.
+  var profileMode = document.getElementById("profileMode"), profileTime = document.getElementById("profileTime");
+  var slackTimer = document.getElementById("slackTimer"), slackTimerText = document.getElementById("slackTimerText");
   var slack = window.DeskChannels.createSlackMode({
     win: window, group: document.getElementById("slackMode"), status: document.getElementById("slackStatus"),
     fetch: function (url, init) { return fetch(url, init); }, frame: function () { return frame; }, signedOut: signedOut,
     hint: document.getElementById("slackHint"), offline: document.getElementById("slackOffline"),
     onMode: function (m) { renderProfile(slack ? slack.connected() : false, m); },
-    onConnected: renderProfile
+    onConnected: renderProfile,
+    onCountdown: function () { if (slack) renderProfile(slack.connected(), slack.mode()); }
   });
   // The header shows the mode only while Slack is connected; otherwise a neutral Profile button.
+  // On Auto with a timer it shows the countdown, and at zero Leave (Auto); the mode stays Auto.
+  // The digits are aria-hidden and the labels change with the state only, so nothing is read
+  // out each second; the dropdown's status line is plain text, not a live region.
   function renderProfile(on, m) {
-    var pm = document.getElementById("profileMode"), name = m === "leaving" ? "Leaving" : "Auto";
-    pm.hidden = !on;
-    pm.textContent = name;
-    if (on) {
-      profileBtn.setAttribute("data-mode", m);
-      profileBtn.setAttribute("aria-label", "Profile, Slack notifications: " + name);
-      profileBtn.title = "Profile · Slack notifications: " + name + " · Log out";
-    } else {
-      profileBtn.removeAttribute("data-mode");
-      profileBtn.setAttribute("aria-label", "Profile");
-      profileBtn.title = "Profile";
-    }
-    if (profilePanel.classList.contains("open")) placePop(profileBtn, profilePanel);
+    var v = window.DeskChannels.profileView(on, m, slack ? slack.countdown() : null);
+    var name = v.mode || "Auto";
+    // Placed again when the button or the dropdown changes size, not on every tick.
+    var resized = profileMode.hidden !== !on || profileMode.textContent !== name ||
+      profileTime.textContent.length !== v.time.length || slackTimer.hidden !== !v.note;
+    profileMode.hidden = !on;
+    if (profileMode.textContent !== name) profileMode.textContent = name;
+    profileTime.hidden = !v.time;
+    if (profileTime.textContent !== v.time) profileTime.textContent = v.time;
+    if (on) profileBtn.setAttribute("data-mode", m); else profileBtn.removeAttribute("data-mode");
+    profileBtn.setAttribute("data-slack", v.state);
+    if (profileBtn.getAttribute("aria-label") !== v.label) profileBtn.setAttribute("aria-label", v.label);
+    if (profileBtn.title !== v.title) profileBtn.title = v.title;
+    slackTimer.hidden = !v.note;
+    slackTimer.setAttribute("data-slack", v.state);
+    if (slackTimerText.textContent !== v.note) slackTimerText.textContent = v.note;
+    if (resized && profilePanel.classList.contains("open")) placePop(profileBtn, profilePanel);
   }
   renderProfile(slack.connected(), slack.mode());
   slack.start();
