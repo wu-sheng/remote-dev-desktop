@@ -31,7 +31,7 @@ func TestServesDesktopPage(t *testing.T) {
 		t.Error("the page does not carry its System script")
 	}
 	if !strings.Contains(string(body), "root.DeskDemos = api") || strings.Contains(string(body), "/*desktop-demos.js*/") {
-		t.Error("the page does not carry its Published Demos script")
+		t.Error("the page does not carry its Published Sites script")
 	}
 	for k, want := range map[string]string{"X-Frame-Options": "DENY", "Cache-Control": "no-store"} {
 		if got := resp.Header.Get(k); got != want {

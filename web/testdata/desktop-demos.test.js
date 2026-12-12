@@ -1,4 +1,4 @@
-// Tests of the desktop's Published Demos menu (../desktop-demos.js): how demos are grouped by
+// Tests of the desktop's Published Sites menu (../desktop-demos.js): how demos are grouped by
 // project, AoE session and worktree, the menu's loading, empty, offline and error states, that it
 // reads the list on every open, the demo links, and Unpublish: its confirmation, the DELETE it
 // sends (with the desktop's CSRF header) and what it says after. Everything runs on fixtures and
@@ -98,10 +98,10 @@ test("each open reads the list: loading, then the demos by project, session and 
   assert.equal(t.reqs[0].init.credentials, "same-origin");
   assert.equal(t.reqs[0].init.cache, "no-store");
   assert.equal(t.reqs[0].init.method, undefined, "a GET");
-  assert.equal(t.state(), "Reading the published demos…");
+  assert.equal(t.state(), "Reading the published sites…");
   assert.equal(t.q(".dhdr button").disabled, true, "Refresh waits for the read");
   assert.equal(t.q("h2").id, "demoTitle");
-  assert.equal(t.text(".dnote"), "Demos open in a new tab. Sign in to the desktop first, then to the app if required.");
+  assert.equal(t.text(".dnote"), "Sites open in a new tab. Sign in to the desktop first, then to the app if required.");
   assert.doesNotMatch(t.text(".dnote"), /demo_publish/, "the agents' tool is named in the empty state only");
   // The header: title, counts, then Refresh and Close together; the status line after them.
   const head = t.q(".dhdr");
@@ -109,7 +109,7 @@ test("each open reads the list: loading, then the demos by project, session and 
   assert.deepEqual(t.q(".dhbtns").children.map((b) => b.textContent), ["Refresh", "Close"]);
   await t.answer(200, { demos: fixture() });
   assert.equal(t.state(), "list");
-  assert.equal(t.text(".dcount"), "4 demos · 3 running");
+  assert.equal(t.text(".dcount"), "4 sites · 3 running");
   assert.deepEqual(t.qa(".dproj h3").map((h) => h.textContent), ["monitor", "scratch"]);
   assert.deepEqual(t.qa(".dsess h4").map((h) => h.textContent), ["AI agent monitoring" + "tetrate/ai", "Old work" + "archived", "Scratch"]);
   const wts = t.qa(".dwt");
@@ -140,7 +140,7 @@ test("each open reads the list: loading, then the demos by project, session and 
   assert.equal(t.state(), "list");
   assert.equal(t.text(".dstatus"), "Updating…");
   await t.answer(200, { demos: fixture().slice(0, 1) });
-  assert.equal(t.text(".dcount"), "1 demo · 1 running");
+  assert.equal(t.text(".dcount"), "1 site · 1 running");
   assert.equal(t.qa(".demo").length, 1);
   assert.equal(t.text(".dstatus"), "");
   // Refresh reads too; Close asks the page to close the menu.
@@ -167,15 +167,15 @@ test("empty, offline and error states say what is going on and offer Retry", asy
   const t = setup();
   t.panel.open();
   await t.answer(200, { demos: [] });
-  assert.equal(t.state(), "No published demos.");
+  assert.equal(t.state(), "No published sites.");
   assert.match(t.text(".dsub"), /demo_publish/);
   assert.equal(t.q(".dstate button").hidden, true, "nothing to retry");
-  assert.equal(t.text(".dcount"), "0 demos");
+  assert.equal(t.text(".dcount"), "0 sites");
 
   t.panel.reload();
   await t.answer(503, { state: "offline", error: "The demo gateway is not running." });
   assert.equal(t.state(), "The demo gateway is not running.");
-  assert.match(t.text(".dsub"), /apps themselves are not affected/);
+  assert.equal(t.text(".dsub"), "Site links do not open until it runs again. The apps themselves are not affected.");
   assert.equal(t.q(".dstate").classList.contains("bad"), true);
   assert.equal(t.text(".dcount"), "");
   const retry = t.q(".dstate button");
@@ -183,19 +183,19 @@ test("empty, offline and error states say what is going on and offer Retry", asy
   assert.equal(retry.textContent, "Retry");
   retry.click();
   assert.equal(t.reqs.length, 1, "Retry reads at once");
-  assert.equal(t.state(), "Reading the published demos…");
+  assert.equal(t.state(), "Reading the published sites…");
   await t.answer(502, { state: "error", error: "the demo gateway answered HTTP 500: disk full" });
-  assert.equal(t.state(), "Could not read the published demos.");
+  assert.equal(t.state(), "Could not read the published sites.");
   assert.equal(t.text(".dsub"), "the demo gateway answered HTTP 500: disk full");
   assert.equal(t.q(".dstate button").hidden, false);
 
   t.panel.reload();
   await t.down();
-  assert.equal(t.state(), "Could not read the published demos.");
+  assert.equal(t.state(), "Could not read the published sites.");
   assert.equal(t.text(".dsub"), "Could not reach the desktop platform.");
   t.panel.reload();
   await t.answer(200, { not: "a list" });
-  assert.equal(t.text(".dsub"), "The answer was not a list of demos.");
+  assert.equal(t.text(".dsub"), "The answer was not a list of sites.");
   t.panel.reload();
   await t.answer(500);
   assert.equal(t.text(".dsub"), "HTTP 500");
@@ -211,7 +211,7 @@ test("an expired sign-in goes to the sign-in page", async () => {
   t.panel.open();
   await t.answer(401, {});
   assert.equal(t.signedOut, 1);
-  assert.equal(t.state(), "Could not read the published demos.");
+  assert.equal(t.state(), "Could not read the published sites.");
 });
 
 test("only the latest read shows", async () => {

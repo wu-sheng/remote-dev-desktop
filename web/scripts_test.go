@@ -44,7 +44,7 @@ func TestDesktopCarriesItsScript(t *testing.T) {
 	}
 	// The scripts are inlined in <script> elements of a page whose owner's name is filled in.
 	if bytes.Contains(Desktop, []byte(demosMark)) || !bytes.Contains(Desktop, DemosScript) {
-		t.Fatal("the desktop page does not carry its Published Demos script inline")
+		t.Fatal("the desktop page does not carry its Published Sites script inline")
 	}
 	for name, script := range map[string][]byte{"desktop-workspaces.js": DesktopScript, "desktop-system.js": SystemScript,
 		"desktop-demos.js": DemosScript} {
@@ -99,7 +99,7 @@ func TestDesktopHasSystem(t *testing.T) {
 	}
 }
 
-// Published Demos is the last of the top bar's tools, after System (in Menu on phones), a
+// Published Sites is the last of the top bar's tools, after System (in Menu on phones), a
 // dropdown that opens a dialog placed like File Workspaces. It closes with the other menus, and
 // each of them closes it. Unpublishing is a DELETE with the desktop's CSRF header, and the page
 // publishes nothing.
@@ -108,21 +108,21 @@ func TestDesktopHasPublishedDemos(t *testing.T) {
 	nav := regexp.MustCompile(`(?s)<nav id="features"[^>]*>.*?</nav>`).FindString(page)
 	btn := regexp.MustCompile(`<button [^>]*id="demoBtn"[^>]*>.*?</button>`).FindString(nav)
 	if btn == "" {
-		t.Fatal("Published Demos is not among the top bar's tools")
+		t.Fatal("Published Sites is not among the top bar's tools")
 	}
 	for _, attr := range []string{`aria-haspopup="dialog"`, `aria-expanded="false"`, `aria-controls="demopanel"`, `type="button"`,
-		`class="btn dropdown"`, `<span class="label-wide">Published Demos</span>`, `<span class="label-short">Demos</span>`, `class="chev"`} {
+		`class="btn dropdown"`, `<span class="label-wide">Published Sites</span>`, `<span class="label-short">Sites</span>`, `class="chev"`} {
 		if !strings.Contains(btn, attr) {
-			t.Errorf("the Published Demos button lacks %s: %s", attr, btn)
+			t.Errorf("the Published Sites button lacks %s: %s", attr, btn)
 		}
 	}
 	if strings.Index(nav, `id="sysBtn"`) > strings.Index(nav, `id="demoBtn"`) || strings.LastIndex(nav, "<button") != strings.Index(nav, `<button class="btn dropdown" id="demoBtn"`) {
-		t.Error("Published Demos is not the tool after System")
+		t.Error("Published Sites is not the tool after System")
 	}
 	panel := regexp.MustCompile(`<div id="demopanel"[^>]*>`).FindString(page)
 	for _, attr := range []string{`role="dialog"`, `aria-labelledby="demoTitle"`, `tabindex="-1"`} {
 		if !strings.Contains(panel, attr) {
-			t.Errorf("the Published Demos panel lacks %s: %s", attr, panel)
+			t.Errorf("the Published Sites panel lacks %s: %s", attr, panel)
 		}
 	}
 	for _, want := range []string{
@@ -136,7 +136,7 @@ func TestDesktopHasPublishedDemos(t *testing.T) {
 			t.Errorf("the page lacks %q", want)
 		}
 	}
-	// Each of the other menus, and the code panel, closes Published Demos as it opens.
+	// Each of the other menus, and the code panel, closes Published Sites as it opens.
 	for _, opener := range []string{"closeMenu(); closeCode(); closeSystem(); closeDemos();", "closePanel(); closeCode(); closeSystem(); closeDemos();",
 		"closeMenu(); closePanel(); closeSystem(); closeDemos();", "closeMenu(); closePanel(); closeCode(); closeDemos();",
 		"closePanel(); closeCode(); closeMenu(); closeSystem(); closeDemos();"} {

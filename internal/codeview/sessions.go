@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-// What the desktop's other features (Published Demos) need from the code view: AoE sessions as
+// What the desktop's other features (Published Sites) need from the code view: AoE sessions as
 // aoe's records name them, and the checkouts they work in, described the way File Workspaces
 // shows them. Nothing here registers a root.
 

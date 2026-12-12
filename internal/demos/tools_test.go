@@ -412,7 +412,7 @@ func TestListAndUnpublishOwnDemos(t *testing.T) {
 
 	// Another session's demo is refused before the gateway is asked to delete anything.
 	text, isErr = a.call("demo_unpublish", map[string]any{"id": "theirs"})
-	if !isErr || !strings.Contains(text, "published by another AoE session (Other repo)") || !strings.Contains(text, "Published Demos menu") {
+	if !isErr || !strings.Contains(text, "published by another AoE session (Other repo)") || !strings.Contains(text, "Published Sites menu") {
 		t.Errorf("theirs = %q", text)
 	}
 	for _, c := range []struct{ args any }{{map[string]any{"id": "nope"}}, {map[string]any{"id": "../mine1"}}, {map[string]any{}},

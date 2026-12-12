@@ -2,7 +2,7 @@
 // the desktop's top bar talks to. Its modules today: desktop (the /desktop page itself),
 // usage (token, credit and quota usage of every agent account aoe has registered here),
 // codeview (the read-only code view at /code-view/{id}), system (this machine's CPU,
-// memory, disks, network and top processes, read-only) and demos (the Published Demos menu,
+// memory, disks, network and top processes, read-only) and demos (the Published Sites menu,
 // read from the demo gateway).
 //
 // `desktop-server mcp https://<site>` runs the code_view_link and demo MCP tools on stdio
@@ -45,7 +45,7 @@ func main() {
 	watchEfforts := flag.String("watch-efforts", "ultra", "comma-separated effort levels to use only on demand; sessions using them are flagged")
 	owner := flag.String("owner", "", "whose desktop it is: the pages are titled \"<owner>'s Remote Development Desktop\"")
 	stateDir := flag.String("state-dir", codeview.DefaultStateDir(home), "private directory for desktop-server's own state (the code view's roots)")
-	demoSocket := flag.String("demo-socket", demos.DefaultSocket(), "the demo gateway's private control socket, for Published Demos")
+	demoSocket := flag.String("demo-socket", demos.DefaultSocket(), "the demo gateway's private control socket, for Published Sites")
 	printLogin := flag.Bool("print-login-page", false, "write the sign-in page, titled for --owner, to stdout and exit (HAProxy serves it)")
 	debug := flag.Bool("debug", false, "log debug messages")
 	flag.Usage = func() {

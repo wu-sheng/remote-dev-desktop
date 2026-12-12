@@ -196,7 +196,7 @@ a.sname:hover{color:var(--accent)}
 .systable .pname small{color:var(--muted);font-size:11px;overflow-wrap:anywhere}
 .vh{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 @media (max-width:700px){.sysplot{height:100px}.syshdr .btn,.systools .btn{height:34px}.sysinfo{order:1;flex-basis:100%}}
-/* Published Demos: under its button like File Workspaces (the script places it, see placeMenu),
+/* Published Sites: under its button like File Workspaces (the script places it, see placeMenu),
    up to 640 px wide; each project, its AoE sessions, their worktrees and the demos run from them. */
 #demopanel{position:fixed;z-index:3;top:calc(50px + env(safe-area-inset-top));left:max(8px,env(safe-area-inset-left));width:min(640px,calc(100vw - 16px));max-height:calc(100dvh - 64px - env(safe-area-inset-top));overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;background:var(--panel);border:1px solid #262c37;border-radius:12px;box-shadow:0 24px 60px rgba(0,0,0,.5);display:none}
 #demopanel.open{display:block}
@@ -306,7 +306,7 @@ html.desk-kb .sendbar{padding-bottom:6px}
     <button class="usage" id="usage" type="button" title="Agent usage" aria-expanded="false" aria-controls="panel"><span class="pill all"><span class="lbl">Usage</span></span></button>
     <button class="btn dropdown" id="codeBtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="codepanel">File Workspaces<svg class="chev" width="10" height="10" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
     <button class="btn dropdown" id="sysBtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="syspanel" title="This machine's CPU, memory, disks and network">System<svg class="chev" width="10" height="10" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-    <button class="btn dropdown" id="demoBtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="demopanel" title="Web apps the agents published, each at a link of its own"><span class="label-wide">Published Demos</span><span class="label-short">Demos</span><svg class="chev" width="10" height="10" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    <button class="btn dropdown" id="demoBtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="demopanel" title="Web apps the agents published, each at a link of its own"><span class="label-wide">Published Sites</span><span class="label-short">Sites</span><svg class="chev" width="10" height="10" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
   </nav>
   <span class="upd" id="upd"></span>
   <div class="host" id="host" title="Connection"><i></i><span id="hostname"></span></div>
@@ -759,7 +759,7 @@ html.desk-kb .sendbar{padding-bottom:6px}
     // System stays open when the window loses the focus to another app or tab (it pauses while
     // the page is hidden); a click in the dashboard, which moves the focus into it, closes it.
     setTimeout(function () { if (document.activeElement === frame) closeSystem(); }, 0);
-    // So does Published Demos, whose links open in a new tab.
+    // So does Published Sites, whose links open in a new tab.
     setTimeout(function () { if (document.activeElement === frame) closeDemos(); }, 0);
   });
 
@@ -942,7 +942,7 @@ html.desk-kb .sendbar{padding-bottom:6px}
   // A hidden page (another tab, a locked phone) reads nothing; shown again, it reads at once.
   document.addEventListener("visibilitychange", function () { system.visibility(); });
 
-  // ---- Published Demos (desktop platform: GET /desk-api/demos, DELETE /desk-api/demos/{id}) ---
+  // ---- Published Sites (desktop platform: GET /desk-api/demos, DELETE /desk-api/demos/{id}) ---
   // The web apps agents published with their demo_publish tool, by project, AoE session and
   // worktree, read each time the menu opens. A demo's link opens in a new tab at its own
   // address. Unpublishing asks first, and only ends public access: the app keeps running.
@@ -967,7 +967,7 @@ html.desk-kb .sendbar{padding-bottom:6px}
     // Opened from the keyboard, or on phones, the focus goes into the menu.
     if (e.detail === 0 || !shown(demoBtn)) demoPanel.focus({ preventScroll: true });
   });
-  // Closes Published Demos; with back, the focus goes back to its control when it was inside.
+  // Closes Published Sites; with back, the focus goes back to its control when it was inside.
   function closeDemos(back) {
     var open = demoPanel.classList.contains("open"), inside = demoPanel.contains(document.activeElement);
     if (open) demos.close();

@@ -42,7 +42,7 @@ var SendBarScript []byte
 // sendBarMark is where the desktop page takes SendBarScript.
 const sendBarMark = "/*desktop-sendbar.js*/"
 
-// DemosScript is the desktop page's Published Demos menu: the demos agents published, by
+// DemosScript is the desktop page's Published Sites menu: the demos agents published, by
 // project, AoE session and worktree, with Unpublish. The page carries it inline too;
 // testdata/desktop-demos.test.js has its tests.
 //

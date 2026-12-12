@@ -29,7 +29,7 @@ type MCPOptions struct {
 	Cwd       string // what a relative root is relative to; "" for the working directory
 	Version   string
 	Now       func() time.Time
-	// Tools are served beside code_view_link, such as the Published Demos tools, and
+	// Tools are served beside code_view_link, such as the Published Sites tools, and
 	// Instructions is added to what initialize says about the server.
 	Tools        []MCPTool
 	Instructions string

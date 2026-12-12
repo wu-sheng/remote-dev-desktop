@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Register this workstation's code_view_link and Published Demos tools with Agent of Empires."""
+"""Register this workstation's code_view_link and Published Sites tools with Agent of Empires."""
 
 import argparse
 import json
@@ -9,7 +9,7 @@ import subprocess
 import sys
 
 NAME = "desktop-code-view"
-# The tools the stdio server must offer: the code view link and the Published Demos tools.
+# The tools the stdio server must offer: the code view link and the Published Sites tools.
 TOOLS = ("code_view_link", "demo_publish", "demo_list", "demo_unpublish")
 
 
