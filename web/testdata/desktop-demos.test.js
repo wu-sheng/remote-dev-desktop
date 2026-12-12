@@ -1,6 +1,6 @@
-// Tests of the desktop's Published Sites menu (../desktop-demos.js): how demos are grouped by
-// project, AoE session and worktree, the menu's loading, empty, offline and error states, that it
-// reads the list on every open, the demo links, and Unpublish: its confirmation, the DELETE it
+// Tests of the desktop's Published Sites menu (../desktop-demos.js): one row per site with the
+// session it came from when aoe has it, the menu's loading, empty, offline and error states, that
+// it reads the list on every open, the site links, and Unpublish: its confirmation, the DELETE it
 // sends (with the desktop's CSRF header) and what it says after. Everything runs on fixtures and
 // a fake DOM: nothing is fetched. Run: node --test web/testdata/*.test.js
 "use strict";
@@ -10,22 +10,18 @@ const D = require("../desktop-demos.js");
 const W = require("../desktop-workspaces.js");
 const { Window, makeEvent, tick } = require("./fakedom.js");
 
-const MAIN = "/home/u/src/monitor", INSTALL = "/home/u/wt/monitor-install";
+// A site as GET /desk-api/demos gives it.
 function demo(o) {
-  return Object.assign({ id: "aa1", name: "dashboard", url: "https://remotedev.ws/demo/dashboard/aa1", status: "running", port: 3000,
-    session: "0123456789abcdef", session_title: "AI agent monitoring", group: "tetrate/ai", session_state: "live",
-    root: MAIN, project: "monitor", worktree: "monitor", branch: "main", git: true }, o);
+  return Object.assign({ id: "aa1", name: "dashboard", url: "https://remotedev.ws/demo/dashboard/aa1", status: "running",
+    session_title: "AI agent monitoring" }, o);
 }
-// The list as the server orders it: by project, session, worktree.
+// The list as the server orders it: by name. "notes" came from a session aoe no longer has.
 function fixture() {
   return [
     demo({}),
-    demo({ id: "bb2", name: "install", url: "https://remotedev.ws/demo/install/bb2", status: "offline", port: 3001,
-      root: INSTALL, worktree: "monitor-install", branch: "installation" }),
-    demo({ id: "cc3", name: "old", url: "https://remotedev.ws/demo/old/cc3", session: "aaaaaaaaaaaaaaaa", session_title: "Old work",
-      group: "", session_state: "archived", port: 4001 }),
-    demo({ id: "dd4", name: "notes", url: "https://remotedev.ws/demo/notes/dd4", session: "bbbbbbbbbbbbbbbb", session_title: "Scratch",
-      group: "", root: "/home/u/scratch", project: "scratch", worktree: "scratch", branch: "", git: false, port: 5000 }),
+    demo({ id: "bb2", name: "install", url: "https://remotedev.ws/demo/install/bb2", status: "offline" }),
+    demo({ id: "dd4", name: "notes", url: "https://remotedev.ws/demo/notes/dd4", session_title: undefined }),
+    demo({ id: "cc3", name: "old", url: "https://remotedev.ws/demo/old/cc3", session_title: "Old work" }),
   ];
 }
 
@@ -39,7 +35,7 @@ function setup() {
   doc.body.appendChild(box);
   const t = { win, doc, box, reqs: [], signedOut: 0, closed: 0 };
   t.panel = D.createDemoPanel({
-    doc, container: box, rootIcon: W.rootIcon,
+    doc, container: box,
     fetch: (url, init) => new Promise((resolve, reject) => { t.reqs.push({ url, init: init || {}, resolve, reject }); }),
     signedOut: () => { t.signedOut++; }, onClose: () => { t.closed++; },
   });
@@ -60,23 +56,7 @@ function setup() {
   return t;
 }
 
-// ---- grouping and links --------------------------------------------------------------------
-
-test("demos group by project, then AoE session, then worktree, in the server's order", () => {
-  const g = D.groupDemos(fixture().concat([{ name: "no id" }, null, demo({ id: "" })]));
-  assert.deepEqual(g.map((p) => p.name), ["monitor", "scratch"]);
-  const mon = g[0];
-  assert.deepEqual(mon.sessions.map((s) => [s.title, s.group, s.state]), [["AI agent monitoring", "tetrate/ai", "live"], ["Old work", "", "archived"]]);
-  // One session working in two worktrees of the repository: both, each with its branch.
-  assert.deepEqual(mon.sessions[0].worktrees.map((w) => [w.name, w.path, w.branch, w.git, w.demos.map((d) => d.id)]),
-    [["monitor", MAIN, "main", true, ["aa1"]], ["monitor-install", INSTALL, "installation", true, ["bb2"]]]);
-  assert.deepEqual(g[1].sessions[0].worktrees.map((w) => [w.name, w.git, w.branch]), [["scratch", false, ""]]);
-  // What the gateway alone knows: the session's name as published, the root's folder.
-  const bare = D.groupDemos([{ id: "x1", session: "s", root: "/a/b" }, { id: "x2", session_state: "gone", session: "t", session_title: "T" }]);
-  assert.deepEqual(bare.map((p) => p.name), ["Other"]);
-  assert.deepEqual(bare[0].sessions.map((s) => [s.title, s.state]), [["s", "live"], ["T", "gone"]]);
-  assert.deepEqual(D.groupDemos(undefined), []);
-});
+// ---- links ----------------------------------------------------------------------------------
 
 test("only https links are shown as links", () => {
   assert.equal(D.safeURL("https://remotedev.ws/demo/a/b"), "https://remotedev.ws/demo/a/b");
@@ -89,7 +69,7 @@ test("only https links are shown as links", () => {
 
 // ---- the menu ------------------------------------------------------------------------------
 
-test("each open reads the list: loading, then the demos by project, session and worktree", async () => {
+test("each open reads the list: loading, then one row per site", async () => {
   const t = setup();
   t.panel.open();
   assert.equal(t.panel.isOpen(), true);
@@ -101,36 +81,34 @@ test("each open reads the list: loading, then the demos by project, session and 
   assert.equal(t.state(), "Reading the published sites…");
   assert.equal(t.q(".dhdr button").disabled, true, "Refresh waits for the read");
   assert.equal(t.q("h2").id, "demoTitle");
-  assert.equal(t.text(".dnote"), "Sites open in a new tab. Sign in to the desktop first, then to the app if required.");
-  assert.doesNotMatch(t.text(".dnote"), /demo_publish/, "the agents' tool is named in the empty state only");
-  // The header: title, counts, then Refresh and Close together; the status line after them.
+  // The header: the title, the status line, then Refresh and Close together. No helper text.
   const head = t.q(".dhdr");
-  assert.deepEqual(head.children.map((c) => c.className || c.localName), ["h2", "dcount", "dstatus", "dhbtns"]);
+  assert.deepEqual(head.children.map((c) => c.className || c.localName), ["h2", "dstatus", "dhbtns"]);
   assert.deepEqual(t.q(".dhbtns").children.map((b) => b.textContent), ["Refresh", "Close"]);
   await t.answer(200, { demos: fixture() });
   assert.equal(t.state(), "list");
-  assert.equal(t.text(".dcount"), "4 sites · 3 running");
-  assert.deepEqual(t.qa(".dproj h3").map((h) => h.textContent), ["monitor", "scratch"]);
-  assert.deepEqual(t.qa(".dsess h4").map((h) => h.textContent), ["AI agent monitoring" + "tetrate/ai", "Old work" + "archived", "Scratch"]);
-  const wts = t.qa(".dwt");
-  assert.deepEqual(wts.map((w) => w.querySelector(".cname").textContent), ["monitor", "monitor-install", "monitor", "scratch"]);
-  assert.deepEqual(wts.map((w) => (w.querySelector(".br") || { textContent: "" }).textContent), ["main", "installation", "main", ""]);
-  assert.equal(wts[1].querySelector(".cpath").textContent, INSTALL);
-  assert.deepEqual(wts.map((w) => w.querySelector("svg").getAttribute("aria-label")),
-    ["Git worktree", "Git worktree", "Git worktree", "Directory, not Git"]);
-  // Each demo opens its own origin in a new tab, never in this page.
+  assert.equal(t.q(".dnote"), null);
+  assert.deepEqual(t.box.children.map((c) => c.className), ["dhdr", "dstate", "dlist"]);
+  // One flat row per site, in the server's order: its name, and "From …" only for a session aoe has.
+  const rows = t.qa(".demo");
+  assert.deepEqual(rows.map((r) => r.getAttribute("data-demo")), ["aa1", "bb2", "dd4", "cc3"]);
+  assert.ok(rows.every((r) => r.parentNode === t.q(".dlist")), "no grouping");
+  assert.deepEqual(rows.map((r) => r.querySelector(".dinfo").textContent),
+    ["dashboard↗From AI agent monitoring", "install↗From AI agent monitoringApp not answering", "notes↗", "old↗From Old work"]);
+  assert.equal(t.row("dd4").querySelector(".dfrom"), null, "no session line without a session");
+  // Each site opens its own origin in a new tab, never in this page.
   const link = t.row("aa1").querySelector("a.dlink");
   assert.equal(link.getAttribute("href"), "https://remotedev.ws/demo/dashboard/aa1");
   assert.equal(link.getAttribute("target"), "_blank");
   assert.equal(link.getAttribute("rel"), "noopener noreferrer");
   // The address, with its id, is the link's title, not text beside it.
-  assert.equal(link.textContent, "dashboard↗");
   assert.equal(link.getAttribute("title"), "Open dashboard in a new tab: https://remotedev.ws/demo/dashboard/aa1");
-  assert.doesNotMatch(t.row("aa1").textContent, /remotedev\.ws|aa1/);
-  assert.equal(t.row("aa1").querySelector(".dmeta").textContent, "Runningapp on 127.0.0.1:3000");
-  assert.equal(t.row("aa1").querySelector(".dstat").textContent, "Running");
-  assert.equal(t.row("bb2").querySelector(".dstat").textContent, "App not answering");
-  assert.equal(t.row("bb2").querySelector(".dport").textContent, "app on 127.0.0.1:3001");
+  assert.doesNotMatch(t.row("aa1").textContent, /remotedev\.ws|aa1|127\.0\.0\.1|port/);
+  // The status: a dot for all, words for a site that is not running.
+  assert.deepEqual(rows.map((r) => [r.querySelector(".ddot").className, r.querySelector(".ddot").getAttribute("aria-hidden")]),
+    [["ddot run", "true"], ["ddot off", "true"], ["ddot run", "true"], ["ddot run", "true"]]);
+  assert.equal(t.row("aa1").querySelector(".doff"), null);
+  assert.equal(t.row("bb2").querySelector(".doff").textContent, "App not answering");
 
   // Closed and opened again: read again, with the last list on show meanwhile.
   t.panel.close();
@@ -140,7 +118,6 @@ test("each open reads the list: loading, then the demos by project, session and 
   assert.equal(t.state(), "list");
   assert.equal(t.text(".dstatus"), "Updating…");
   await t.answer(200, { demos: fixture().slice(0, 1) });
-  assert.equal(t.text(".dcount"), "1 site · 1 running");
   assert.equal(t.qa(".demo").length, 1);
   assert.equal(t.text(".dstatus"), "");
   // Refresh reads too; Close asks the page to close the menu.
@@ -154,13 +131,13 @@ test("each open reads the list: loading, then the demos by project, session and 
 test("a demo without a usable link is listed, not linked", async () => {
   const t = setup();
   t.panel.open();
-  await t.answer(200, { demos: [demo({ url: "javascript:alert(1)", status: "unknown", port: 0 })] });
+  await t.answer(200, { demos: [demo({ url: "javascript:alert(1)", status: "unknown", session_title: "" })] });
   const row = t.row("aa1");
   assert.equal(row.querySelector("a"), null);
   assert.equal(row.querySelector(".dname").textContent, "dashboard");
   assert.equal(row.querySelector(".dnolink").textContent, "No usable link from the gateway");
-  assert.equal(row.querySelector(".dstat").textContent, "Status unknown");
-  assert.equal(row.querySelector(".dport"), null);
+  assert.equal(row.querySelector(".doff").textContent, "Status unknown");
+  assert.equal(row.querySelector(".dfrom"), null);
 });
 
 test("empty, offline and error states say what is going on and offer Retry", async () => {
@@ -170,14 +147,13 @@ test("empty, offline and error states say what is going on and offer Retry", asy
   assert.equal(t.state(), "No published sites.");
   assert.match(t.text(".dsub"), /demo_publish/);
   assert.equal(t.q(".dstate button").hidden, true, "nothing to retry");
-  assert.equal(t.text(".dcount"), "0 sites");
+  assert.match(t.text(".dsub"), /sign in to the desktop first, then to the app if required/);
 
   t.panel.reload();
   await t.answer(503, { state: "offline", error: "The demo gateway is not running." });
   assert.equal(t.state(), "The demo gateway is not running.");
   assert.equal(t.text(".dsub"), "Site links do not open until it runs again. The apps themselves are not affected.");
   assert.equal(t.q(".dstate").classList.contains("bad"), true);
-  assert.equal(t.text(".dcount"), "");
   const retry = t.q(".dstate button");
   assert.equal(retry.hidden, false);
   assert.equal(retry.textContent, "Retry");
@@ -251,7 +227,7 @@ test("Unpublish asks first, says the app keeps running, and Cancel or Escape cha
   assert.equal(p.un.hidden, true);
   assert.equal(p.confirm.getAttribute("role"), "group");
   assert.equal(p.confirm.querySelector(".dq").textContent,
-    "Unpublish install? Its link stops working for everyone at once. The app is not stopped: it keeps running on 127.0.0.1:3001.");
+    "Unpublish install? Its link stops working for everyone at once. The app is not stopped: it keeps running.");
   assert.equal(p.yes.getAttribute("aria-label"), "Yes, unpublish install");
   is(t.doc.activeElement, p.no, "the focus is on Cancel, the safe choice");
   p.no.click();

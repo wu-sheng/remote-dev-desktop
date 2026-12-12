@@ -91,7 +91,7 @@ All calls need a signed-in session (HAProxy returns 401 otherwise).
 | `GET /desk-api/code-view/roots/{id}/find?q=<text>&scope=all\|changes&changes=worktree\|main` | file names matching `q`, ranked: across the tree (`all`) or within a Changes scope (`changes`): `{"query", "scope", "results": [{"path", "name", "dir"}], "total", "truncated", "git"}` |
 | `GET /desk-api/code-view/roots/{id}/changes?scope=worktree\|main` | the working tree's changes, or the commits compared with `main`: `{"scope", "changes": [{"path", "orig", "status", "short", "staged", "unstaged", "untracked"}], "state", "branch", "base", "ahead", "truncated"}` |
 | `GET /desk-api/code-view/roots/{id}/diff?scope=worktree\|main&path=<file>&side=staged\|unstaged` | one change's read-only diff: `{"scope", "path", "orig", "side", "status", "state", "left", "right", "diff": {"hunks": […], "added", "removed", "truncated"}}` |
-| `GET /desk-api/demos` | the published demos, by project, session and worktree (see [Published Sites](#published-sites)): `{"demos": [{"id", "name", "url", "status", "port", "session", "session_title", "group", "session_state", "root", "project", "worktree", "branch", "detached", "git", "root_gone"}]}`; `503 {"state": "offline"}` while the demo gateway is not running |
+| `GET /desk-api/demos` | the published sites, by name (see [Published Sites](#published-sites)): `{"demos": [{"id", "name", "url", "status", "session_title"}]}`, with `session_title` only while aoe has the session that published the site; `503 {"state": "offline"}` while the demo gateway is not running |
 | `DELETE /desk-api/demos/{id}` | unpublishes a demo, whichever session published it; the app keeps running. Needs `X-Desk-Request: 1` and the site's own `Origin`, otherwise `403`; `204` when done |
 
 The code view calls are read-only (GET only). A root that is gone answers `410` with
@@ -501,11 +501,10 @@ running and the agents' tools report it.
 ### On the desktop
 
 **Published Sites**, after System in the top bar (**Menu → Published Sites** on phones), lists
-the demos by project, then AoE session, then worktree with its branch. It reads the list from
-the gateway each time it opens. Each demo shows its name, which opens it in a new tab, whether
-its app is running, and its port on the machine. The link's full address is in its tooltip,
-and a right-click or long press copies it. A session aoe no longer has, or a worktree that was
-removed, is marked as such.
+the published sites, one row each. It reads the list from the gateway each time it opens. Each
+row shows a status dot and the site's name, which opens it in a new tab, and "From <session>"
+when aoe still has the AoE session that published it; a site whose app is not answering says
+so. The link's full address is in its tooltip, and a right-click or long press copies it.
 
 **Unpublish** asks first, then ends the demo's public access at once: its link stops working
 for everyone. The app keeps running on its port. The desktop's owner can unpublish any
@@ -533,8 +532,7 @@ The MCP server agents already run for `code_view_link` (see
 - `root` is the worktree or project directory the app is served from, absolute or relative to
   the agent's directory. It must be a worktree of one of the session's repositories, or a
   directory inside the session's own directories or the roots it linked with
-  `code_view_link`. A directory inside a worktree counts as the worktree. The menu shows the
-  demo under that worktree and its branch.
+  `code_view_link`. A directory inside a worktree counts as the worktree.
 - The session is always the agent's own, found as `code_view_link` finds it and checked on
   every call: it must be in aoe's records and not archived. No tool takes a session argument.
   An agent can unpublish only its own session's demos.
@@ -723,9 +721,8 @@ session; it still proxies to the real aoe and desktop-server.
   session id, numbers and the store's path, and it hands back only tool call ids, kinds, error
   flags and paths; no message, prompt, command, tool output or file content leaves SQLite.
   Errors are logged by kind, without data from the store.
-- A root's absolute path is sent only to the signed-in desktop: in a session's root list, which
-  File Workspaces shows and keeps out of its storage, and in the demo list, whose worktrees
-  Published Sites shows. Links, the code view page
+- A root's absolute path is sent only in a session's root list, to the signed-in desktop,
+  which shows it in File Workspaces and keeps it out of its storage. Links, the code view page
   and its root call carry the opaque id only, so a shared link says nothing about the machine's
   directories.
 - The code view page runs only its own script and style sheet (`script-src 'self'`, no inline

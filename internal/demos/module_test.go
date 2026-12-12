@@ -67,7 +67,7 @@ func (d *desk) list(t *testing.T) (int, []View, map[string]string) {
 
 var okDelete = map[string]string{CSRFHeader: "1", "Origin": "https://remotedev.ws", "Sec-Fetch-Site": "same-origin"}
 
-func TestListShowsDemosBySessionAndWorktree(t *testing.T) {
+func TestListShowsSitesAndTheirSessions(t *testing.T) {
 	d := newDesk(t)
 	if code, ds, _ := d.list(t); code != 200 || ds == nil || len(ds) != 0 {
 		t.Fatalf("empty = %d %v", code, ds)
@@ -78,52 +78,35 @@ func TestListShowsDemosBySessionAndWorktree(t *testing.T) {
 			Branch: "stale", URL: site + "install/zz1", Status: "running"},
 		Demo{ID: "aa1", Name: "dashboard", Port: 3000, Session: sessLive, SessionName: "AI agent monitoring", Root: d.w.main,
 			Branch: "main", URL: site + "dashboard/aa1", Status: "offline"},
-		Demo{ID: "bb1", Name: "other", Port: 4000, Session: sessOther, SessionName: "Other repo", Root: filepath.Join(d.w.other),
+		Demo{ID: "bb1", Name: "other", Port: 4000, Session: sessOther, SessionName: "Other repo", Root: d.w.other,
 			URL: "javascript:alert(1)", Status: "weird"},
 		Demo{ID: "cc1", Name: "old", Port: 4001, Session: sessArchived, SessionName: "Old work", Root: d.w.main,
 			URL: site + "old/cc1", Status: "running"},
 		Demo{ID: "dd1", Name: "gone", Port: 4002, Session: "eeeeeeeeeeeeeeee", SessionName: "Removed session",
 			Root: filepath.Join(d.w.base, "deleted", "tree"), Branch: "feature", URL: site + "gone/dd1", Status: "running"},
+		Demo{ID: "ee1", Name: "trashed", Session: "cccccccccccccccc", SessionName: "Trashed", URL: site + "trashed/ee1", Status: "running"},
 		Demo{ID: "../x", Name: "bad", Session: sessLive},
 	)
-	code, ds, _ := d.list(t)
-	if code != 200 || len(ds) != 5 {
-		t.Fatalf("list = %d %+v", code, ds)
+	rec := d.do("GET", "/desk-api/demos", nil)
+	if rec.Code != 200 {
+		t.Fatalf("list = %d %s", rec.Code, rec.Body)
 	}
-	var got []string
-	for _, v := range ds {
-		got = append(got, v.Project+"|"+v.SessionTitle+"|"+v.Worktree+"|"+v.Name)
+	// One flat list by name: each site's name, link, status and, while aoe has its session, the
+	// session's current title. Nothing about worktrees, branches, ports or stale session names.
+	want := `{"demos":[` +
+		`{"id":"aa1","name":"dashboard","url":"https://remotedev.ws/demo/dashboard/aa1","status":"offline","session_title":"AI agent monitoring"},` +
+		`{"id":"dd1","name":"gone","url":"https://remotedev.ws/demo/gone/dd1","status":"running"},` +
+		`{"id":"zz1","name":"install","url":"https://remotedev.ws/demo/install/zz1","status":"running","session_title":"AI agent monitoring"},` +
+		`{"id":"cc1","name":"old","url":"https://remotedev.ws/demo/old/cc1","status":"running","session_title":"Old work"},` +
+		`{"id":"bb1","name":"other","url":"","status":"unknown","session_title":"Other repo"},` +
+		`{"id":"ee1","name":"trashed","url":"https://remotedev.ws/demo/trashed/ee1","status":"running"}]}`
+	if got := strings.TrimSpace(rec.Body.String()); got != want {
+		t.Errorf("list:\n%s\nwant:\n%s", got, want)
 	}
-	want := []string{
-		"monitor|AI agent monitoring|monitor|dashboard",
-		"monitor|AI agent monitoring|monitor-install|install",
-		"monitor|Old work|monitor|old",
-		"other|Other repo|other|other",
-		"tree|Removed session|tree|gone",
-	}
-	if strings.Join(got, "\n") != strings.Join(want, "\n") {
-		t.Errorf("order:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
-	}
-	byID := map[string]View{}
-	for _, v := range ds {
-		byID[v.ID] = v
-	}
-	// The session's current title and group from aoe, the branch read from the worktree.
-	if v := byID["zz1"]; v.SessionTitle != "AI agent monitoring" || v.Group != "tetrate/ai" || v.SessionState != "live" ||
-		v.Branch != "installation" || v.Root != d.w.second || v.URL != site+"install/zz1" || v.Status != "running" || v.Port != 3001 {
-		t.Errorf("worktree demo = %+v", v)
-	}
-	if v := byID["aa1"]; v.Status != "offline" || v.Branch != "main" {
-		t.Errorf("offline demo = %+v", v)
-	}
-	if v := byID["bb1"]; v.URL != "" || v.Status != "unknown" {
-		t.Errorf("a link that is not a demo link was passed on: %+v", v)
-	}
-	if v := byID["cc1"]; v.SessionState != "archived" {
-		t.Errorf("archived = %+v", v)
-	}
-	if v := byID["dd1"]; v.SessionState != "gone" || v.SessionTitle != "Removed session" || !v.RootGone || v.Branch != "feature" {
-		t.Errorf("gone = %+v", v)
+	for _, leak := range []string{d.w.base, "stale", "feature", "old title", "Removed session", "3001", "port", "root", "branch", "session\""} {
+		if strings.Contains(rec.Body.String(), leak) {
+			t.Errorf("the list carries %q: %s", leak, rec.Body)
+		}
 	}
 	for _, c := range d.g.seen() {
 		if c.Header.Get("Cookie") != "" || c.Header.Get("Authorization") != "" {
@@ -142,16 +125,15 @@ func TestListOfflineAndErrors(t *testing.T) {
 	if code, _, e := d.list(t); code != 503 || e["state"] != "offline" || e["error"] != "The demo gateway is not running." {
 		t.Errorf("offline = %d %v", code, e)
 	}
-	// Without a sessions index (no aoe config), demos still list, named as the gateway has them.
+	// Without a sessions index (no aoe config), sites still list, alone.
 	g := newGateway(t)
 	g.add(Demo{ID: "aa1", Name: "x", Session: sessLive, SessionName: "human", Root: "/no/such/dir", URL: "https://h/demo/x/aa1", Status: "running"})
 	mux := http.NewServeMux()
 	New(Options{Client: NewClient(g.sock)}).Register(mux)
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, httptest.NewRequest("GET", "/desk-api/demos", nil))
-	if !strings.Contains(rec.Body.String(), `"session_title":"human"`) || !strings.Contains(rec.Body.String(), `"session_state":"gone"`) ||
-		!strings.Contains(rec.Body.String(), `"worktree":"dir"`) || !strings.Contains(rec.Body.String(), `"root_gone":true`) {
-		t.Errorf("without sessions = %s", rec.Body)
+	if got := strings.TrimSpace(rec.Body.String()); got != `{"demos":[{"id":"aa1","name":"x","url":"https://h/demo/x/aa1","status":"running"}]}` {
+		t.Errorf("without sessions = %s", got)
 	}
 }
 
