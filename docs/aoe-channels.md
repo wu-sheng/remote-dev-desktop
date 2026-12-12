@@ -186,8 +186,11 @@ this browser. Cancel, Escape or tapping outside the dialog keeps the session ope
 
 **Leaving** sends new questions straight to Slack and releases unanswered questions already
 waiting. Replies stay in their original threads. A background tab or a quiet period on Slack
-leaves the mode unchanged. Choose **Auto** or interact with the dashboard inside the desktop
-to switch back. Using the phone toolbar to send or queue a message also counts. Web input clears Leaving even during a Slack disconnect. Opening the profile or checking the connection light keeps Leaving selected.
+leaves the mode unchanged. Choose **Auto** or give an agent input to switch back. Input clears Leaving even during a Slack disconnect.
+
+**Reading keeps the current timer and mode.** You can open or reload the page, switch sessions, search, scroll, copy a message or inspect a plan. These actions keep the tab online without restarting the countdown. They also leave Slack forwarding on if it has already started.
+
+**Input to an agent restarts the timer.** Editing a chat draft counts even before you send it. Sending or queuing a message, answering a question and making an approval decision count too. The phone toolbar follows the same rule.
 
 With AoE Channels 0.6.0 or later, **Auto 29:59** in the profile shows minutes and seconds until Slack takes over. The timer starts from the last dashboard input on any device. Reading the page or opening the menu leaves it running. At zero, **Leave (Auto)** means the plugin forwards new questions immediately and checks unanswered ones on its next poll. The switch stays on Auto. No message is sent just because the clock reaches zero.
 
@@ -200,7 +203,7 @@ In **Auto**, the most recent explicit input takes priority when both channels ar
 | Close the last desktop tab | Questions go straight to Slack once the server detects the closure. |
 | Open a tab with no recorded input | The profile shows **Auto**. The plugin gives you two minutes to reply to each question. |
 | Leave the dashboard idle for 30 minutes after input | **Leave (Auto)** appears even with the tab open. Unanswered and new questions go to Slack. |
-| Type, submit a message or use a dashboard control | The website takes priority for 30 minutes. Routine questions stay quiet. |
+| Edit a draft, send a message or answer an agent | The website takes priority for 30 minutes. Routine questions stay quiet. |
 | Leave a blocking choice unanswered while using the website | The plugin reminds you once, 30 minutes after the question first appeared. Activity in other sessions cannot push that deadline back. |
 | Post or reply in the configured Slack channel | All sessions prefer Slack for five minutes. Only replies in linked threads reach an agent. |
 

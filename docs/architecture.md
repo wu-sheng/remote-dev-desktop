@@ -252,6 +252,11 @@ from a live worker for 30 seconds. While connected, the worker refreshes it ever
 seconds. With no valid report, the desktop hides the Slack controls and refuses manual mode changes.
 Explicit dashboard input still returns Leaving to Auto while Slack is disconnected. The desktop API adds an optional `autoInMs` duration to the mode, revision and connection flag. It keeps raw activity times private.
 
+An open tab sends passive heartbeats even while reading or switching sessions. Only trusted
+agent input in the dashboard frame or a send action on the phone toolbar marks a heartbeat
+active. The page checks control types and their location in the composer or question card.
+It sends no field values or keystrokes.
+
 The worker and desktop both use the later of the desktop input and native dashboard prompt
 times. A newer Slack message inside its own window takes priority. Zero means Slack delivery is
 immediate. For an open tab without input history or an older plugin, the desktop omits the

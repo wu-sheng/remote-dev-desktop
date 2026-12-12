@@ -7,12 +7,19 @@
 // random id every 10 seconds, hidden or not, and a last one with keepalive on pagehide; the
 // server drops a window it has not heard from in 75 seconds. An active heartbeat switches a
 // Leaving mode back to Auto on the server, so a heartbeat marks "active" only after trusted
-// human input inside the AoE dashboard frame that means work: typing or dictating into a field
-// (input, also voice and iOS), a paste, a form submitted (a chat message sent), Enter in a
-// field, or a press on a button-like control (Send, an approval, an option answer). A click on
-// a plain link or on text (reading a session), and anything on the desktop's own top bar (the
-// mode, menus, the connection popover), is not activity; nor is loading a page. Only the fact
-// of the input is sent, never its keys, text or target, and at most once every ACTIVE_MS.
+// human input to an agent inside the AoE dashboard frame: typing, dictating or pasting into the
+// chat composer (div[data-session-composer], or a form[data-aui-composer-type] editing a sent
+// message) or into an answer field of the agent's approval, question or link card (the
+// role="alertdialog" cards ApprovalCard, AskUserQuestionCard and UrlElicitationCard render),
+// Enter in those fields, a press (click, Enter or Space) on the composer's Send, Queue or Steer
+// button or on a card's answer (Allow, Always, Deny, an option, Submit, Skip, Cancel, Open link,
+// Decline, an answer radio or checkbox), or such a card's form submitted. Everything else is
+// passive: other clicks, buttons, links and menus, session switching and reading, keyboard
+// navigation, search and filter fields, focus and scrolling, copying, the composer's toolbar,
+// its Stop and plugin actions, a card's expander and View plan, a preview's details, dialogs
+// (aria-modal), anything on the desktop's own top bar, and loading a page. Only the fact of the
+// input is sent, never its keys, text or target, and at most once every ACTIVE_MS. Only event
+// types, targets and AoE's fixed attributes are inspected, never a field's value.
 // Choosing Leaving here, or taking Leaving from the server, drops a queued active heartbeat
 // and resets the throttle. Every answer carries the mode and a revision that grows with each
 // change, so an older answer never undoes a newer choice.
@@ -54,34 +61,98 @@
   var BEAT_MS = 10000, ACTIVE_MS = 5000, DRIFT_MS = 1000;
   var MODES = ["auto", "leaving"];
   var INPUTS = ["input", "paste", "submit", "keydown", "click"];
-  // Controls whose press answers or sends: buttons and the roles AoE uses for options.
-  var PRESS = 'button,input[type="submit"],input[type="button"],input[type="checkbox"],input[type="radio"],' +
-    '[role="button"],[role="option"],[role="radio"],[role="checkbox"],[role="menuitem"],[role="menuitemradio"],[role="switch"]';
+  // AoE v1.27's chat composer (Composer.tsx): div[data-session-composer] > form[data-aui-composer-type]
+  // > textarea, and its div[data-testid="composer-actions"] with plugin actions, Stop and the
+  // Send, Queue or Steer button. A sent message being edited is a form[data-aui-composer-type] too.
+  var COMPOSER = "[data-session-composer],form[data-aui-composer-type]";
+  var ACTIONS = '[data-testid="composer-actions"]', PLUGIN_ACTION = "plugin-composer-action", STOP_LABEL = "Stop";
+  // The agent's cards are role="alertdialog", named by AoE: ApprovalCard "Approval needed: <tool>"
+  // or "Question: <tool>", AskUserQuestionCard "Question from the agent", UrlElicitationCard "Link
+  // requested by the agent". Other alertdialogs (Confirm stop, Turn on auto start) are not answers.
+  var CARD_NAME = /^(Approval needed: |Question: |Question from the agent$|Link requested by the agent$)/;
 
   function editable(t) {
     if (!t || t.nodeType !== 1) return false;
     if (t.isContentEditable) return true;
     var n = (t.tagName || "").toLowerCase();
-    return n === "textarea" || (n === "input" && !/^(button|submit|checkbox|radio|reset|image|file|range|color)$/i.test(t.type || ""));
+    return n === "textarea" || (n === "input" && !/^(button|submit|checkbox|radio|reset|image|file|range|color|hidden)$/i.test(t.type || ""));
+  }
+  function element(t) {
+    while (t && t.nodeType !== 1) t = t.parentNode;
+    return t || null;
   }
   function closest(t, sel) {
-    while (t && t.nodeType !== 1) t = t.parentNode;
+    t = element(t);
     try { return t && t.closest ? t.closest(sel) : null; } catch (e) { return null; }
   }
-  // meaningful says whether a trusted event is work in the dashboard, from its type and target
-  // only; nothing of the content is read.
+  function attr(t, k) { return (t && t.getAttribute && t.getAttribute(k)) || ""; }
+  function inputType(t) { return (t && (t.tagName || "").toLowerCase() === "input" && String(t.type || attr(t, "type")).toLowerCase()) || ""; }
+  function hasClass(t, k) { return !!(t && t.classList && t.classList.contains(k)); }
+  // card is the agent's approval, question or link card holding t, or null.
+  function card(t) {
+    var c = closest(t, '[role="alertdialog"]');
+    return c && CARD_NAME.test(attr(c, "aria-label")) ? c : null;
+  }
+  // answer says whether t is a control whose press sends to the agent or answers it.
+  function answerControl(t) {
+    var b = closest(t, "button,input");
+    if (!b || b.disabled) return false;
+    var it = inputType(b);
+    if (it) return (it === "radio" || it === "checkbox" || it === "submit") && !!card(b);
+    var actions = closest(b, ACTIONS);
+    if (actions && closest(actions, COMPOSER)) {
+      return attr(b, "data-testid") !== PLUGIN_ACTION && attr(b, "aria-label") !== STOP_LABEL;
+    }
+    var c = card(b);
+    if (!c) return false;
+    // The header that expands the arguments, and View plan (alone in its div.px-2.pt-2), open
+    // details only.
+    if (b.hasAttribute && b.hasAttribute("aria-expanded")) return false;
+    var p = b.parentNode;
+    if (hasClass(p, "px-2") && hasClass(p, "pt-2")) return false;
+    // Answers sit in a card's own div.p-2 rows (options, then Allow/Deny or Submit); a button in
+    // the arguments, a preview or any nested content (a copy button) is not one.
+    return hasClass(p, "p-2") && p.parentNode === c;
+  }
+  // planDecision says whether t is an enabled decision in the footer of AoE's PlanModal, the
+  // Dialog id="plan-modal" an approval card renders: root[role=dialog][data-testid=plan-modal]
+  // > panel > footer (right after the body #plan-modal-desc) > Close, then the decisions.
+  function planDecision(t, modal) {
+    var b = closest(t, "button");
+    if (!b || b.disabled || attr(modal, "role") !== "dialog" || attr(modal, "data-testid") !== "plan-modal") return false;
+    if (closest(b, '[aria-modal="true"]') !== modal || !card(modal)) return false;
+    var f = b.parentNode, panel = f && f.parentNode;
+    if (!panel || panel.parentNode !== modal) return false;
+    var kids = panel.children || [], at = Array.prototype.indexOf.call(kids, f);
+    if (at < 1 || attr(kids[at - 1], "id") !== "plan-modal-desc") return false;
+    return (f.children || [])[0] !== b; // the first is Close
+  }
+  // meaningful says whether a trusted event is input to an agent, from its type, its target and
+  // AoE's fixed attributes only; no field's value or text is read.
   function meaningful(e) {
+    var t = element(e.target);
+    if (!t) return false;
+    var modal = closest(t, '[aria-modal="true"]');
+    if (modal) {
+      var press = e.type === "click" || (e.type === "keydown" && !e.isComposing && (e.key === "Enter" || e.key === " "));
+      return press && planDecision(t, modal);
+    }
+    var where = !!closest(t, COMPOSER) || !!card(t);
     switch (e.type) {
-      case "input": case "paste": case "submit": return true;
+      case "input": case "paste":
+        if (!where) return false;
+        var it = inputType(t);
+        return editable(t) || ((it === "radio" || it === "checkbox") && !!card(t));
+      case "submit":
+        return (t.tagName || "").toLowerCase() === "form" && where;
       case "keydown":
-        // Enter in a field sends; Enter or Space on a control presses it. Other keys reach the
+        // Enter in a field sends; Enter or Space on an answer presses it. Other keys reach the
         // field as input events, which count by themselves.
-        if (e.key !== "Enter" && e.key !== " ") return false;
-        return editable(e.target) || !!closest(e.target, PRESS);
-      case "click": {
-        var c = closest(e.target, PRESS + ",a[href]");
-        return !!c && !(c.matches && c.matches("a[href]"));
-      }
+        if (e.isComposing || (e.key !== "Enter" && e.key !== " ")) return false;
+        if (editable(t)) return e.key === "Enter" && where;
+        return answerControl(t);
+      case "click":
+        return answerControl(t);
     }
     return false;
   }

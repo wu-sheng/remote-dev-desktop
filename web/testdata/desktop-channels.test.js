@@ -71,15 +71,76 @@ function setup(opt) {
   t.pending = () => t.timeouts.filter((x) => x.on);
   // runTimeouts fires the queued timeouts, as the browser would once their time has come.
   t.runTimeouts = () => { for (const x of t.pending()) { x.on = false; x.fn(); } };
-  // field is a textarea in the dashboard frame's current document.
-  t.field = () => {
-    const d = frame.contentDocument, f = d.createElement("textarea");
-    d.body.appendChild(f);
-    return f;
-  };
+  // field is the chat composer's textarea in the dashboard frame's current document.
+  t.field = () => aoe(frame.contentDocument).field;
+  t.aoe = () => aoe(frame.contentDocument);
   return t;
 }
 function trusted(type, init) { return makeEvent(type, Object.assign({ isTrusted: true }, init || {})); }
+
+// aoe builds, in document d, the parts of AoE v1.27's dashboard the activity rules look at, as
+// Composer.tsx, ComposerControls.tsx, ApprovalCard.tsx, AskUserQuestionCard.tsx,
+// UrlElicitationCard.tsx and the sidebar render them.
+function aoe(d) {
+  const el = (tag, attrs, parent) => {
+    const n = d.createElement(tag);
+    Object.keys(attrs || {}).forEach((k) => n.setAttribute(k, attrs[k]));
+    (parent || d.body).appendChild(n);
+    return n;
+  };
+  const o = {};
+  // The sidebar: a session row button, a link, a search field and a menu item.
+  const side = el("nav", { "aria-label": "Sessions" });
+  o.search = el("input", { type: "search", placeholder: "Search sessions" }, el("form", { role: "search" }, side));
+  o.row = el("button", { type: "button" }, side);
+  o.rowText = el("span", {}, o.row);
+  o.rowText.textContent = "remote-dev-desktop";
+  o.link = el("a", { href: "/session/x" }, side);
+  o.menuItem = el("div", { role: "menuitem" }, side);
+  // The conversation: a message to read and a tool card's expander.
+  const view = el("div", { "data-testid": "acp-viewport" });
+  o.message = el("p", {}, view);
+  o.message.textContent = "the agent's reply";
+  o.expander = el("button", { type: "button", "aria-expanded": "false" }, view);
+  o.copy = el("button", { type: "button", "aria-label": "Copy message" }, view);
+  // The composer.
+  const wrap = el("div", { "data-session-composer": "" }, el("div", { id: "conversation-composer-x" }));
+  o.form = el("form", { "data-aui-composer-type": "thread" }, wrap);
+  o.field = el("textarea", { rows: "2" }, o.form);
+  const footer = el("div", { "data-testid": "composer-footer" }, o.form);
+  o.tool = el("button", { type: "button", "aria-label": "Add file context (@)" }, footer);
+  o.file = el("input", { type: "file" }, footer);
+  const actions = el("div", { "data-testid": "composer-actions" }, footer);
+  o.plugin = el("button", { type: "button", "data-testid": "plugin-composer-action" }, actions);
+  o.stop = el("button", { type: "button", "aria-label": "Stop" }, actions);
+  o.queue = el("button", { type: "button", "aria-label": "Queue follow-up message" }, actions);
+  o.queueIcon = el("svg", { "aria-hidden": "true" }, o.queue);
+  // An approval card: header expander, View plan, Allow, Always, Deny.
+  o.approval = el("div", { role: "alertdialog", "aria-label": "Approval needed: Bash" }, view);
+  o.approvalHeader = el("button", { type: "button", "aria-expanded": "false" }, o.approval);
+  o.viewPlan = el("button", { type: "button", class: "w-full" }, el("div", { class: "px-2 pt-2" }, o.approval));
+  const row = el("div", { class: "flex items-stretch gap-1.5 p-2" }, o.approval);
+  o.allow = el("button", { type: "button" }, row);
+  o.always = el("button", { type: "button" }, row);
+  o.deny = el("button", { type: "button" }, row);
+  // A question card: a radio answer with a Preview, a free-text answer, Submit.
+  o.question = el("form", { role: "alertdialog", "aria-label": "Question from the agent" }, view);
+  const label = el("label", {}, el("div", {}, el("fieldset", {}, o.question)));
+  o.radio = el("input", { type: "radio", name: "elicit-q" }, label);
+  o.summary = el("summary", {}, el("details", {}, label.parentNode));
+  o.answer = el("textarea", { rows: "3" }, o.question);
+  o.submit = el("button", { type: "submit" }, el("div", { class: "flex items-stretch gap-1.5 border-t border-surface-700/40 p-2" }, o.question));
+  // A link card: the link itself and Open link.
+  o.urlCard = el("div", { role: "alertdialog", "aria-label": "Link requested by the agent" }, view);
+  o.urlLink = el("a", { href: "https://example.com/", target: "_blank" }, o.urlCard);
+  o.openLink = el("button", { type: "button" }, el("div", { class: "flex items-stretch gap-1.5 border-t border-surface-700/40 p-2" }, o.urlCard));
+  // Unrelated: a Confirm stop alertdialog and a modal with a button and a field.
+  o.confirmStop = el("button", { type: "button" }, el("div", { role: "alertdialog", "aria-label": "Confirm stop" }, view));
+  const modal = el("div", { role: "dialog", "aria-modal": "true" });
+  o.modalButton = el("button", { type: "button" }, modal);
+  o.modalField = el("input", { type: "text" }, modal);
+  return o;
+}
 
 test("starts on Auto and follows the server's mode from heartbeats", async () => {
   const t = setup();
@@ -182,33 +243,220 @@ test("trusted input in the frame is activity, throttled, without content", async
   t.frame.contentWindow.document = new Window({ path: "/session/y" }).document;
   t.frame.dispatchEvent(makeEvent("load", { bubbles: false }));
   t.clock += C.ACTIVE_MS;
-  t.frame.contentDocument.body.dispatchEvent(trusted("submit"));
+  t.field().dispatchEvent(trusted("input", { inputType: "insertFromDictation" }));
   await tick();
-  assert.equal(t.active().length, 3, "the new document's input counts, once");
+  assert.equal(t.active().length, 3, "the new document's composer input counts, once");
   t.ctl.stop();
 });
 
-test("in the frame, a press on a control or Enter in a field counts; a link, text or other key does not", async () => {
+test("in the frame, Send, Queue or Steer and Enter in the composer count; a link, text, a bare button or other key does not", async () => {
   const t = setup();
   t.ctl.start();
   await tick();
-  const d = t.frame.contentDocument;
-  const link = d.createElement("a"), text = d.createElement("p"), send = d.createElement("button");
-  link.setAttribute("href", "/session/x");
-  [link, text, send].forEach((n) => d.body.appendChild(n));
-  const field = t.field();
-  link.dispatchEvent(trusted("click"));
-  text.dispatchEvent(trusted("click"));
-  field.dispatchEvent(trusted("keydown", { key: "s" }));
+  const a = t.aoe();
+  const bare = t.frame.contentDocument.createElement("button");
+  t.frame.contentDocument.body.appendChild(bare);
+  a.link.dispatchEvent(trusted("click"));
+  a.message.dispatchEvent(trusted("click"));
+  bare.dispatchEvent(trusted("click"));
+  a.field.dispatchEvent(trusted("keydown", { key: "s" }));
+  a.field.dispatchEvent(trusted("keydown", { key: " " }));
+  a.field.dispatchEvent(trusted("keydown", { key: "Enter", isComposing: true }));
   await tick();
-  assert.equal(t.active().length, 0, "reading is not activity");
-  send.dispatchEvent(trusted("click"));
+  assert.equal(t.active().length, 0, "reading, a bare button and bare keys are not activity");
+  a.queueIcon.dispatchEvent(trusted("click"));
   await tick();
-  assert.equal(t.active().length, 1, "a button press is");
+  assert.equal(t.active().length, 1, "a press on Queue (on its icon) is");
   t.clock += C.ACTIVE_MS;
-  field.dispatchEvent(trusted("keydown", { key: "Enter" }));
+  a.field.dispatchEvent(trusted("keydown", { key: "Enter" }));
   await tick();
-  assert.equal(t.active().length, 2, "Enter in a field is");
+  assert.equal(t.active().length, 2, "Enter in the composer is");
+  t.clock += C.ACTIVE_MS;
+  a.queue.setAttribute("aria-label", "Send message into the current turn");
+  a.queue.dispatchEvent(trusted("keydown", { key: " " }));
+  await tick();
+  assert.equal(t.active().length, 3, "Space on Steer is");
+});
+
+// passiveAll fires every passive action a person takes while reading in the dashboard.
+function passiveAll(t, a) {
+  const d = t.frame.contentDocument;
+  const fire = (n, type, init) => n.dispatchEvent(trusted(type, init));
+  // Session navigation and reading, by mouse and keyboard.
+  [a.row, a.rowText, a.link, a.menuItem, a.message, d.body].forEach((n) => fire(n, "click"));
+  [a.row, a.link, a.menuItem].forEach((n) => { fire(n, "keydown", { key: "Enter" }); fire(n, "keydown", { key: " " }); });
+  ["ArrowDown", "ArrowUp", "Tab", "Escape", "PageDown", "j"].forEach((key) => fire(a.row, "keydown", { key }));
+  // Search and filter fields.
+  fire(a.search, "input", { inputType: "insertText", data: "x" });
+  fire(a.search, "paste");
+  fire(a.search, "keydown", { key: "Enter" });
+  fire(a.search, "keydown", { key: " " });
+  fire(a.search.parentNode, "submit");
+  // Focus, scrolling, copying, expanding, previews, the composer's toolbar and Stop, plugin
+  // actions, a file picked, View plan, other dialogs.
+  ["focus", "focusin", "scroll", "wheel", "copy", "keyup", "pointerdown", "mousedown", "touchstart"].forEach((type) => fire(a.message, type));
+  fire(a.field, "focus");
+  fire(a.field, "copy");
+  [a.expander, a.copy, a.approvalHeader, a.viewPlan, a.summary, a.urlLink, a.tool, a.stop, a.plugin,
+    a.confirmStop, a.modalButton].forEach((n) => { fire(n, "click"); fire(n, "keydown", { key: "Enter" }); fire(n, "keydown", { key: " " }); });
+  fire(a.file, "input");
+  fire(a.modalField, "input");
+  fire(a.modalField, "keydown", { key: "Enter" });
+  fire(a.form.parentNode, "input"); // an input event whose target is no field
+}
+
+test("Leaving: trusted navigation, reading, Enter/Space on rows and search edits never switch it back", async () => {
+  const t = setup();
+  t.ctl.start();
+  await tick();
+  t.answer(t.beats()[0], 200, { mode: "leaving", rev: 3, connected: true });
+  await tick();
+  const a = t.aoe();
+  passiveAll(t, a);
+  // A navigation to another session: the new document's passive actions are passive too.
+  t.frame.contentWindow.document = new Window({ path: "/session/y" }).document;
+  t.frame.dispatchEvent(makeEvent("load", { bubbles: false }));
+  passiveAll(t, t.aoe());
+  await tick();
+  assert.equal(t.active().length, 0, "nothing passive is activity");
+  assert.equal(t.pending().length, 0, "nor is anything queued");
+  assert.equal(t.ctl.mode(), "leaving");
+  // Real input to the agent after it does count.
+  t.field().dispatchEvent(trusted("input", { inputType: "insertText" }));
+  await tick();
+  assert.equal(t.active().length, 1);
+});
+
+test("Auto's countdown: navigation and reading keep it; only input to an agent resets it", async () => {
+  const t = setup();
+  t.ctl.start();
+  await tick();
+  t.answer(t.beats()[0], 200, { mode: "auto", rev: 1, connected: true, autoInMs: 60000 });
+  await tick();
+  assert.equal(t.ctl.countdown(), 60);
+  passiveAll(t, t.aoe());
+  await tick();
+  assert.equal(t.active().length, 0, "no active heartbeat could reset the countdown");
+  assert.equal(t.pending().filter((x) => x.ms > 1005).length, 0, "and none is queued");
+  t.aoe().field.dispatchEvent(trusted("paste"));
+  await tick();
+  assert.equal(t.active().length, 1, "a paste into the composer is input");
+});
+
+test("the agent's cards: answers, answer radios, typed answers and their submit count; synthetic presses do not", async () => {
+  const t = setup();
+  t.ctl.start();
+  await tick();
+  const a = t.aoe();
+  const press = [
+    [a.allow, "click"], [a.always, "click"], [a.deny, "keydown", { key: "Enter" }],
+    [a.radio, "click"], [a.radio, "input"], [a.answer, "input", { inputType: "insertText" }],
+    [a.answer, "keydown", { key: "Enter" }], [a.question, "submit"], [a.submit, "click"],
+    [a.openLink, "click"], [a.openLink, "keydown", { key: " " }],
+    [a.field, "input", { inputType: "insertText" }], [a.field, "paste"], [a.queue, "click"]
+  ];
+  for (const [n, type, init] of press) {
+    n.dispatchEvent(makeEvent(type, init)); // a script's: not trusted
+    await tick();
+    assert.equal(t.active().length, 0, "an untrusted " + type + " is not activity");
+  }
+  let want = 0;
+  for (const [n, type, init] of press) {
+    t.clock += C.ACTIVE_MS;
+    n.dispatchEvent(trusted(type, init));
+    await tick();
+    assert.equal(t.active().length, ++want, "a trusted " + type + " on an answer or the composer is activity");
+  }
+  // A disabled answer (an answer in flight) is not.
+  t.clock += C.ACTIVE_MS;
+  a.allow.disabled = true;
+  a.allow.dispatchEvent(trusted("keydown", { key: "Enter" }));
+  await tick();
+  assert.equal(t.active().length, want);
+});
+
+// planCard builds, in document d, an answer-list ApprovalCard as ApprovalCard.tsx renders it,
+// with its arguments, its options and, open, its PlanModal through Dialog.tsx.
+function planCard(d) {
+  const el = (tag, attrs, parent) => {
+    const n = d.createElement(tag);
+    Object.keys(attrs || {}).forEach((k) => n.setAttribute(k, attrs[k]));
+    (parent || d.body).appendChild(n);
+    return n;
+  };
+  const o = {};
+  o.card = el("div", { role: "alertdialog", "aria-label": "Question: Plan" });
+  el("button", { type: "button", "aria-expanded": "true" }, o.card);
+  const args = el("dl", { class: "grid" }, o.card);
+  o.argsCopy = el("button", { type: "button", "aria-label": "Copy" }, el("dd", {}, args));
+  o.argsPre = el("pre", {}, el("dd", {}, args));
+  o.viewPlan = el("button", { type: "button" }, el("div", { class: "px-2 pt-2" }, o.card));
+  const modal = el("div", { role: "dialog", "aria-modal": "true", "aria-labelledby": "plan-modal-title", "data-testid": "plan-modal" }, o.card);
+  const panel = el("div", { class: "relative w-full" }, modal);
+  el("div", { class: "md:hidden", "aria-hidden": "true" }, panel);
+  o.headerTitle = el("h2", { id: "plan-modal-title" }, el("div", { class: "flex" }, panel));
+  const body = el("div", { id: "plan-modal-desc", class: "min-h-0 flex-1" }, panel);
+  const tabs = el("div", { role: "tablist", "aria-label": "Plan view" }, body);
+  o.tab = el("button", { type: "button", role: "tab", id: "plan-tab-raw" }, tabs);
+  o.copyPlan = el("button", { type: "button", "aria-label": "Copy plan" }, tabs);
+  o.planText = el("pre", {}, el("div", { id: "plan-panel", role: "tabpanel" }, body));
+  const footer = el("div", { class: "flex flex-wrap items-center justify-end gap-2" }, panel);
+  o.close = el("button", { type: "button" }, footer);
+  o.pick = el("button", { type: "button" }, footer);
+  o.pickText = el("span", {}, o.pick);
+  o.dismiss = el("button", { type: "button" }, footer);
+  const options = el("div", { class: "flex flex-col gap-1.5 p-2" }, o.card);
+  o.option = el("button", { type: "button" }, options);
+  o.optionText = el("span", { class: "relative z-10" }, o.option);
+  o.optionCopy = el("button", { type: "button", "aria-label": "Copy" }, el("div", { class: "p-2" }, o.option.parentNode));
+  const row = el("div", { class: "flex items-stretch gap-1.5 p-2 pt-0" }, o.card);
+  o.cardDismiss = el("button", { type: "button" }, row);
+  // The same dialog shape, but not the plan modal, and a plan modal outside any agent card.
+  const other = el("div", { role: "dialog", "aria-modal": "true", "data-testid": "switch-agent" }, o.card);
+  const op = el("div", {}, other);
+  el("div", { id: "plan-modal-desc" }, op);
+  const of = el("div", {}, op);
+  el("button", { type: "button" }, of);
+  o.otherSecond = el("button", { type: "button" }, of);
+  const loose = el("div", { role: "dialog", "aria-modal": "true", "data-testid": "plan-modal" });
+  const lp = el("div", {}, loose);
+  el("div", { id: "plan-modal-desc" }, lp);
+  const lf = el("div", {}, lp);
+  el("button", { type: "button" }, lf);
+  o.looseSecond = el("button", { type: "button" }, lf);
+  return o;
+}
+
+test("the plan modal's decisions and a card's options count; Close, tabs, copy, arguments and other dialogs do not", async () => {
+  const t = setup();
+  t.ctl.start();
+  await tick();
+  const p = planCard(t.frame.contentDocument);
+  let want = 0;
+  const fire = (n, type, init) => { t.clock += C.ACTIVE_MS; n.dispatchEvent(trusted(type, init)); };
+  for (const [n, type, init] of [
+    [p.pick, "click"], [p.pickText, "click"], [p.dismiss, "click"], [p.pick, "keydown", { key: "Enter" }],
+    [p.dismiss, "keydown", { key: " " }], [p.option, "click"], [p.optionText, "click"], [p.cardDismiss, "click"]
+  ]) {
+    fire(n, type, init);
+    await tick();
+    assert.equal(t.active().length, ++want, "a decision is activity");
+  }
+  for (const n of [p.close, p.tab, p.copyPlan, p.planText, p.headerTitle, p.viewPlan, p.argsCopy, p.argsPre,
+    p.optionCopy, p.otherSecond, p.looseSecond]) {
+    fire(n, "click");
+    fire(n, "keydown", { key: "Enter" });
+    fire(n, "keydown", { key: " " });
+    await tick();
+    assert.equal(t.active().length, want, "an inspection control or unrelated dialog is not activity");
+  }
+  fire(p.pick, "keydown", { key: "a" });
+  fire(p.pick, "keydown", { key: "Enter", isComposing: true });
+  p.pick.dispatchEvent(makeEvent("click"));
+  p.dismiss.disabled = true;
+  fire(p.dismiss, "click");
+  await tick();
+  assert.equal(t.active().length, want, "other keys, untrusted or disabled decisions are not activity");
 });
 
 test("trusted clicks outside the frame never switch Leaving back", async () => {
