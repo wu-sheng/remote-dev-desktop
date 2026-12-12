@@ -1,6 +1,7 @@
 package system
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -39,16 +40,25 @@ func serve(t *testing.T, m *Module) string {
 
 func TestServeReport(t *testing.T) {
 	h := newFakeHost(t)
-	url := serve(t, h.module())
+	m := h.module()
+	url := serve(t, m)
+	m.samples.take()
 
 	var first Report
 	if code := getJSON(t, url, &first); code != http.StatusOK || len(first.Samples) != 1 {
 		t.Fatalf("first: %d %+v", code, first)
 	}
-	// The next poll, with the run and the last sample it has, gets only the new sample.
+	// A poll before the next sample gets nothing new, and takes no sample.
 	h.advance(time.Second)
 	var next Report
-	getJSON(t, fmt.Sprintf("%s?run=%s&since=%d", url, first.Run, first.Samples[0].Seq), &next)
+	cursor := fmt.Sprintf("%s?run=%s&since=%d", url, first.Run, first.Samples[0].Seq)
+	if getJSON(t, cursor, &next); len(next.Samples) != 0 || m.samples.seq != 1 {
+		t.Errorf("before the next sample: %+v, %d taken", next.Samples, m.samples.seq)
+	}
+	// The next poll, with the run and the last sample it has, gets only the new sample.
+	h.advance(4 * time.Second)
+	m.samples.take()
+	getJSON(t, cursor, &next)
 	if len(next.Samples) != 1 || next.Samples[0].Seq != 2 || next.Run != first.Run {
 		t.Errorf("next: %+v", next.Samples)
 	}
@@ -65,6 +75,16 @@ func TestServeReport(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusMethodNotAllowed {
 		t.Errorf("POST = %d", resp.StatusCode)
+	}
+
+	// Sampling stopped before its first sample (the service is shutting down): no report.
+	stopped := h.module()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	stopped.Run(ctx)
+	var e map[string]string
+	if code := getJSON(t, serve(t, stopped), &e); code != http.StatusServiceUnavailable || e["error"] == "" {
+		t.Errorf("stopped: %d %v", code, e)
 	}
 }
 
@@ -102,7 +122,11 @@ func TestReadsThisHost(t *testing.T) {
 		t.Skip("reads Linux's /proc")
 	}
 	m := New(Options{})
-	r := m.samples.report("", 0)
+	m.samples.take()
+	r, err := m.samples.report(t.Context(), "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if r.Errors["cpu"] != "" || r.Errors["memory"] != "" || r.Host.CPUs < 1 || r.Samples[0].Memory == nil || r.Samples[0].Memory.Total == 0 {
 		t.Fatalf("report = %+v", r)
 	}

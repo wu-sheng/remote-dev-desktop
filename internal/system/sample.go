@@ -4,11 +4,14 @@ package system
 // short history of samples the panel draws its charts from.
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -37,7 +40,8 @@ type NetRates struct {
 }
 
 // Sample is one point of the charts. Rates cover the time since the sample before; a sample
-// that starts a run (the first one, or the first after nobody watched for a while) has none.
+// that starts a run (the first one after startup, or the first after sampling stalled, as
+// while the machine was suspended) has none.
 // A rate is also null when its source could not be read, has nothing to count, or every
 // counter it sums was reset since the sample before.
 type Sample struct {
@@ -236,19 +240,19 @@ func rates(prev, cur map[string]byteCounters, sec float64) (in, out float64, ok 
 
 func round2(v float64) float64 { return math.Round(v*100) / 100 }
 
-// firstRateAfter is how soon after a run starts the next sample may be taken, so the panel
-// shows rates a second after it opens instead of a whole interval later.
-const firstRateAfter = time.Second
-
-// sampler keeps the samples. It reads the host only when a client asks and the newest sample
-// is due for a successor, so nothing is read while nobody watches, and any number of clients
-// share one series of samples.
+// sampler keeps the samples. loop reads the host at once and then every interval until the
+// service stops, whether or not anyone watches; report only reads what it kept, so clients
+// never cause a reading and any number of them share one series. Only the last window of
+// samples is kept, in memory: a restart starts a new run with no history.
 type sampler struct {
 	proc, sys string
 	statfs    func(string) (fsSpace, error)
 	every     time.Duration
 	window    time.Duration
 	now       func() time.Time
+
+	ready     chan struct{} // closed once the first sample is in, or when loop ends without one
+	readyOnce sync.Once
 
 	mu    sync.Mutex
 	run   string
@@ -259,62 +263,95 @@ type sampler struct {
 }
 
 func newSampler(proc, sys string, statfs func(string) (fsSpace, error), every, window time.Duration, now func() time.Time) *sampler {
+	// A sample every interval over the window, and room for one taken late.
+	return &sampler{proc: proc, sys: sys, statfs: statfs, every: every, window: window, now: now,
+		ready: make(chan struct{}), run: newRun(), limit: int(window/every) + 2}
+}
+
+// newRun names a new series of samples; a client that sees another name starts over.
+func newRun() string {
 	var id [8]byte
 	_, _ = rand.Read(id[:])
-	return &sampler{proc: proc, sys: sys, statfs: statfs, every: every, window: window, now: now,
-		run: hex.EncodeToString(id[:]), limit: int(window/minGap(every)) + 2}
+	return hex.EncodeToString(id[:])
 }
 
-// minGap is the least time between samples: a little under the interval, so a client that
-// asks every interval gets a new sample each time despite network jitter.
-func minGap(every time.Duration) time.Duration { return every - every/5 }
+// errStopped answers a report asked for when sampling ended before its first sample.
+var errStopped = errors.New("sampling stopped before the first sample")
 
-// due says whether a new sample should be taken now.
-func (s *sampler) due(now time.Time) bool {
-	if s.last == nil {
-		return true
+// loop takes a sample at once and then every interval until ctx ends.
+func (s *sampler) loop(ctx context.Context) {
+	defer s.markReady() // a report waiting for a first sample that never came gets an answer
+	if ctx.Err() != nil {
+		return
 	}
-	age, gap := now.Sub(s.last.at), minGap(s.every)
-	if s.ring[len(s.ring)-1].Start {
-		gap = min(gap, firstRateAfter)
+	s.take()
+	tick := time.NewTicker(s.every)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			s.take()
+		}
 	}
-	return age < 0 || age >= gap
 }
 
-func (s *sampler) take(now time.Time) {
+func (s *sampler) markReady() { s.readyOnce.Do(func() { close(s.ready) }) }
+
+// take reads the host and adds its sample, dropping those beyond the window.
+func (s *sampler) take() {
+	defer s.markReady()
+	now := s.now()
 	cur := readAll(s.proc, s.sys, s.statfs, now)
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	smp := sampleOf(s.last, cur, 3*s.every)
 	s.seq++
 	smp.Seq = s.seq
-	if len(s.ring) == s.limit {
-		copy(s.ring, s.ring[1:])
-		s.ring = s.ring[:len(s.ring)-1]
+	if n := len(s.ring); n > 0 && smp.T < s.ring[n-1].T {
+		// The wall clock went back: the kept samples would lie in the future. Start a new run,
+		// which clients take as a restart.
+		s.ring, s.run = slices.Delete(s.ring, 0, n), newRun()
 	}
-	s.ring = append(s.ring, smp)
+	from, drop := now.Add(-s.window).UnixMilli(), 0
+	for drop < len(s.ring) && (len(s.ring)-drop >= s.limit || s.ring[drop].T < from) {
+		drop++
+	}
+	// slices.Delete zeroes the entries it frees, so their maps can be collected.
+	s.ring = append(slices.Delete(s.ring, 0, drop), smp)
 	s.last = cur
 }
 
-// report takes a sample when one is due and answers with the newest reading's gauges and the
-// samples within the window newer than since; a client of another run gets all of them.
-func (s *sampler) report(run string, since int64) Report {
+// report answers with the newest reading's gauges and the samples within the window newer
+// than since; a client of another run gets all of them. A report asked for before the first
+// sample (right at startup) waits for it, as long as ctx allows.
+func (s *sampler) report(ctx context.Context, run string, since int64) (Report, error) {
+	select {
+	case <-s.ready:
+	case <-ctx.Done():
+		return Report{}, ctx.Err()
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	now := s.now()
-	if s.due(now) {
-		s.take(now)
+	last := s.last
+	if last == nil {
+		return Report{}, errStopped
 	}
 	if run != s.run {
 		since = 0
 	}
+	now := s.now()
 	r := Report{Run: s.run, EverySeconds: s.every.Seconds(), WindowSeconds: s.window.Seconds(), Now: now.UnixMilli(),
 		Samples: []Sample{}, Filesystems: []Filesystem{}}
+	// Nothing after now either: until the next sample starts a new run, samples taken before
+	// the wall clock went back are left out.
 	from := now.Add(-s.window).UnixMilli()
 	for _, smp := range s.ring {
-		if smp.Seq > since && smp.T >= from {
+		if smp.Seq > since && smp.T >= from && smp.T <= r.Now {
 			r.Samples = append(r.Samples, smp)
 		}
 	}
-	last := s.last
 	r.Host = Host{CPUs: last.cpus, Load: last.load, UptimeSeconds: math.Round(last.uptime)}
 	r.Counted = Counted{Disks: names(last.disks), Interfaces: names(last.nets)}
 	if last.fs != nil {
@@ -323,7 +360,7 @@ func (s *sampler) report(run string, since int64) Report {
 	if len(last.errors) > 0 {
 		r.Errors = last.errors
 	}
-	return r
+	return r, nil
 }
 
 func names(m map[string]byteCounters) []string {

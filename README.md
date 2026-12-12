@@ -365,7 +365,7 @@ and verify the tool. To remove its AoE registration, run `aoe mcp remove desktop
 
 **System**, beside File Workspaces in the top bar (in **Menu** on phones), opens a panel of
 this machine's health under the top bar: charts of CPU, memory, disk I/O, network and disk
-space over the last minutes, each filesystem's free space, and the top processes on demand.
+space over the last 15 minutes, each filesystem's free space, and the top processes on demand.
 desktop-server reads it all itself, from Linux's `/proc` and `/sys` and `statfs`, with the
 user's own rights; nothing is installed or run for it.
 
@@ -416,18 +416,21 @@ line rather than draw a spike. A source that cannot be read at all is reported b
 (`errors.cpu`, `errors.memory`, `errors.disk`, `errors.net`, `errors.filesystems`) and the card
 says "Unavailable" with the reason; the others still show.
 
-**Sampling only while someone watches.** desktop-server takes a sample only when a client asks
-and the newest sample is at least 4 seconds old, so there is no background sampling at all.
-The panel asks once when it opens and gets the current gauges at once (memory, disk space,
-load); it asks again a second later for the first rates, then every 5 seconds. Closing the
-panel, or a hidden page (another tab, a locked phone), stops its timer; shown again, it asks at
-once. Any number of open panels share the server's one series: a client sends the run and the
-last sample number it has (`?run=…&since=…`) and gets only the newer ones; a different run
-(the server restarted) gets everything and the panel starts its charts over. Samples more than
-15 seconds apart start a new run of the line, so a pause shows as a gap instead of a rate
-averaged over it. The server keeps 15 minutes of samples (at most 227), and the charts span 2,
-5, 10 or 15 minutes, whichever first holds what the panel has. After failed calls the panel
-waits 5, then 15, then 30 seconds, keeps the last numbers on show and says it is not answering.
+**Sampling.** desktop-server takes a sample when it starts and then every 5 seconds until it
+stops, whether or not anyone watches, and keeps the last 15 minutes of them in memory (at most
+182); nothing is written to disk, so after a restart the history starts empty. Requests only
+read these samples and never take one; one that arrives before the first sample, right at
+startup, waits for it. The panel asks once when it opens and gets all 15 minutes at once, then
+every 5 seconds. Closing the panel, or a hidden page (another tab, a locked phone), stops its
+timer; shown again, it asks at once. Any number of open panels read the server's one series: a
+client sends the run and the last sample number it has (`?run=…&since=…`) and gets only the
+newer ones; a different run (the server restarted) gets everything and the panel starts its
+charts over. If the wall clock is set back, no sample is served from the future: the server's
+next sample starts a new run, which the panel takes as a restart. Every chart spans the same 15
+minutes, also while the history is shorter: the time before the server's first sample stays
+empty. Samples more than 15 seconds apart start a new run of the line, so a stall shows as a
+gap instead of a rate averaged over it. After failed calls the panel waits 5, then 15, then 30
+seconds, keeps the last numbers on show and says it is not answering.
 
 Each sample is `{"seq", "t", "start", "cpu": {"used", "iowait", "steal"}, "memory": {"total",
 "available", "used", "swap_total", "swap_used"}, "disk": {"read", "write"}, "net": {"receive",
@@ -446,7 +449,7 @@ holds nothing an argument or a variable could leak, and it needs no root (a proc
 it, so 200% is two CPUs: the time since the last list, when one was taken in the last 30
 seconds, otherwise a reading one second apart (the first list takes that second). Lists asked
 for within 2 seconds of each other share a reading, and concurrent requests wait for one
-reading instead of each scanning `/proc`. The list refreshes with each sample while it is open.
+reading instead of each scanning `/proc`. The list refreshes with the charts while it is open.
 
 **Layout.** The panel is centered under the top bar, as wide as the window allows up to
 1400 px, and scrolls inside itself, never sideways. Its cards are three to a row from 1400 px
@@ -617,9 +620,9 @@ session; it still proxies to the real aoe and desktop-server.
   `statfs` with the user's own rights, behind the same sign-in as everything else. Of other
   processes it reads only `/proc/<pid>/stat` (short name, state, CPU time, threads, resident
   memory) and the owner of `/proc/<pid>`, never `cmdline`, `environ` or any other file, so no
-  argument, token or variable a process holds reaches the browser. It samples only while asked,
-  keeps at most 227 samples, and lists at most 30 processes out of at most 32,768 read; the
-  panel shows mount points, device names and process names as text. Its numbers say how busy
+  argument, token or variable a process holds reaches the browser. It samples every 5 seconds,
+  keeps at most 182 samples in memory, and lists at most 30 processes out of at most 32,768
+  read; the panel shows mount points, device names and process names as text. Its numbers say how busy
   the machine is, which is why it sits behind the sign-in like the rest of the desktop.
 - desktop-server trusts whoever reaches its loopback port, as before: on a machine shared with
   other users, they could read code view roots by id (ids are 80 random bits) or by aoe session

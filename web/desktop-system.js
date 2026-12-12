@@ -3,10 +3,10 @@
 // processes on demand (GET /desk-api/system/processes). desktop.html carries this script
 // inline, as it does desktop-workspaces.js; the tests in testdata/ run it under Node.
 //
-// While the panel is open and the page visible, it asks for new samples every 5 seconds (a
-// second after the first, for the first rates); closed or hidden, it asks for nothing. The
-// server samples only when asked, so nobody watching costs the machine nothing, and every
-// open panel shares the server's one series of samples.
+// While the panel is open and the page visible, it asks for new samples every 5 seconds;
+// closed or hidden, it asks for nothing. The server samples on its own every 5 seconds from
+// its start and keeps the last 15 minutes, so the first answer brings all of them, and every
+// open panel reads the server's one series. Every chart spans that whole window.
 (function (root, factory) {
   var api = factory();
   if (typeof module === "object" && module.exports) module.exports = api;
@@ -89,18 +89,10 @@
     return out;
   }
 
-  // The time a chart spans: the first of 2, 5, 10 and 15 minutes (up to the window) that
-  // holds every sample, so a chart fills in as the panel stays open.
-  var SPANS = [2, 5, 10, 15, 30, 60].map(function (m) { return m * 60000; });
-  function chartSpan(samples, now, windowMs) {
-    var age = samples.length ? now - samples[0].t : 0;
-    for (var i = 0; i < SPANS.length; i++) if (SPANS[i] >= age && SPANS[i] <= windowMs) return SPANS[i];
-    return windowMs;
-  }
-
   // A series as runs of points in the drawing box. A run breaks where a value is missing (a
-  // rate the server could not take, after a pause or a counter reset) or where samples are
-  // more than gap apart, so a chart never draws a line across missing time.
+  // rate the server could not take, after a restart, a stall or a counter reset) or where
+  // samples are more than gap apart, so a chart never draws a line across missing time, and
+  // the part of the window from before the server's first sample stays empty.
   function segments(samples, value, start, span, max, gap) {
     var out = [], cur = null, prevT = null;
     samples.forEach(function (s) {
@@ -307,7 +299,7 @@
   //
   // One timer and at most one request each for samples and processes: open() asks at once and
   // then every interval, close() and a hidden page stop the timer, and visibility() picks up
-  // again when the page shows.
+  // again when the page shows. The requests only read the server's samples; it takes them.
   function createSystemPanel(o) {
     var doc = o.doc, box = o.container;
     var setT = o.setTimeout || setTimeout, clearT = o.clearTimeout || clearTimeout;
@@ -323,12 +315,10 @@
       stop();
       if (isOpen && !hidden()) timer = setT(function () { timer = null; poll(); }, ms);
     }
-    // The next poll: a second after a run starts, for its first rates, then every interval.
-    // After failures it waits longer, up to 30 seconds.
+    // The next poll: every interval; after failures it waits longer, up to 30 seconds.
     function nextDelay() {
       if (failures) return failures <= 2 ? every() * 1000 : failures <= 5 ? 15000 : 30000;
-      var newest = samples[samples.length - 1];
-      return newest && newest.start ? 1000 : every() * 1000;
+      return every() * 1000;
     }
     function url() {
       if (!run) return SYSTEM_URL;
@@ -484,7 +474,7 @@
       var up = report.host && report.host.uptime_seconds > 0 ? "Up " + formatDuration(report.host.uptime_seconds) + " · " : "";
       v.info.textContent = up + "updated " + formatClock(receivedAt);
 
-      var now = report.now, span = chartSpan(samples, now, report.window_seconds * 1000), errors = report.errors || {};
+      var now = report.now, span = report.window_seconds * 1000, errors = report.errors || {};
       v.cards.forEach(function (c) {
         var d = c.def.view(report, samples), err = errors[c.def.source];
         c.meta.textContent = d.meta;
@@ -560,7 +550,6 @@
     rateScale: rateScale,
     bytesScale: bytesScale,
     mergeSamples: mergeSamples,
-    chartSpan: chartSpan,
     segments: segments,
     linePath: linePath,
     areaPath: areaPath,

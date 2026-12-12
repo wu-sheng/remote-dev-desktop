@@ -98,16 +98,6 @@ test("samples merge by number, a new run replaces them, and the window rolls", (
   assert.deepEqual(got.map((s) => s.seq), [3, 4]);
 });
 
-test("a chart spans 2, 5, 10 or 15 minutes, whichever first holds every sample", () => {
-  const at = (ago) => [{ t: T0 - ago }];
-  assert.equal(S.chartSpan([], T0, 900000), 120000);
-  assert.equal(S.chartSpan(at(0), T0, 900000), 120000);
-  assert.equal(S.chartSpan(at(120000), T0, 900000), 120000);
-  assert.equal(S.chartSpan(at(121000), T0, 900000), 300000);
-  assert.equal(S.chartSpan(at(700000), T0, 900000), 900000);
-  assert.equal(S.chartSpan(at(899000), T0, 600000), 600000, "never beyond the window");
-});
-
 test("a series breaks where values are missing or time is", () => {
   const v = (s) => s.v;
   const pts = [{ t: 0, v: 0 }, { t: 30, v: 50 }, { t: 60, v: null }, { t: 90, v: 100 }, { t: 120, v: 150 }, { t: 500, v: 25 }];
@@ -158,7 +148,7 @@ function setup(o) {
   return t;
 }
 
-test("opening reads at once, a second later for the first rates, then every 5 seconds", async () => {
+test("opening reads at once, then every 5 seconds", async () => {
   const t = setup();
   t.panel.open();
   assert.equal(t.status(), "Loading…");
@@ -174,10 +164,10 @@ test("opening reads at once, a second later for the first rates, then every 5 se
   assert.equal(t.legend("memory"), "Used 24.0 GiB");
   assert.equal(t.legend("cpu"), "Used —I/O wait —Steal —");
   assert.equal(t.card("disk").querySelector(".sysempty").textContent, "Measuring…");
-  assert.deepEqual(t.c.delays(), [1000]);
+  assert.deepEqual(t.c.delays(), [5000], "no early read for the first rates: the server samples on its own");
 
   t.c.fire();
-  assert.equal(await t.answer(report([sample(2, T0 + 1000)])), "/desk-api/system?run=r1&since=1");
+  assert.equal(await t.answer(report([sample(2, T0 + 5000)])), "/desk-api/system?run=r1&since=1");
   assert.equal(t.legend("cpu"), "Used 12%I/O wait 1.0%Steal 0%");
   assert.equal(t.legend("disk"), "Read 2.00 MiB/sWrite 2.00 MiB/s");
   assert.equal(t.legend("net"), "Receive 100 KiB/sTransmit 50.0 KiB/s");
@@ -185,12 +175,12 @@ test("opening reads at once, a second later for the first rates, then every 5 se
   assert.deepEqual(t.c.delays(), [5000]);
 
   t.c.fire();
-  assert.equal(await t.answer(report([sample(3, T0 + 6000)])), "/desk-api/system?run=r1&since=2");
+  assert.equal(await t.answer(report([sample(3, T0 + 10000)])), "/desk-api/system?run=r1&since=2");
   assert.deepEqual(t.c.delays(), [5000]);
   assert.equal(t.panel.samples().length, 3);
-  // A poll that brings nothing new (another client's sample came first) changes nothing.
+  // A poll that brings nothing new (the server's next sample is not in yet) changes nothing.
   t.c.fire();
-  assert.equal(await t.answer(report([], { now: T0 + 7000 })), "/desk-api/system?run=r1&since=3");
+  assert.equal(await t.answer(report([], { now: T0 + 14000 })), "/desk-api/system?run=r1&since=3");
   assert.equal(t.panel.samples().length, 3);
   assert.deepEqual(t.c.delays(), [5000]);
 });
@@ -201,17 +191,21 @@ test("closing stops the reads; reopening goes on from the last sample", async ()
   await t.answer(report([startSample(1, T0)]));
   t.panel.close();
   assert.equal(t.c.pending.size, 0, "no timer while closed");
-  // Reopening shows what it had and reads at once, from where it stopped.
+  // Reopening shows what it had and reads at once, from where it stopped: the server sampled
+  // on meanwhile, so the minute closed is there too, without a gap.
   t.c.now += 60000;
   t.panel.open();
   assert.equal(t.status(), "Updating…", "the numbers shown are old");
   assert.equal(t.reqs.length, 1);
-  assert.equal(await t.answer(report([startSample(2, T0 + 60000)])), "/desk-api/system?run=r1&since=1");
+  const meanwhile = Array.from({ length: 12 }, (_, i) => sample(i + 2, T0 + (i + 1) * 5000));
+  assert.equal(await t.answer(report(meanwhile)), "/desk-api/system?run=r1&since=1");
   assert.equal(t.status(), "Live · every 5 s");
+  assert.deepEqual(t.panel.samples().map((s) => s.seq), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
+  assert.match(t.card("cpu").querySelector("path.sysline").getAttribute("d"), /^M[^M]*$/, "one unbroken line");
   // A read still out when the panel closes sets no timer when it comes back.
   t.c.fire();
   t.panel.close();
-  await t.answer(report([sample(3, T0 + 61000)]));
+  await t.answer(report([sample(14, T0 + 65000)]));
   assert.equal(t.c.pending.size, 0);
   assert.equal(t.reqs.length, 0);
 });
@@ -299,13 +293,13 @@ test("a source the server could not read says so; missing devices show as empty"
   assert.equal(t.card("net").querySelector(".sysempty").textContent, "No physical interfaces found");
   assert.equal(t.card("fs").querySelector(".sysempty").textContent, "Unavailable");
   assert.equal(t.card("fs").querySelector(".sysfslist").textContent, "");
-  assert.match(t.card("fs").querySelector("svg").getAttribute("aria-label"), /^Disk space over the last 2 min: Unavailable$/);
+  assert.match(t.card("fs").querySelector("svg").getAttribute("aria-label"), /^Disk space over the last 15 min: Unavailable$/);
 });
 
 test("the charts: a series per line, legends as drawn, a summary for screen readers", async () => {
   const t = setup();
   t.panel.open();
-  await t.answer(report([startSample(1, T0), sample(2, T0 + 1000), sample(3, T0 + 6000), sample(4, T0 + 11000)], { now: T0 + 11000 }));
+  await t.answer(report([startSample(1, T0), sample(2, T0 + 5000), sample(3, T0 + 10000), sample(4, T0 + 15000)], { now: T0 + 15000 }));
   const cpu = t.card("cpu");
   assert.equal(cpu.getAttribute("aria-labelledby"), "sys-h-cpu");
   assert.equal(cpu.querySelector("h3").id, "sys-h-cpu");
@@ -313,7 +307,7 @@ test("the charts: a series per line, legends as drawn, a summary for screen read
   const svg = cpu.querySelector("svg");
   assert.equal(svg.getAttribute("role"), "img");
   assert.equal(svg.getAttribute("aria-label"),
-    "CPU over the last 2 min: Used 14% now, peak 14%; I/O wait 1.0% now, peak 1.0%; Steal 0% now, peak 0%");
+    "CPU over the last 15 min: Used 14% now, peak 14%; I/O wait 1.0% now, peak 1.0%; Steal 0% now, peak 0%");
   // Used has its area under the line; the second and third lines are dashed and dotted, and
   // their legend swatches show them so.
   const lines = cpu.querySelectorAll("path.sysline"), areas = cpu.querySelectorAll("path.sysarea");
@@ -324,10 +318,10 @@ test("the charts: a series per line, legends as drawn, a summary for screen read
     [["sysswatch sw-solid", lines[0].getAttribute("stroke"), "true"], ["sysswatch sw-dashed", lines[1].getAttribute("stroke"), "true"],
       ["sysswatch sw-dotted", lines[2].getAttribute("stroke"), "true"]]);
   // The start sample has no CPU share: the line starts at the second sample, 10 s before now
-  // on a 2-minute axis (x = 110/120 of 300), and ends at the right edge.
-  assert.equal(lines[0].getAttribute("d"), "M275,88L287.5,87L300,86");
+  // on the 15-minute axis (x = 890/900 of 300), and ends at the right edge.
+  assert.equal(lines[0].getAttribute("d"), "M296.67,88L298.33,87L300,86");
   assert.equal(cpu.querySelector(".systop").textContent, "100%");
-  assert.equal(cpu.querySelector(".sysx").textContent, "2 min ago1 min agonow");
+  assert.equal(cpu.querySelector(".sysx").textContent, "15 min ago7.5 min agonow");
   // Rates scale to their peak: reads went up to 4 MiB/s.
   assert.equal(t.card("disk").querySelector(".systop").textContent, "5 MiB/s");
   assert.equal(t.card("disk").querySelector(".sysmeta").textContent, "Physical disks: sda");
@@ -351,14 +345,33 @@ test("the charts: a series per line, legends as drawn, a summary for screen read
   assert.equal(t.card("memory").querySelector(".sysmeta").textContent, "40.0 GiB available of 64.0 GiB · swap 1.00 GiB of 8.00 GiB");
 });
 
-test("a server restart starts the charts over", async () => {
+test("a history shorter than the window is drawn on the whole 15-minute axis, gaps as gaps", async () => {
   const t = setup();
   t.panel.open();
-  await t.answer(report([startSample(1, T0), sample(2, T0 + 1000), sample(3, T0 + 6000)]));
+  // The server started 3 minutes ago and stalled for almost 2 minutes after its third sample.
+  const now = T0 + 900000;
+  await t.answer(report([startSample(1, now - 180000), sample(2, now - 175000), sample(3, now - 170000),
+    sample(4, now - 60000), sample(5, now - 55000)], { now }));
+  const cpu = t.card("cpu");
+  assert.equal(cpu.querySelector(".sysx").textContent, "15 min ago7.5 min agonow");
+  // x = (t - (now - 15 min)) / 15 min * 300: the line begins 3 minutes before now, breaks over
+  // the stall, and ends where the last sample is, short of the right edge.
+  assert.equal(cpu.querySelector("path.sysline").getAttribute("d"), "M241.67,88L243.33,87M280,86L281.67,85");
+  // Memory has a value from the first sample on.
+  assert.equal(t.card("memory").querySelector("path.sysline").getAttribute("d"), "M240,62.5L241.67,62.5L243.33,62.5M280,62.5L281.67,62.5");
+  assert.match(cpu.querySelector("svg").getAttribute("aria-label"), /^CPU over the last 15 min: Used 15% now, peak 15%/);
+});
+
+test("a server restart starts the charts over, with nothing from before it", async () => {
+  const t = setup();
+  t.panel.open();
+  await t.answer(report([startSample(1, T0), sample(2, T0 + 5000), sample(3, T0 + 10000)]));
   t.c.fire();
-  assert.equal(await t.answer(report([startSample(1, T0 + 11000)], { run: "r2" })), "/desk-api/system?run=r1&since=3");
+  assert.equal(await t.answer(report([startSample(1, T0 + 15000)], { run: "r2" })), "/desk-api/system?run=r1&since=3");
   assert.deepEqual(t.panel.samples().map((s) => s.seq), [1]);
-  assert.deepEqual(t.c.delays(), [1000]);
+  assert.equal(t.card("cpu").querySelector("path.sysline").getAttribute("d"), "", "no CPU share yet, and none carried over");
+  assert.equal(t.card("cpu").querySelector(".sysx").textContent, "15 min ago7.5 min agonow");
+  assert.deepEqual(t.c.delays(), [5000]);
   t.c.fire();
   assert.equal(t.reqs[0].url, "/desk-api/system?run=r2&since=1");
 });
