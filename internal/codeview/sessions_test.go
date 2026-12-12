@@ -48,7 +48,7 @@ func newSessionWorld(t *testing.T) *sessionWorld {
 	return w
 }
 
-func TestSessionsFindAndDescribe(t *testing.T) {
+func TestSessionsFindAndDescribeCheckouts(t *testing.T) {
 	w := newSessionWorld(t)
 	ss := NewSessions(w.home, w.aoe, w.state)
 	if s, ok := ss.Find("0123456789abcdef"); !ok || s.Title != "Obs" || s.Group != "Work" || s.Archived {
@@ -69,14 +69,14 @@ func TestSessionsFindAndDescribe(t *testing.T) {
 		w.scratch:                       {Path: w.scratch, Name: "scratch", Project: "scratch"},
 		w.forged:                        {Path: w.forged, Name: "forged", Project: "forged"},
 	} {
-		if got, ok := ss.Describe(dir); !ok || got != want {
-			t.Errorf("Describe(%s) = %+v %v, want %+v", dir, got, ok, want)
+		if got, ok := w.svc.describe(dir); !ok || got != want {
+			t.Errorf("describe(%s) = %+v %v, want %+v", dir, got, ok, want)
 		}
 	}
-	if _, ok := ss.Describe(filepath.Join(w.base, "missing")); ok {
+	if _, ok := w.svc.describe(filepath.Join(w.base, "missing")); ok {
 		t.Error("a missing directory was described")
 	}
-	if _, ok := ss.Describe(filepath.Join(w.main, "web", "index.html")); ok {
+	if _, ok := w.svc.describe(filepath.Join(w.main, "web", "index.html")); ok {
 		t.Error("a file was described as a directory")
 	}
 }

@@ -126,7 +126,7 @@ func TestDesktopHasPublishedDemos(t *testing.T) {
 		}
 	}
 	for _, want := range []string{
-		"<script>/*desktop-demos.js*/</script>", "DeskDemos.createDemoPanel(", "rootIcon: W.rootIcon", "signedOut: signedOut",
+		"<script>/*desktop-demos.js*/</script>", "DeskDemos.createDemoPanel(", "signedOut: signedOut",
 		"placeUnder(demoPanel, demoAnchor(), 640)", "shown(demoBtn) ? demoBtn : menuToggle", "placeCode(); placeDemos();",
 		"closeMenu(); closePanel(); closeCode(); closeSystem();", "if (!demoPanel.contains(e.target)) closeDemos();",
 		"closeDemos(true);", "demoPanel.classList.contains(\"open\");", "if (document.activeElement === frame) closeDemos();",

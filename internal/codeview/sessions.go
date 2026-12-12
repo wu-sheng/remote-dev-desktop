@@ -9,8 +9,8 @@ import (
 )
 
 // What the desktop's other features (Published Sites) need from the code view: AoE sessions as
-// aoe's records name them, and the checkouts they work in, described the way File Workspaces
-// shows them. Nothing here registers a root.
+// aoe's records name them, and, for the MCP tools, the checkouts they work in. Nothing here
+// registers a root.
 
 // Session is an AoE session found in aoe's records (trashed sessions never are).
 type Session struct {
@@ -35,11 +35,10 @@ func sessionOf(s aoeSession) Session {
 	return Session{ID: s.ID, Title: s.Title, Group: s.Group, Archived: s.Archived}
 }
 
-// Sessions looks up AoE sessions and describes checkouts, read-only.
+// Sessions looks up AoE sessions, read-only.
 type Sessions struct{ svc *service }
 
-// NewSessions reads aoe's session records next to aoeConfig; home and stateDir keep the same
-// directories out of reach as the code view does.
+// NewSessions reads aoe's session records next to aoeConfig.
 func NewSessions(home, aoeConfig, stateDir string) *Sessions {
 	return &Sessions{svc: newService(home, aoeConfig, stateDir, nil)}
 }
@@ -51,15 +50,6 @@ func (s *Sessions) Find(id string) (Session, bool) {
 		return Session{}, false
 	}
 	return sessionOf(sess), true
-}
-
-// Describe describes the directory at dir; false when it is gone or not a directory.
-func (s *Sessions) Describe(dir string) (Checkout, bool) {
-	real, err := canonical(dir, "")
-	if err != nil {
-		return Checkout{}, false
-	}
-	return s.svc.describe(real)
 }
 
 // describe describes an absolute directory with no symlinks.

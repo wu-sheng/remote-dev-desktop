@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"path/filepath"
 	"sort"
 	"strings"
 
@@ -23,7 +22,7 @@ const CSRFHeader = "X-Desk-Request"
 // Options configures the Published Sites module.
 type Options struct {
 	Client   *Client
-	Sessions *codeview.Sessions // AoE sessions and checkouts, for names, groups and branches; nil for none
+	Sessions *codeview.Sessions // AoE sessions, for the titles of the sessions that published; nil for none
 	Logger   *slog.Logger
 }
 
@@ -56,28 +55,17 @@ func (m *Module) Register(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE "+platform.Prefix+"demos/{id}", m.unpublish)
 }
 
-// View is a demo as the desktop's menu shows it: the gateway's record with the AoE session's
-// current title and group, and the project, worktree and branch of its root.
+// View is a demo as the desktop's Published Sites menu shows it: its name, link and status,
+// and the title of the AoE session that published it while aoe still has that session. Nothing
+// about its worktree, branch or port is sent, and nothing on disk is read for it.
 type View struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`
 	URL    string `json:"url"` // "" when the gateway's link is not a demo link of the expected shape
 	Status string `json:"status"`
-	Port   int    `json:"port"`
-
-	Session      string `json:"session"`
-	SessionTitle string `json:"session_title"`
-	Group        string `json:"group,omitempty"`
-	// SessionState is "live", "archived", or "gone" when aoe no longer has the session.
-	SessionState string `json:"session_state"`
-
-	Root     string `json:"root"`
-	Project  string `json:"project"`  // the repository's name, or the directory's without Git
-	Worktree string `json:"worktree"` // the root directory's name
-	Branch   string `json:"branch,omitempty"`
-	Detached bool   `json:"detached,omitempty"` // Branch is the short commit id of a detached HEAD
-	Git      bool   `json:"git,omitempty"`
-	RootGone bool   `json:"root_gone,omitempty"`
+	// SessionTitle is the session's current title in aoe, omitted when aoe does not have the
+	// session (or it has no title): the name the gateway was given may be stale.
+	SessionTitle string `json:"session_title,omitempty"`
 }
 
 func secureHeaders(h http.Header) {
@@ -85,8 +73,8 @@ func secureHeaders(h http.Header) {
 	h.Set("Referrer-Policy", "no-referrer")
 }
 
-// GET /desk-api/demos: {"demos": [View…]}, by project, session and worktree. With the gateway
-// down, 503 {"state": "offline"}; when it fails, 502 {"state": "error"}.
+// GET /desk-api/demos: {"demos": [View…]}, by name. With the gateway down, 503
+// {"state": "offline"}; when it fails, 502 {"state": "error"}.
 func (m *Module) list(w http.ResponseWriter, r *http.Request) {
 	secureHeaders(w.Header())
 	ds, err := m.client.List(r.Context())
@@ -102,21 +90,16 @@ func (m *Module) list(w http.ResponseWriter, r *http.Request) {
 		views = append(views, m.view(d))
 	}
 	sort.SliceStable(views, func(i, j int) bool {
-		a, b := views[i], views[j]
-		for _, p := range [][2]string{{a.Project, b.Project}, {a.SessionTitle, b.SessionTitle}, {a.Session, b.Session},
-			{a.Worktree, b.Worktree}, {a.Root, b.Root}, {a.Name, b.Name}} {
-			if p[0] != p[1] {
-				return p[0] < p[1]
-			}
+		if views[i].Name != views[j].Name {
+			return views[i].Name < views[j].Name
 		}
-		return a.ID < b.ID
+		return views[i].ID < views[j].ID
 	})
 	platform.WriteJSON(w, http.StatusOK, map[string]any{"demos": views})
 }
 
 func (m *Module) view(d Demo) View {
-	v := View{ID: d.ID, Name: d.Name, Status: d.Status, Port: d.Port, Session: d.Session, SessionTitle: d.SessionName,
-		SessionState: "gone", Root: d.Root, Branch: d.Branch}
+	v := View{ID: d.ID, Name: d.Name, Status: d.Status}
 	if launchURL(d.URL, "", d.Name, d.ID) {
 		v.URL = d.URL
 	}
@@ -125,31 +108,10 @@ func (m *Module) view(d Demo) View {
 	}
 	if m.sessions != nil {
 		if s, ok := m.sessions.Find(d.Session); ok {
-			v.SessionTitle, v.Group, v.SessionState = s.Title, s.Group, "live"
-			if s.Archived {
-				v.SessionState = "archived"
-			}
+			v.SessionTitle = strings.TrimSpace(s.Title)
 		}
 	}
-	if v.SessionTitle == "" {
-		v.SessionTitle = d.Session
-	}
-	v.Worktree = filepath.Base(d.Root)
-	v.Project = v.Worktree
-	if c, ok := m.describe(d.Root); ok {
-		v.Project, v.Worktree, v.Branch, v.Detached, v.Git = c.Project, c.Name, c.Branch, c.Detached, c.Git
-	} else {
-		v.RootGone = true
-		v.Git = d.Branch != ""
-	}
 	return v
-}
-
-func (m *Module) describe(root string) (codeview.Checkout, bool) {
-	if m.sessions == nil || !filepath.IsAbs(root) {
-		return codeview.Checkout{}, false
-	}
-	return m.sessions.Describe(root)
 }
 
 // DELETE /desk-api/demos/{id}: ends the demo's public access, whichever session published it;
