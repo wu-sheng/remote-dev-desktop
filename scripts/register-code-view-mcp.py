@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Register this workstation's code_view_link tool with Agent of Empires."""
+"""Register this workstation's code_view_link and Published Demos tools with Agent of Empires."""
 
 import argparse
 import json
@@ -9,6 +9,8 @@ import subprocess
 import sys
 
 NAME = "desktop-code-view"
+# The tools the stdio server must offer: the code view link and the Published Demos tools.
+TOOLS = ("code_view_link", "demo_publish", "demo_list", "demo_unpublish")
 
 
 def verify_tool(command):
@@ -24,12 +26,15 @@ def verify_tool(command):
                             check=True, timeout=10)
     for line in result.stdout.splitlines():
         reply = json.loads(line)
-        if reply.get("id") == 2 and any(
-            tool.get("name") == "code_view_link"
-            for tool in reply.get("result", {}).get("tools", [])
-        ):
-            return
-    raise ValueError("the selected desktop-server does not offer code_view_link")
+        if reply.get("id") != 2:
+            continue
+        offered = {tool.get("name") for tool in reply.get("result", {}).get("tools", [])}
+        missing = [name for name in TOOLS if name not in offered]
+        if missing:
+            raise ValueError("the selected desktop-server does not offer " + ", ".join(missing) +
+                             "; install the current build first")
+        return
+    raise ValueError("the selected desktop-server did not list its MCP tools")
 
 
 def configured_server(agent):
@@ -66,7 +71,7 @@ def main():
     if not opts.check and entry.get("provenance") != "global":
         raise ValueError(f"{NAME} already exists at {entry.get('provenance')} scope. Inspect 'aoe mcp list'.")
     scope = opts.check or "the default agent"
-    print(f"{NAME} is configured for {scope}. Verified code_view_link on stdio.")
+    print(f"{NAME} is configured for {scope}. Verified {', '.join(TOOLS)} on stdio.")
 
 
 if __name__ == "__main__":

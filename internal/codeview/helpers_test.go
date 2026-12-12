@@ -66,6 +66,8 @@ func worktree(t *testing.T, repo, dir, name, branch string) string {
 type fakeSession struct {
 	ID, Title, Path string
 	Trashed         bool
+	Archived        bool
+	Worktrees       []string
 }
 
 // sessions writes aoe's session records for a profile.
@@ -76,6 +78,16 @@ func (e *env) sessions(profile string, ss ...fakeSession) {
 		r := map[string]any{"id": s.ID, "title": s.Title, "project_path": s.Path, "tool": "claude", "group_path": "Work"}
 		if s.Trashed {
 			r["trashed_at"] = "2026-01-01T00:00:00Z"
+		}
+		if s.Archived {
+			r["archived_at"] = "2026-01-02T00:00:00Z"
+		}
+		if len(s.Worktrees) > 0 {
+			var repos []map[string]any
+			for _, w := range s.Worktrees {
+				repos = append(repos, map[string]any{"worktree_path": w})
+			}
+			r["workspace_info"] = map[string]any{"repos": repos}
 		}
 		recs = append(recs, r)
 	}
