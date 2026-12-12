@@ -113,6 +113,19 @@ header{position:relative;z-index:2;flex:none;display:flex;align-items:center;gap
 .btn{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:7px;border:1px solid var(--line);background:#141821;color:var(--text);font:inherit;font-size:12.5px;text-decoration:none;cursor:pointer;white-space:nowrap}
 .btn:hover{border-color:#343b48;background:#181d27}
 .btn.logout:hover{border-color:rgba(240,122,128,.55);color:#ffb1b5}
+/* Log out asks first: a small modal; the dialog itself is the backdrop area, its box is .ldbox. */
+#logoutDlg{padding:0;border:1px solid var(--line);border-radius:12px;background:var(--panel);color:var(--text);width:min(340px,calc(100vw - 32px));max-width:none;box-shadow:0 16px 48px #000a}
+#logoutDlg::backdrop{background:rgba(5,7,10,.6)}
+#logoutDlg .ldbox{padding:18px 18px 16px}
+#logoutDlg h2{margin:0 0 6px;font-size:16px;font-weight:650}
+#logoutDlg p{margin:0 0 16px;color:var(--muted);font-size:13px;line-height:1.45}
+#logoutDlg .ldacts{display:flex;justify-content:space-between;gap:24px}
+#logoutDlg .btn{height:36px;padding:0 14px;touch-action:manipulation}
+#logoutDlg .btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#logoutDlg .btn.danger{border-color:rgba(240,122,128,.55);background:#2a1619;color:#ffb1b5}
+#logoutDlg .btn.danger:hover{background:#361b1f}
+#logoutDlg .btn:disabled{opacity:.6;cursor:default}
+@media (max-width:700px){#logoutDlg .ldacts .btn{flex:1;justify-content:center;height:44px}#logoutDlg .ldacts{gap:16px}}
 .btn svg{flex:none}
 /* a control that opens a menu: its chevron turns and it stays lit while the menu is open */
 .btn.dropdown .chev{color:var(--muted);transition:transform .15s}
@@ -382,12 +395,22 @@ html.desk-kb .sendbar{padding-bottom:6px}
     <p class="phint" aria-hidden="true"><b>Auto</b> adapts to your activity. <b>Leaving</b> sends questions to Slack until you use the dashboard again.</p>
   </div>
   <div class="psec">
-    <a class="btn logout" href="/logout" target="_top">
+    <button class="btn logout" id="logoutBtn" type="button" aria-haspopup="dialog" aria-controls="logoutDlg">
       <svg width="13" height="13" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H6a2 2 0 00-2 2v12a2 2 0 002 2h3M16 17l5-5-5-5M21 12H9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
       <span>Log out</span>
-    </a>
+    </button>
   </div>
 </div>
+<dialog id="logoutDlg" aria-labelledby="logoutTitle" aria-describedby="logoutText">
+  <div class="ldbox">
+    <h2 id="logoutTitle">Log out?</h2>
+    <p id="logoutText">You’ll be signed out on this browser only.</p>
+    <div class="ldacts">
+      <button class="btn" id="logoutCancel" type="button" autofocus>Cancel</button>
+      <button class="btn danger" id="logoutConfirm" type="button">Log out</button>
+    </div>
+  </div>
+</dialog>
 <div id="codepanel" role="dialog" aria-label="File Workspaces" tabindex="-1"></div>
 <div id="syspanel" role="dialog" aria-labelledby="sysTitle" tabindex="-1"></div>
 <div id="demopanel" role="dialog" aria-labelledby="demoTitle" tabindex="-1"></div>
@@ -910,6 +933,32 @@ html.desk-kb .sendbar{padding-bottom:6px}
     if (connPanel.classList.contains("open")) placePop(connBtn, connPanel);
     if (profilePanel.classList.contains("open")) placePop(profileBtn, profilePanel);
   });
+  // Log out asks first. Only the dialog's Log out navigates the top window to /logout (the same
+  // GET as before); Cancel, Escape and a click on the backdrop close it, signed in, and give
+  // the focus back to the profile button. Cancel and Log out sit at opposite ends and Cancel has
+  // the focus, so a stray tap or Enter does not log out; a second press of Log out does nothing.
+  var logoutDlg = document.getElementById("logoutDlg"), logoutCancel = document.getElementById("logoutCancel"),
+    logoutConfirm = document.getElementById("logoutConfirm");
+  document.getElementById("logoutBtn").addEventListener("click", function () {
+    closeProfile(true);
+    if (logoutDlg.open) return;
+    logoutConfirm.disabled = false; logoutCancel.disabled = false; logoutConfirm.textContent = "Log out";
+    logoutDlg.showModal();
+    logoutCancel.focus();
+  });
+  logoutCancel.addEventListener("click", function () { logoutDlg.close(); });
+  logoutConfirm.addEventListener("click", function () {
+    if (logoutConfirm.disabled) return;
+    logoutConfirm.disabled = true; logoutCancel.disabled = true;
+    logoutConfirm.textContent = "Logging out…";
+    (window.top || window).location.assign("/logout");
+  });
+  // The dialog box fills the element, so a click on the element itself is on the backdrop.
+  logoutDlg.addEventListener("click", function (e) { if (e.target === logoutDlg && !logoutConfirm.disabled) logoutDlg.close(); });
+  // Escape is the dialog's own cancel; it does not reach the page's menu or code panel handlers.
+  logoutDlg.addEventListener("keydown", function (e) { if (e.key === "Escape") e.stopPropagation(); });
+  logoutDlg.addEventListener("cancel", function (e) { if (logoutConfirm.disabled) e.preventDefault(); });
+  logoutDlg.addEventListener("close", function () { if (!logoutConfirm.disabled) profileBtn.focus(); });
   addEventListener("online", checkHealth);
   addEventListener("offline", function () { health.state = "off"; health.at = Date.now(); renderConn(); });
   document.addEventListener("visibilitychange", function () {

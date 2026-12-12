@@ -219,10 +219,43 @@ func TestDesktopProfileAndConnectionMarkup(t *testing.T) {
 	header := part("<header>", "</header>")
 	profile := part(`<div id="profilepanel"`, `<div id="codepanel"`)
 	conn := part(`<div id="connpanel"`, `<div id="profilepanel"`)
-	for _, want := range []string{`id="slackMode"`, `href="/logout"`} {
+	for _, want := range []string{`id="slackMode"`, `id="logoutBtn" type="button" aria-haspopup="dialog"`} {
 		if !strings.Contains(profile, want) {
 			t.Errorf("the profile menu lacks %s", want)
 		}
+	}
+	// Log out asks first: the menu has no direct /logout link, only the dialog's Log out goes there.
+	if strings.Contains(page, `href="/logout"`) {
+		t.Error("the desktop page links /logout directly, without the confirmation")
+	}
+	dlg := part(`<dialog id="logoutDlg"`, `</dialog>`)
+	for _, want := range []string{`aria-labelledby="logoutTitle"`, `aria-describedby="logoutText"`, `>Log out?</h2>`,
+		`this browser only`, `id="logoutCancel" type="button" autofocus>Cancel<`, `id="logoutConfirm" type="button">Log out<`} {
+		if !strings.Contains(dlg, want) {
+			t.Errorf("the log out dialog lacks %s", want)
+		}
+	}
+	if strings.Index(dlg, `id="logoutCancel"`) > strings.Index(dlg, `id="logoutConfirm"`) {
+		t.Error("Cancel must come before Log out")
+	}
+	if !strings.Contains(dlg, `>You’ll be signed out on this browser only.</p>`) {
+		t.Error("the log out dialog text changed")
+	}
+	if !strings.Contains(page, `#logoutDlg .ldacts{display:flex;justify-content:space-between;`) {
+		t.Error("Cancel and Log out must sit apart")
+	}
+	if strings.Contains(page, "LOGOUT_ARM_MS") || strings.Contains(page, "logoutAt") {
+		t.Error("Log out must not ignore presses for a time after the dialog opens")
+	}
+	script := part(`var logoutDlg = document.getElementById("logoutDlg")`, `logoutDlg.addEventListener("close"`)
+	for _, want := range []string{`logoutDlg.showModal()`, `logoutCancel.focus()`, `location.assign("/logout")`,
+		`if (logoutConfirm.disabled) return;`, `logoutConfirm.disabled = true;`, `e.target === logoutDlg`, `e.stopPropagation()`} {
+		if !strings.Contains(script, want) {
+			t.Errorf("the log out confirmation script lacks %s", want)
+		}
+	}
+	if strings.Count(page, `"/logout"`) != 1 {
+		t.Error("only the dialog's Log out may navigate to /logout")
 	}
 	if !strings.Contains(header, `id="connBtn"`) || strings.Contains(profile, `id="connBtn"`) {
 		t.Error("the connection light must be a header button outside the profile menu")
