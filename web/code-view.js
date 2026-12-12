@@ -6,7 +6,7 @@
   var m = location.pathname.match(/^\/code-view\/([a-z2-7]{16})$/);
   if (!m) return;
   var id = m[1], api = "/desk-api/code-view/roots/" + id;
-  var RECENT = "desk.codeRecent", WRAP = "desk.codeWrap";
+  var RECENT = "desk.codeRecent", WRAP = "desk.codeWrap", LAYOUT = "desk.codeChangesLayout";
   var baseTitle = document.title.replace(/^Code · /, "");
   function $(x) { return document.getElementById(x); }
   var tree = $("tree"), code = $("code"), msg = $("msg"), head = $("fileHead"), scroller = $("scroller");
@@ -388,14 +388,24 @@
   // tree's changes, or the commits compared with main). The search box filters file names:
   // across the whole tree in Files, within the changed files in Changes. Clicking a change
   // opens its read-only diff in the main pane; the file's current contents stay one click away.
+  // Changes shows the files in their folders (Tree, the default) or as one list of paths (List);
+  // the choice is kept in this browser.
   var sTabFiles = $("tabFiles"), sTabChanges = $("tabChanges"), sSearch = $("search"),
     sSearchClear = $("searchClear"), sScopes = $("scopes"), sScopeWork = $("scopeWork"),
     sScopeMain = $("scopeMain"), sFilesPane = $("filesPane"), sChangesPane = $("changesPane"),
-    sResults = $("results"), sChanges = $("changes"), sDiff = $("diff");
+    sResults = $("results"), sChanges = $("changes"), sDiff = $("diff"),
+    sLayoutTree = $("layoutTree"), sLayoutList = $("layoutList");
   var mode = "files", scope = "worktree", searchTimer = 0, findSeq = 0, diffSeq = 0, changesSeq = 0;
   var changesCache = { worktree: null, main: null }, curChange = "";
+  var layout = "tree";
+  try { if (localStorage.getItem(LAYOUT) === "list") layout = "list"; } catch (e) {}
+  // The folders closed in the tree, by scope, section and folder: kept while the page is open,
+  // across rereads. While a filter is typed every folder with a match is open, and a folder
+  // closed then is closed for that filter only, so clearing it brings the folders back as they
+  // were.
+  var closed = Object.create(null), filterClosed = Object.create(null), filterText = "";
 
-  function showFileView() { document.body.classList.remove("diffing"); sDiff.hidden = true; }
+  function showFileView() { document.body.classList.remove("diffing"); sDiff.hidden = true; curChange = ""; }
   function showDiffView() { document.body.classList.add("diffing"); sDiff.hidden = false; }
 
   function setMode(m) {
@@ -440,7 +450,12 @@
   });
   sSearch.addEventListener("keydown", function (e) {
     if (e.key === "Escape" && sSearch.value) { e.stopPropagation(); sSearch.value = ""; sSearchClear.hidden = true; applySearch(); return; }
-    if (e.key === "Enter") { e.preventDefault(); var first = (mode === "files" ? sResults : sChanges).querySelector("a,button"); if (first) first.click(); }
+    if (e.key === "Enter") {
+      e.preventDefault();
+      var first = mode === "files" ? sResults.querySelector("a") :
+        Array.prototype.filter.call(sChanges.querySelectorAll(".centry"), function (x) { return x.getClientRects().length > 0; })[0];
+      if (first) first.click();
+    }
   });
   sSearchClear.addEventListener("click", function () { sSearch.value = ""; sSearchClear.hidden = true; applySearch(); sSearch.focus(); });
 
@@ -521,13 +536,25 @@
     return "";
   }
 
+  function setLayout(l) {
+    layout = l;
+    sLayoutTree.setAttribute("aria-pressed", String(l === "tree"));
+    sLayoutList.setAttribute("aria-pressed", String(l === "list"));
+    try { localStorage.setItem(LAYOUT, l); } catch (e) {}
+    renderChanges(changesCache[scope], (sSearch.value || "").trim());
+  }
+  sLayoutTree.addEventListener("click", function () { if (layout !== "tree") setLayout("tree"); });
+  sLayoutList.addEventListener("click", function () { if (layout !== "list") setLayout("list"); });
+  sLayoutTree.setAttribute("aria-pressed", String(layout === "tree"));
+  sLayoutList.setAttribute("aria-pressed", String(layout === "list"));
+
   function renderChanges(v, q) {
     sChanges.textContent = "";
-    curChange = "";
     if (!v) return;
     var st = changeStateText(v);
     if (st) { sChanges.appendChild(el("div", "cstate", st)); return; }
-    ql = (q || "").toLowerCase();
+    var ql = (q || "").toLowerCase();
+    if (ql !== filterText) { filterText = ql; filterClosed = Object.create(null); }
     var list = v.changes.filter(function (c) {
       return !ql || c.path.toLowerCase().indexOf(ql) >= 0 || (c.orig && c.orig.toLowerCase().indexOf(ql) >= 0);
     });
@@ -537,45 +564,132 @@
     }
     if (!list.length) { sChanges.appendChild(el("div", "cstate", v.changes.length ? "No changed files match." : "No changes.")); return; }
     if (v.scope === "worktree") {
-      group("Staged", list.filter(function (c) { return c.staged; }), "staged");
-      group("Unstaged", list.filter(function (c) { return c.unstaged && !c.untracked; }), "unstaged");
-      group("Untracked", list.filter(function (c) { return c.untracked; }), "unstaged");
+      section("Staged", "staged", list.filter(function (c) { return c.staged; }), "staged");
+      section("Unstaged", "unstaged", list.filter(function (c) { return c.unstaged && !c.untracked; }), "unstaged");
+      section("Untracked", "untracked", list.filter(function (c) { return c.untracked; }), "unstaged");
     } else {
-      list.forEach(function (c) { sChanges.appendChild(changeEntry(c, "")); });
+      section("", "main", list, "");
     }
     if (v.truncated) sChanges.appendChild(el("div", "cstate", "Some changed files are not listed (too many)."));
-    function group(title, items, side) {
+    // A section's changes, in folders or as a list. side is the diff each change opens.
+    function section(title, name, items, side) {
       if (!items.length) return;
-      sChanges.appendChild(el("div", "cgrouphead", title));
-      items.forEach(function (c) { sChanges.appendChild(changeEntry(c, side)); });
+      if (title) sChanges.appendChild(el("div", "cgrouphead", title));
+      var at = { scope: v.scope, section: name, side: side, shut: ql ? filterClosed : closed };
+      if (layout === "list") {
+        var box = el("div", "clist");
+        items.forEach(function (c) { box.appendChild(changeEntry(c, at, false)); });
+        sChanges.appendChild(box);
+      } else {
+        sChanges.appendChild(folderList(folders(items), at));
+      }
     }
   }
-  var ql = "";
+
+  // A changed path as folder names and a file name: no empty parts, as Git never gives.
+  function parts(p) { return p.split("/").filter(Boolean); }
+  // The folders of a section's changes: each folder with its subfolders, its files and how
+  // many changed files it holds in all.
+  function folders(items) {
+    var top = { path: "", dirs: Object.create(null), files: [], count: 0 };
+    items.forEach(function (c) {
+      var names = parts(c.path), n = top;
+      for (var i = 0; i < names.length - 1; i++) {
+        var d = n.dirs[names[i]];
+        if (!d) d = n.dirs[names[i]] = { name: names[i], path: join(n.path, names[i]), dirs: Object.create(null), files: [], count: 0 };
+        d.count++;
+        n = d;
+      }
+      n.files.push(c);
+    });
+    return top;
+  }
+  function byName(a, b) { var x = a.toLowerCase(), y = b.toLowerCase(); return x < y ? -1 : x > y ? 1 : a < b ? -1 : a > b ? 1 : 0; }
+  // One folder's list: its subfolders first, then its files, each by name. A folder holding one
+  // folder and no file shows as one row with both names (src/pkg), as editors show them.
+  function folderList(n, at) {
+    var ul = el("ul", "ctree");
+    Object.keys(n.dirs).sort(byName).forEach(function (k) {
+      var d = n.dirs[k], label = d.name;
+      for (var only = Object.keys(d.dirs); !d.files.length && only.length === 1; only = Object.keys(d.dirs)) {
+        d = d.dirs[only[0]];
+        label += "/" + d.name;
+      }
+      ul.appendChild(folderRow(d, label, at));
+    });
+    n.files.sort(function (a, b) { return byName(base(a.path), base(b.path)); }).forEach(function (c) {
+      var li = el("li");
+      li.appendChild(changeEntry(c, at, true));
+      ul.appendChild(li);
+    });
+    return ul;
+  }
+  // A folder: a button that opens and closes it (Enter or Space from the keyboard), and its list.
+  function folderRow(d, label, at) {
+    var li = el("li", "cdir"), key = at.scope + "\n" + at.section + "\n" + d.path, kids = folderList(d, at);
+    var b = el("button", "cfolder");
+    b.type = "button";
+    b.title = d.path + "/";
+    b.setAttribute("aria-label", label + ", " + d.count + (d.count === 1 ? " changed file" : " changed files"));
+    b.appendChild(el("span", "caret", "▸"));
+    b.appendChild(el("span", "ico"));
+    b.appendChild(el("span", "cfname", label));
+    b.appendChild(el("span", "ccount", String(d.count)));
+    function show(open) {
+      b.setAttribute("aria-expanded", String(open));
+      kids.hidden = !open;
+    }
+    show(!at.shut[key]);
+    b.addEventListener("click", function () {
+      var open = b.getAttribute("aria-expanded") !== "true";
+      if (open) delete at.shut[key];
+      else at.shut[key] = true;
+      show(open);
+    });
+    li.appendChild(b);
+    li.appendChild(kids);
+    return li;
+  }
 
   function badgeClass(short) {
     var c = (short || "M")[0];
     return "cb-" + ("MADRCUT".indexOf(c) >= 0 ? c : "x");
   }
-  function changeEntry(c, side) {
-    var key = scope + "\n" + side + "\n" + c.path;
+  // A change's row: in the tree its file name, with where a renamed file came from; in the list
+  // its whole path. Either opens the change's diff in its scope and side.
+  function changeEntry(c, at, inTree) {
+    var key = at.scope + "\n" + at.side + "\n" + c.path;
     var b = el("button", "centry");
     b.type = "button";
+    b.setAttribute("data-path", c.path);
+    b.setAttribute("data-side", at.side);
     b.appendChild(el("span", "cbadge " + badgeClass(c.short), c.short || "M"));
-    var p = el("span", "cpath");
-    if (c.orig) {
-      p.appendChild(el("span", "cren", c.orig + " → "));
+    var p = el("span", "cpath"), names = parts(c.path), name = names[names.length - 1] || c.path;
+    if (inTree) {
+      p.appendChild(document.createTextNode(name));
+      if (c.orig) {
+        p.appendChild(document.createTextNode(" "));
+        p.appendChild(el("small", "cren", "from " + (parent(c.orig) === parent(c.path) ? base(c.orig) : c.orig)));
+      }
+    } else {
+      if (c.orig) p.appendChild(el("span", "cren", c.orig + " → "));
+      var dir = names.slice(0, -1).join("/");
+      if (dir) p.appendChild(el("span", "cdir", dir + "/"));
+      p.appendChild(document.createTextNode(name));
     }
-    var dir = parent(c.path);
-    if (dir) p.appendChild(el("span", "cdir", dir + "/"));
-    p.appendChild(document.createTextNode(base(c.path)));
     b.appendChild(p);
     b.title = (c.status || "") + ": " + c.path + (c.orig ? " (from " + c.orig + ")" : "");
+    if (key === curChange) { b.classList.add("cur"); b.setAttribute("aria-current", "true"); }
     b.addEventListener("click", function () {
-      Array.prototype.forEach.call(sChanges.querySelectorAll(".centry.cur"), function (e) { e.classList.remove("cur"); });
+      Array.prototype.forEach.call(sChanges.querySelectorAll(".centry.cur"), function (e) {
+        e.classList.remove("cur");
+        e.removeAttribute("aria-current");
+      });
       b.classList.add("cur");
+      b.setAttribute("aria-current", "true");
       curChange = key;
       if (narrow.matches) document.body.classList.remove("files");
-      openDiff(scope, c, side);
+      openDiff(at.scope, c, at.side);
     });
     return b;
   }

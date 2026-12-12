@@ -20,9 +20,25 @@ const API = {
   ["/desk-api/code-view/roots/" + ROOT + "/changes?scope=worktree"]: { scope: "worktree", branch: "feat", changes: [
     { path: "a.txt", status: "modified", short: "MM", staged: true, unstaged: true },
     { path: "b.txt", orig: "old.txt", status: "renamed", short: "R", staged: true },
+    { path: "docs/guide/intro.md", status: "untracked", short: "??", unstaged: true, untracked: true },
     { path: "new.txt", status: "untracked", short: "??", unstaged: true, untracked: true },
+    { path: "src/pkg/new/name.go", orig: "src/old/name.go", status: "renamed", short: "R", staged: true },
+    { path: "src/pkg/util.go", status: "modified", short: "M", unstaged: true },
   ] },
-  ["/desk-api/code-view/roots/" + ROOT + "/changes?scope=main"]: { scope: "main", base: "main", ahead: 1, changes: [{ path: "a.txt", status: "modified", short: "M" }] },
+  ["/desk-api/code-view/roots/" + ROOT + "/changes?scope=main"]: { scope: "main", base: "main", ahead: 1, changes: [
+    { path: "a.txt", status: "modified", short: "M" },
+    { path: "ui/web/src/api/client.ts", status: "added", short: "A" },
+    { path: "ui/web/src/pages/Pass.vue", status: "modified", short: "M" },
+  ] },
+  ["/desk-api/code-view/roots/" + ROOT + "/diff?scope=worktree&path=src%2Fpkg%2Fnew%2Fname.go&side=staged"]: { scope: "worktree", path: "src/pkg/new/name.go",
+    orig: "src/old/name.go", side: "staged", status: "renamed", left: { label: "HEAD" }, right: { label: "index (staged)" },
+    diff: { added: 1, removed: 1, hunks: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: [{ op: "-", old: 1, text: "package old" }, { op: "+", new: 1, text: "package new" }] }] } },
+  ["/desk-api/code-view/roots/" + ROOT + "/diff?scope=worktree&path=docs%2Fguide%2Fintro.md&side=unstaged"]: { scope: "worktree", path: "docs/guide/intro.md", side: "unstaged",
+    status: "untracked", state: "added", left: { label: "nothing", empty: true }, right: { label: "working tree" },
+    diff: { added: 1, removed: 0, hunks: [{ oldStart: 0, oldLines: 0, newStart: 1, newLines: 1, lines: [{ op: "+", new: 1, text: "# Intro" }] }] } },
+  ["/desk-api/code-view/roots/" + ROOT + "/diff?scope=main&path=ui%2Fweb%2Fsrc%2Fpages%2FPass.vue"]: { scope: "main", path: "ui/web/src/pages/Pass.vue", status: "modified",
+    left: { label: "main" }, right: { label: "this branch" },
+    diff: { added: 1, removed: 0, hunks: [{ oldStart: 1, oldLines: 0, newStart: 1, newLines: 1, lines: [{ op: "+", new: 1, text: "<template/>" }] }] } },
   ["/desk-api/code-view/roots/" + ROOT + "/diff?scope=worktree&path=a.txt&side=unstaged"]: { scope: "worktree", path: "a.txt", side: "unstaged", status: "modified", lang: "Plain text",
     left: { label: "index" }, right: { label: "working tree" },
     diff: { added: 1, removed: 1, hunks: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: [{ op: "-", old: 1, text: "one" }, { op: "+", new: 1, text: "ONE" }] }] } },
@@ -70,6 +86,9 @@ function page(win) {
   results.hidden = true;
   const cp = add(side, "div", "changesPane");
   cp.hidden = true;
+  const layout = add(add(cp, "div", null, { class: "ctools" }), "div", null, { class: "clayout", role: "group" });
+  add(layout, "button", "layoutTree", { type: "button", "aria-pressed": "true" });
+  add(layout, "button", "layoutList", { type: "button", "aria-pressed": "false" });
   add(cp, "div", "changes");
   const view = add(main, "section", "view");
   add(view, "div", "fileHead");
@@ -290,19 +309,81 @@ test("the Files and Changes tabs switch the side panel", async () => {
   assert.equal($(win, "filesPane").hidden, false);
 });
 
-test("Changes lists staged, unstaged and untracked groups, with renames", async () => {
+// A change's row by its path and the side its diff opens (staged, unstaged, or "" for main).
+const change = (win, p, side) => $(win, "changes").querySelector('.centry[data-path="' + p + '"][data-side="' + (side || "") + '"]');
+// A section's tree as folders ("name (count)", "closed" when closed) and file rows.
+function shape(ul) {
+  return ul.children.map((li) => {
+    const [b, kids] = li.children;
+    if (!b.classList.contains("cfolder")) return b.querySelector(".cpath").textContent;
+    const open = b.getAttribute("aria-expanded") === "true";
+    assert.equal(kids.hidden, !open, "a folder's list shows when it is open");
+    return [b.querySelector(".cfname").textContent + " (" + b.querySelector(".ccount").textContent + ")" + (open ? "" : " closed"), shape(kids)];
+  });
+}
+// Each section of the Changes pane: its heading and its tree.
+const sections = (win) => {
+  const out = [], kids = $(win, "changes").children;
+  kids.forEach((e, i) => { if (e.classList.contains("cgrouphead") && kids[i + 1] && kids[i + 1].classList.contains("ctree")) out.push([e.textContent, shape(kids[i + 1])]); });
+  return out;
+};
+const typeFilter = async (win, text) => {
+  $(win, "search").value = text;
+  $(win, "search").dispatchEvent(makeEvent("input"));
+  await new Promise((r) => setTimeout(r, 170)); // past the input debounce
+};
+
+test("Changes shows each of the staged, unstaged and untracked groups in folders", async () => {
   const win = standalone();
   await tick();
   $(win, "tabChanges").click();
   await tick(5);
+  assert.equal($(win, "layoutTree").getAttribute("aria-pressed"), "true", "the tree to start with");
+  assert.equal($(win, "layoutList").getAttribute("aria-pressed"), "false");
+  // Folders first, then files, each by name; a folder holding one folder and no file is one row.
+  assert.deepEqual(sections(win), [
+    ["Staged", [["src/pkg/new (1)", ["name.go from src/old/name.go"]], "a.txt", "b.txt from old.txt"]],
+    ["Unstaged", [["src/pkg (1)", ["util.go"]], "a.txt"]],
+    ["Untracked", [["docs/guide (1)", ["intro.md"]], "new.txt"]],
+  ]);
+  const folder = $(win, "changes").querySelector(".cfolder");
+  assert.equal(folder.localName, "button", "a folder is a button: Enter and Space open and close it");
+  assert.equal(folder.type, "button");
+  assert.equal(folder.getAttribute("aria-label"), "src/pkg/new, 1 changed file");
+  assert.equal(folder.title, "src/pkg/new/");
+});
+
+test("List shows each change's whole path, as before, and the choice is kept in this browser", async () => {
+  const win = standalone();
+  await tick();
+  $(win, "tabChanges").click();
+  await tick(5);
+  $(win, "layoutList").click();
+  await tick();
+  assert.equal($(win, "layoutList").getAttribute("aria-pressed"), "true");
+  assert.equal($(win, "layoutTree").getAttribute("aria-pressed"), "false");
+  assert.equal(win.store.get("desk.codeChangesLayout"), "list");
   const box = $(win, "changes");
-  const heads = box.querySelectorAll(".cgrouphead").map((h) => h.textContent);
-  assert.deepEqual(heads, ["Staged", "Unstaged", "Untracked"]);
-  const entries = box.querySelectorAll(".centry");
-  // a.txt (staged + unstaged), b.txt (staged rename), new.txt (untracked)
-  assert.equal(entries.length, 4);
-  assert.ok(entries.some((e) => e.textContent.includes("old.txt → b.txt")), "a rename shows both names");
-  assert.ok(box.textContent.includes("new.txt"));
+  assert.deepEqual(box.querySelectorAll(".cgrouphead").map((h) => h.textContent), ["Staged", "Unstaged", "Untracked"]);
+  assert.equal(box.querySelectorAll(".cfolder").length, 0, "no folders");
+  // In the server's order, a.txt both staged and unstaged.
+  assert.deepEqual(box.querySelectorAll(".centry").map((e) => e.getAttribute("data-side") + " " + e.querySelector(".cpath").textContent), [
+    "staged a.txt", "staged old.txt → b.txt", "staged src/old/name.go → src/pkg/new/name.go",
+    "unstaged a.txt", "unstaged src/pkg/util.go", "unstaged docs/guide/intro.md", "unstaged new.txt",
+  ]);
+  assert.equal(change(win, "src/pkg/util.go", "unstaged").querySelector(".cdir").textContent, "src/pkg/");
+
+  // A page opened later starts with List.
+  const again = run(new Window({ origin: ORIGIN }), "", { "desk.codeChangesLayout": "list" });
+  await tick();
+  $(again, "tabChanges").click();
+  await tick(5);
+  assert.equal($(again, "layoutList").getAttribute("aria-pressed"), "true");
+  assert.equal($(again, "changes").querySelectorAll(".cfolder").length, 0);
+  $(again, "layoutTree").click();
+  await tick();
+  assert.equal(again.store.get("desk.codeChangesLayout"), "tree");
+  assert.ok($(again, "changes").querySelectorAll(".cfolder").length > 0);
 });
 
 test("clicking a changed file shows its diff hunks, with line numbers", async () => {
@@ -310,8 +391,7 @@ test("clicking a changed file shows its diff hunks, with line numbers", async ()
   await tick();
   $(win, "tabChanges").click();
   await tick(5);
-  const entries = $(win, "changes").querySelectorAll(".centry");
-  entries[2].click(); // the unstaged a.txt
+  change(win, "a.txt", "unstaged").click();
   await tick(5);
   assert.ok(win.document.body.className.includes("diffing"), "the main pane shows the diff");
   const diff = $(win, "diff");
@@ -330,8 +410,7 @@ test("a pure rename says no content change and shows no hunks", async () => {
   await tick();
   $(win, "tabChanges").click();
   await tick(5);
-  const entries = $(win, "changes").querySelectorAll(".centry");
-  entries[1].click(); // b.txt, the staged rename with no edit
+  change(win, "b.txt", "staged").click(); // the staged rename with no edit
   await tick(5);
   const diff = $(win, "diff");
   assert.ok(diff.textContent.includes("Renamed"), "it is labeled a rename");
@@ -375,4 +454,91 @@ test("the main scope shows commits ahead, and re-entering Changes refetches", as
   await tick(5);
   const after = win.fetched.filter((u) => u.indexOf("/changes?scope=") >= 0).length;
   assert.ok(after > before, "Changes refetched on re-entry");
+});
+
+test("nested files and renames open their own diff, side and scope, from the tree and the list", async () => {
+  const win = standalone();
+  await tick();
+  $(win, "tabChanges").click();
+  await tick(5);
+  const diffURL = () => win.fetched.filter((u) => u.indexOf("/diff?") >= 0).pop();
+  change(win, "src/pkg/new/name.go", "staged").click();
+  await tick(5);
+  assert.equal(diffURL(), "/desk-api/code-view/roots/" + ROOT + "/diff?scope=worktree&path=src%2Fpkg%2Fnew%2Fname.go&side=staged");
+  assert.ok($(win, "diff").textContent.includes("src/old/name.go → src/pkg/new/name.go"), "the rename's two names");
+  assert.ok($(win, "diff").textContent.includes("package new"), "an edited rename shows its hunks");
+  change(win, "docs/guide/intro.md", "unstaged").click();
+  await tick(5);
+  assert.equal(diffURL(), "/desk-api/code-view/roots/" + ROOT + "/diff?scope=worktree&path=docs%2Fguide%2Fintro.md&side=unstaged", "untracked opens the working tree side");
+
+  // The open change stays marked when the layout changes.
+  $(win, "layoutList").click();
+  await tick();
+  assert.equal(change(win, "docs/guide/intro.md", "unstaged").getAttribute("aria-current"), "true");
+  assert.equal($(win, "changes").querySelectorAll(".centry.cur").length, 1);
+  change(win, "src/pkg/new/name.go", "staged").click();
+  await tick(5);
+  assert.equal(diffURL(), "/desk-api/code-view/roots/" + ROOT + "/diff?scope=worktree&path=src%2Fpkg%2Fnew%2Fname.go&side=staged");
+  $(win, "layoutTree").click();
+  await tick();
+  assert.equal(change(win, "src/pkg/new/name.go", "staged").getAttribute("aria-current"), "true");
+
+  // Compared with main: one tree of the branch's changes, and its own scope.
+  $(win, "scopeMain").click();
+  await tick(5);
+  assert.deepEqual(shape($(win, "changes").querySelector(".ctree")),
+    [["ui/web/src (2)", [["api (1)", ["client.ts"]], ["pages (1)", ["Pass.vue"]]]], "a.txt"]);
+  change(win, "ui/web/src/pages/Pass.vue", "").click();
+  await tick(5);
+  assert.equal(diffURL(), "/desk-api/code-view/roots/" + ROOT + "/diff?scope=main&path=ui%2Fweb%2Fsrc%2Fpages%2FPass.vue");
+  assert.ok($(win, "diff").textContent.includes("main → this branch"));
+});
+
+test("a filter shows the matching files in open folders, and clearing it brings the folders back as they were", async () => {
+  const win = standalone();
+  await tick();
+  $(win, "tabChanges").click();
+  await tick(5);
+  const folder = (label) => $(win, "changes").querySelectorAll(".cfolder").find((b) => b.querySelector(".cfname").textContent === label);
+  folder("src/pkg").click(); // closed by hand
+  folder("docs/guide").click();
+  assert.deepEqual(sections(win)[1], ["Unstaged", [["src/pkg (1) closed", ["util.go"]], "a.txt"]]);
+  assert.equal(change(win, "src/pkg/util.go", "unstaged").getClientRects().length, 0, "hidden in its closed folder");
+
+  // Matching the path, the closed folder is open for the filter; folder names match too.
+  await typeFilter(win, "util");
+  assert.deepEqual(sections(win), [["Unstaged", [["src/pkg (1)", ["util.go"]]]]]);
+  assert.equal(change(win, "src/pkg/util.go", "unstaged").getClientRects().length, 1);
+  await typeFilter(win, "src/");
+  assert.deepEqual(sections(win), [
+    ["Staged", [["src/pkg/new (1)", ["name.go from src/old/name.go"]]]],
+    ["Unstaged", [["src/pkg (1)", ["util.go"]]]],
+  ]);
+  // A rename matches by the name it had, too.
+  await typeFilter(win, "old.txt");
+  assert.deepEqual(sections(win), [["Staged", ["b.txt from old.txt"]]]);
+  // Enter opens the first match.
+  await typeFilter(win, "intro");
+  $(win, "search").dispatchEvent(makeEvent("keydown", { key: "Enter" }));
+  await tick(5);
+  assert.ok(win.fetched.pop().includes("path=docs%2Fguide%2Fintro.md"));
+  // A folder closed while filtering is closed for that filter only.
+  folder("docs/guide").click();
+  assert.deepEqual(sections(win), [["Untracked", [["docs/guide (1) closed", ["intro.md"]]]]]);
+
+  $(win, "searchClear").click();
+  assert.deepEqual(sections(win), [
+    ["Staged", [["src/pkg/new (1)", ["name.go from src/old/name.go"]], "a.txt", "b.txt from old.txt"]],
+    ["Unstaged", [["src/pkg (1) closed", ["util.go"]], "a.txt"]],
+    ["Untracked", [["docs/guide (1) closed", ["intro.md"]], "new.txt"]],
+  ]);
+  // The folders stay as they were when the list is read again, and in List the filter applies too.
+  $(win, "tabFiles").click();
+  await tick(5);
+  $(win, "tabChanges").click();
+  await tick(5);
+  assert.equal(sections(win)[1][1][0][0], "src/pkg (1) closed");
+  $(win, "layoutList").click();
+  await typeFilter(win, "util");
+  assert.deepEqual($(win, "changes").querySelectorAll(".centry").map((e) => e.getAttribute("data-path")), ["src/pkg/util.go"]);
 });

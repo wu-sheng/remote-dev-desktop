@@ -84,10 +84,12 @@ header{position:relative;z-index:2;flex:none;display:flex;align-items:center;gap
 .btn[aria-expanded="true"]{border-color:#3a4252;background:#1a1f2a}
 .btn.dropdown[aria-expanded="true"] .chev{transform:rotate(180deg);color:var(--text)}
 iframe{flex:1;width:100%;border:0;display:block;background:var(--bg)}
-/* the code panel: the code view over the dashboard, which stays loaded underneath */
+/* the code panel: the code view over the dashboard, which stays loaded underneath. On desktops it
+   takes 95% of the width (a strip of the shaded dashboard stays, to close it), up to 2600 px on
+   ultrawide screens; at 900 px and below, all of it. */
 #stage{position:relative;flex:1;min-height:0;display:flex}
 .shade{position:absolute;inset:0;z-index:1;background:rgba(5,7,10,.5)}
-.viewer{position:absolute;z-index:1;top:0;right:0;bottom:0;width:min(100%,max(720px,64%));display:flex;flex-direction:column;padding-bottom:env(safe-area-inset-bottom);background:var(--bg);border-left:1px solid #262c37;box-shadow:-24px 0 60px rgba(0,0,0,.45)}
+.viewer{position:absolute;z-index:1;top:0;right:0;bottom:0;width:min(100%,max(720px,95%),2600px);display:flex;flex-direction:column;padding-bottom:env(safe-area-inset-bottom);background:var(--bg);border-left:1px solid #262c37;box-shadow:-24px 0 60px rgba(0,0,0,.45)}
 .viewer[hidden],.shade[hidden]{display:none}
 .vbar{flex:none;display:flex;align-items:center;gap:8px;height:40px;padding:0 max(10px,env(safe-area-inset-right)) 0 14px;border-bottom:1px solid var(--line);background:var(--panel)}
 .vbar b{flex:1;min-width:0;font-size:12.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

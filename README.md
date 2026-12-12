@@ -242,11 +242,19 @@ and served from it; the page puts the text in the document as text and colors th
 a name is typed in the search box, the file names that match it, ranked, across the whole tree
 (for a plain directory too). **Changes** has two scopes: **Working tree** lists the staged,
 unstaged and untracked changes, with renames and deletions; **Compared with main** lists the
-files this branch changed since it left `main` (or `origin/main`). The search box filters the
-changed files in place. Clicking a change shows its read-only diff beside the tree: the staged
+files this branch changed since it left `main` (or `origin/main`). Both scopes show the changed
+files in their folders (**Tree**, the default) or as one list of paths (**List**); the browser
+keeps the choice. In Tree each Staged, Unstaged and Untracked section has its own folders,
+folders before files, and a folder holding only one folder is one row (`src/pkg`); a folder
+button opens and closes it, and folders stay as left while the page is open. A renamed file sits
+under its new path with the name it came from. The search box filters the changed files in place,
+by their path or the path they were renamed from: in Tree every folder with a match opens, and
+clearing the filter brings the folders back as they were. Clicking a change shows its read-only
+diff beside the tree: the staged
 or the working-tree edit, or the committed change against main, as git's own hunks; a pure
 rename says so, an edited rename shows its hunks. From a diff the file's current contents are one
-click away. The tabs, search and scopes live in the files panel, which is a drawer on phones.
+click away. The tabs, search and scopes live in the files panel, which widens with the window
+(a quarter of it, 280 to 440 px) and is a drawer on phones.
 
 ### On the desktop
 
@@ -310,8 +318,8 @@ code in a panel over the dashboard. The dashboard stays loaded under
 it, with its live session; the panel is the code view page in a same-origin iframe. The links
 keep their real addresses: right-click to copy one, and a click with a modifier key or the
 middle button opens a new tab or window as before; the panel's **New tab** button has the
-address of the file and line shown. The panel takes the width of narrow screens and most of
-wide ones. **Close**, Escape (in the panel too), the shaded dashboard beside it, or the
+address of the file and line shown. The panel takes the whole width at 900 px and below, and
+95% of it above, up to 2600 px on ultrawide screens, leaving a strip of the shaded dashboard. **Close**, Escape (in the panel too), the shaded dashboard beside it, or the
 browser's Back closes it; closing removes the iframe. Opening adds one history entry, and the
 code view in the panel moves between files in it, so Back closes the panel rather than walking
 through files. Focus moves to the panel and back to the link that opened it. In the panel, the
