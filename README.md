@@ -5,7 +5,8 @@ A small web desktop for an AI agent workstation: a remote VM that runs coding ag
 (aoe). It puts a sign-in page in front of the aoe web dashboard, wraps the dashboard in a
 desktop frame, and gives that frame a top bar fed by a platform server. The platform's
 features are usage (the token, credit and plan-limit usage of every agent account aoe has
-registered on the machine, in one call) and a read-only code view of the agents' worktrees.
+registered on the machine, in one call), a read-only code view of the agents' worktrees, and
+System, the machine's CPU, memory, disks and network as live charts.
 
 ```
 browser ──https──▶ HAProxy ─┬─ /login                    sign-in page (static, served by HAProxy)
@@ -30,7 +31,8 @@ browser ──https──▶ HAProxy ─┬─ /login                    sign-in
   numbers, and 5-hour session limits are in the panel. The top bar's File Workspaces menu lists
   the code of the sessions active in the last hour, and code links in the dashboard's
   conversations open there too; code opens in a panel over the dashboard (see
-  [On the desktop](#on-the-desktop)).
+  [On the desktop](#on-the-desktop)). The System button opens charts of the machine's health
+  and its top processes (see [System](#system)).
 - **desktop-server** is the platform: one Go binary on loopback, standard library only. Each
   feature is a module that registers its own handlers; API calls live under `/desk-api/`.
 
@@ -43,7 +45,10 @@ internal/desktop/       module: serves the /desktop page
 internal/usage/         module: agent account discovery, log readers, quota CLIs, /desk-api/usage
 internal/codeview/      module: the code view (/code-view/{id}, /desk-api/code-view/), its root
                         registry, syntax highlighting, and the code_view_link MCP server
-web/                    desktop.html (with desktop-workspaces.js inline), code-view.{html,js,css} and
+internal/system/        module: the machine's CPU, memory, disks, network and top processes from
+                        /proc, /sys and statfs (/desk-api/system)
+web/                    desktop.html (with desktop-workspaces.js and desktop-system.js inline),
+                        code-view.{html,js,css} and
                         login.html, embedded in the binary; login.html is rendered for HAProxy at
                         install; testdata/ has the page scripts' tests (Node) and their fixtures
 haproxy/                build-configs.py: adds the desktop, code view and platform rules to the live
@@ -57,9 +62,11 @@ All calls need a signed-in session (HAProxy returns 401 otherwise).
 
 | Call | What it does |
 | --- | --- |
-| `GET /desk-api/healthz` | `{"ok":true,"modules":["codeview","desktop","usage"]}` |
+| `GET /desk-api/healthz` | `{"ok":true,"modules":["codeview","desktop","system","usage"]}` |
 | `GET /desk-api/usage` | the latest usage report for every account (below) |
 | `POST /desk-api/usage/refresh` | asks for fresh plan limits now, except those fetched under a minute ago; `202 {"refreshing":["claude", …]}` |
+| `GET /desk-api/system?run=<run>&since=<seq>` | the machine's newest gauges and the samples after `since` of `run`, all of the last 15 minutes without them (see [System](#system)) |
+| `GET /desk-api/system/processes?sort=cpu\|memory&limit=<1–30>` | the top processes by CPU (the default) or resident memory, 10 by default: `{"sort", "at", "interval_seconds", "total", "processes": [{"pid", "name", "user", "state", "threads", "cpu", "memory"}]}` |
 | `GET /code-view/{id}` | the code view page for a root (`?file=<path>&line=<n>` opens a file at a line) |
 | `GET /desk-api/code-view/sessions/{session}` | the checkouts an aoe session works in, the main one first (see [Where roots come from](#code-view)): `{"session", "title", "roots": [{"id", "name", "path", "branch", "detached", "git", "primary", "href"}], "note"}` |
 | `GET /desk-api/code-view/sessions` | every untrashed aoe session as `[{"id", "title"}]`, by title; the desktop no longer reads it (File Workspaces reads aoe's own list), it stays for pages opened before |
@@ -258,7 +265,8 @@ click away. The tabs, search and scopes live in the files panel, which widens wi
 
 ### On the desktop
 
-The toolbar has **Usage** and **File Workspaces**. On phones, **Menu** opens these controls.
+The toolbar has **Usage**, **File Workspaces** and **System** (see [System](#system)). On
+phones, **Menu** opens these controls.
 Usage shows green, yellow and red account counts in one button. Code is reached through File
 Workspaces, a dropdown, and through code links in the dashboard's conversations.
 
@@ -353,6 +361,107 @@ repository, or a terminal session's checkout), and otherwise to use it for links
 Use the repository's [registration script](#agent-registration-and-vm-startup) to register
 and verify the tool. To remove its AoE registration, run `aoe mcp remove desktop-code-view`.
 
+## System
+
+**System**, beside File Workspaces in the top bar (in **Menu** on phones), opens a panel of
+this machine's health under the top bar: charts of CPU, memory, disk I/O, network and disk
+space over the last minutes, each filesystem's free space, and the top processes on demand.
+desktop-server reads it all itself, from Linux's `/proc` and `/sys` and `statfs`, with the
+user's own rights; nothing is installed or run for it.
+
+**What each chart shows.**
+
+| Chart | Lines | Source |
+| --- | --- | --- |
+| CPU | Used (user, nice, system, irq, softirq), I/O wait and Steal, in % of all CPUs; the CPU count and the 1, 5 and 15 minute load | the `cpu` line of `/proc/stat`, `/proc/loadavg` |
+| Memory | Used (total minus available), and Swap used when there is swap; "available of total" | `MemTotal` and `MemAvailable` of `/proc/meminfo` (before Linux 3.14: free + buffers + cache) |
+| Disk I/O | Read and Write in bytes per second, summed over the physical disks | `/proc/diskstats`, sectors of 512 bytes |
+| Network | Receive and Transmit in bytes per second, summed over the physical interfaces | `/proc/net/dev` |
+| Disk space | Used % per disk filesystem (up to six lines), and below it each one's free and total size with a bar | `/proc/self/mountinfo` and `statfs` |
+
+Sizes and rates are in binary units (KiB, MiB, GiB), as `free -h` and `df -h` show them. A
+rate's scale is a round number above the chart's peak, at least 1 KiB/s. Disk space follows
+df: *Free* is what an unprivileged user can still write, and *Used %* is used over used plus
+free, so the blocks reserved for root count in neither.
+
+**Counting each byte once.** A read from an LVM volume on a partition of a disk shows in
+`/proc/diskstats` three times, and a container's traffic crosses its veth, a bridge and the
+real interface. So the totals sum only:
+
+- **Disks:** the whole disks of `/sys/block` that are not virtual (`/sys/block/<name>` does not
+  lead under `/sys/devices/virtual/`). Partitions are not in `/sys/block`; device-mapper (LVM,
+  dm-crypt), software RAID, loop (snaps), zram, ram and nbd devices are virtual, and their I/O
+  is counted on the disk below them. An NVMe multipath head counts, as the kernel hides its
+  paths. On this VM: `sda`, without `sda1`, `sda13`, `sda15` or the snaps' `loop0`–`loop7`.
+- **Interfaces:** the interfaces backed by a device (`/sys/class/net/<name>/device`): a NIC or
+  a VM's virtio or ENA interface. Loopback, bridges (`docker0`, `br-…`), veth pairs, tunnels,
+  VLANs and bonds have none; their traffic is local or crosses a physical interface too. Where
+  no interface has a device (inside a container), every interface but loopback and bridges
+  counts. On this VM: `ens4`, without `lo`, `docker0`, the `br-…` bridges and the `veth…` pairs.
+- **Filesystems:** disk filesystems mounted from a `/dev` device (ext2–4, XFS, Btrfs, F2FS, VFAT,
+  exFAT, NTFS and the like, and ZFS datasets), once per filesystem at its shortest mount point
+  (bind mounts and Btrfs subvolumes share their space). tmpfs, overlay, squashfs (snaps, always
+  full), network and FUSE filesystems are left out. At most 24 are listed.
+
+The panel says which disks and interfaces it sums. The call reports them too
+(`counted.disks`, `counted.interfaces`).
+
+**Rates and counter resets.** A rate is a counter's change between two samples divided by the
+time between them, measured on the monotonic clock, so a change of the wall clock does not
+skew it. A device is summed only when it is in both samples and its counters did not go down;
+a disk re-created, an interface brought down and up, or a counter that wrapped is left out of
+that one interval and counts again from the next. With no device left to sum, or CPU counters
+that went down (CPUs taken offline), the sample has no value there, and the chart breaks its
+line rather than draw a spike. A source that cannot be read at all is reported by name
+(`errors.cpu`, `errors.memory`, `errors.disk`, `errors.net`, `errors.filesystems`) and the card
+says "Unavailable" with the reason; the others still show.
+
+**Sampling only while someone watches.** desktop-server takes a sample only when a client asks
+and the newest sample is at least 4 seconds old, so there is no background sampling at all.
+The panel asks once when it opens and gets the current gauges at once (memory, disk space,
+load); it asks again a second later for the first rates, then every 5 seconds. Closing the
+panel, or a hidden page (another tab, a locked phone), stops its timer; shown again, it asks at
+once. Any number of open panels share the server's one series: a client sends the run and the
+last sample number it has (`?run=…&since=…`) and gets only the newer ones; a different run
+(the server restarted) gets everything and the panel starts its charts over. Samples more than
+15 seconds apart start a new run of the line, so a pause shows as a gap instead of a rate
+averaged over it. The server keeps 15 minutes of samples (at most 227), and the charts span 2,
+5, 10 or 15 minutes, whichever first holds what the panel has. After failed calls the panel
+waits 5, then 15, then 30 seconds, keeps the last numbers on show and says it is not answering.
+
+Each sample is `{"seq", "t", "start", "cpu": {"used", "iowait", "steal"}, "memory": {"total",
+"available", "used", "swap_total", "swap_used"}, "disk": {"read", "write"}, "net": {"receive",
+"transmit"}, "fs": {"<mount>": <used %>}}`, with `t` in Unix milliseconds, rates in bytes per
+second and `null` for a value it does not have; `start` marks a sample that starts a run (no
+rates). The report around them is `{"run", "every_seconds", "window_seconds", "now", "host":
+{"cpus", "load", "uptime_seconds"}, "counted": {"disks", "interfaces"}, "filesystems": [{"mount",
+"type", "source", "size", "used", "free"}], "samples": […], "errors": {…}}`.
+
+**Top processes** is a disclosure at the end of the panel, closed until opened, and read only
+while open: by CPU or by memory, the top 10, each with its short name, owner, pid, thread count,
+CPU share and resident memory. It comes from `/proc/<pid>/stat` and the owner of `/proc/<pid>`
+only; command lines, environments and every other per-process file are never read, so the list
+holds nothing an argument or a variable could leak, and it needs no root (a process hidden by
+`hidepid` is simply not listed). CPU is the share of one CPU over the interval, as `top` shows
+it, so 200% is two CPUs: the time since the last list, when one was taken in the last 30
+seconds, otherwise a reading one second apart (the first list takes that second). Lists asked
+for within 2 seconds of each other share a reading, and concurrent requests wait for one
+reading instead of each scanning `/proc`. The list refreshes with each sample while it is open.
+
+**Layout.** The panel is centered under the top bar, as wide as the window allows up to
+1400 px, and scrolls inside itself, never sideways. Its cards are three to a row from 1400 px
+(a MacBook's default screen), two from 760 px, and one column below that, an iPhone held
+upright included; on phones the top bar's Menu opens it, and the buttons grow to touch size.
+Each chart has its scale (top and middle lines), its time axis, and a legend that gives every
+line's latest value as text. The second and third lines of a chart are dashed and dotted, and
+the legend draws each line as it is drawn, so no line is told apart by color alone. Each chart
+is an image for screen readers with a summary as its name ("CPU over the last 5 min: Used 12%
+now, peak 31%; …"), the panel's status ("Live · every 5 s", "Paused", "Not answering") is a
+live region, the process table has a caption and column headers, and the sort buttons say which
+is pressed. Opened from the keyboard or on a phone, the panel takes the focus; Escape, Close or
+a click outside closes it and gives the focus back to its button. Before the first answer it
+says it is reading the machine; with no answer it offers Retry.
+
 ## Where the numbers come from
 
 Accounts are each installed agent's default login plus every aoe tool with its own config
@@ -379,8 +488,8 @@ are never decoded, kept or sent.
 Needs Go (see `go.mod`); no other dependencies. The AoE history tests need `python3` (they are
 skipped without it, except in CI). With Node.js installed (18 or later), `make`
 also runs the page scripts' tests in `web/testdata/` (the last-hour filter, the grouping, the
-File Workspaces menu, the code panel, the code view's Changes in Tree and List, and what the
-pages do across windows) on fixtures and a
+File Workspaces menu, the code panel, the code view's Changes in Tree and List, the System
+panel's charts, polling and states, and what the pages do across windows) on fixtures and a
 small fake DOM, with nothing fetched; without Node they are skipped, except in CI.
 
 ```sh
@@ -494,9 +603,17 @@ session; it still proxies to the real aoe and desktop-server.
   hooks and clean/smudge filters never run, no helper it configures is executed, no network is
   reached, and the index is not written. A diff shows only paths inside the root; blob and diff
   sizes, the change-list length and a timeout bound every call.
+- System is read-only (GET only) and runs nothing: it reads `/proc` and `/sys` and calls
+  `statfs` with the user's own rights, behind the same sign-in as everything else. Of other
+  processes it reads only `/proc/<pid>/stat` (short name, state, CPU time, threads, resident
+  memory) and the owner of `/proc/<pid>`, never `cmdline`, `environ` or any other file, so no
+  argument, token or variable a process holds reaches the browser. It samples only while asked,
+  keeps at most 227 samples, and lists at most 30 processes out of at most 32,768 read; the
+  panel shows mount points, device names and process names as text. Its numbers say how busy
+  the machine is, which is why it sits behind the sign-in like the rest of the desktop.
 - desktop-server trusts whoever reaches its loopback port, as before: on a machine shared with
   other users, they could read code view roots by id (ids are 80 random bits) or by aoe session
-  id.
+  id, and this machine's System numbers.
 
 ## License
 
