@@ -1,0 +1,65 @@
+#!/bin/sh
+# Certbot deploy hook: install the renewed aoe-demos certificate for HAProxy.
+#
+# Install root-owned and executable as /etc/letsencrypt/renewal-hooks/deploy/52-aoe-haproxy-demos
+# (see demo-renewal.md). Certbot runs it as root after every renewal; it acts only on the
+# aoe-demos lineage. It stages fullchain.pem + privkey.pem beside the live file, checks that
+# the certificate covers CHECK_HOST, renames it over demos.pem (mode 600), checks HAProxy's
+# config and reloads HAProxy gracefully. If the check fails, the previous file is put back.
+set -eu
+umask 077
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+
+LINEAGE=/etc/letsencrypt/live/aoe-demos
+DEST_DIR=/etc/haproxy/aoe
+HAPROXY_CFG=/etc/haproxy/haproxy.cfg
+CHECK_HOST=test.demo.remotedev.ws
+OWNER=0:0
+OPENSSL=/usr/bin/openssl
+HAPROXY=/usr/sbin/haproxy
+SYSTEMCTL=/usr/bin/systemctl
+
+[ "${RENEWED_LINEAGE:-}" = "$LINEAGE" ] || exit 0
+
+me=52-aoe-haproxy-demos
+dest=$DEST_DIR/demos.pem
+staged=
+backup=
+trap 'rm -f ${staged:+"$staged"} ${backup:+"$backup"}' EXIT
+trap 'exit 1' HUP INT TERM
+
+staged=$(mktemp "$DEST_DIR/.demos.pem.XXXXXX")
+cat "$LINEAGE/fullchain.pem" "$LINEAGE/privkey.pem" > "$staged"
+chown "$OWNER" "$staged"
+chmod 600 "$staged"
+
+match=$("$OPENSSL" x509 -in "$staged" -noout -checkhost "$CHECK_HOST") || match=
+if [ "$match" != "Hostname $CHECK_HOST does match certificate" ]; then
+    echo "$me: the renewed certificate does not cover $CHECK_HOST; $dest is unchanged" >&2
+    exit 1
+fi
+
+if [ -e "$dest" ]; then
+    backup=$(mktemp "$DEST_DIR/.demos.pem.prev.XXXXXX")
+    cp -p "$dest" "$backup"
+fi
+mv -f "$staged" "$dest"
+staged=
+
+if ! "$HAPROXY" -c -q -f "$HAPROXY_CFG"; then
+    if [ -n "$backup" ]; then
+        mv -f "$backup" "$dest"
+        backup=
+    else
+        rm -f "$dest"
+    fi
+    echo "$me: HAProxy rejected its config with the new certificate; restored the previous $dest" >&2
+    exit 1
+fi
+
+if ! "$SYSTEMCTL" reload haproxy.service; then
+    echo "$me: installed $dest, but reloading HAProxy failed" >&2
+    exit 1
+fi
+echo "$me: installed $dest and reloaded HAProxy"
