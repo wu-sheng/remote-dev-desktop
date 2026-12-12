@@ -36,7 +36,7 @@ in a sandbox relies on AoE's native MCP routing. See
 
 ### 1. Create the Slack app
 
-**For a personal DM**, use [Slack Apps](https://api.slack.com/apps) → **Create New App → From a manifest** and paste the [DM manifest](https://raw.githubusercontent.com/wu-sheng/aoe-plugin-channels/v0.6.0/slack-dm-manifest.yaml).
+**For a personal DM**, use [Slack Apps](https://api.slack.com/apps) → **Create New App → From a manifest** and paste the [DM manifest](https://raw.githubusercontent.com/wu-sheng/aoe-plugin-channels/v0.7.0/slack-dm-manifest.yaml).
 It enables replies in **App Home → Messages Tab** and subscribes to `message.im`. Install the
 app and generate both tokens as in steps 2 and 3 below. Skip the channel invitation. Set
 `channel_id` to the DM conversation ID, the `D…` part following `/archives/` in a copied
@@ -47,7 +47,7 @@ Slack message link. Limit `allowed_user_ids` to your member ID.
 1. **[Create AoE Channels in Slack][create-app]**. Choose the workspace and review the prefilled
    permissions. To enter the manifest manually, open [Your Apps](https://api.slack.com/apps),
    choose **Create New App → From a manifest** and paste
-   [slack-app-manifest.yaml](https://raw.githubusercontent.com/wu-sheng/aoe-plugin-channels/v0.6.0/slack-app-manifest.yaml).
+   [slack-app-manifest.yaml](https://raw.githubusercontent.com/wu-sheng/aoe-plugin-channels/v0.7.0/slack-app-manifest.yaml).
 2. Install the app to the workspace. Copy the **Bot User OAuth Token** (`xoxb-…`).
 3. Under **Basic Information → App-Level Tokens**, generate a token with the
    `connections:write` scope. Copy this app token (`xapp-…`).
@@ -118,6 +118,8 @@ dashboard_activity_window_seconds = 1800
 slack_activity_window_seconds = 300
 blocking_question_timeout_seconds = 1800
 dashboard_url = "https://desktop.example.org"
+native_replies = false  # optional, personal DM only
+native_replies_port = 8080
 question_ttl_minutes = 1440
 max_active_questions = 200
 ```
@@ -133,6 +135,8 @@ max_active_questions = 200
 | `slack_activity_window_seconds` | In Auto, prefer Slack for five minutes after activity in the selected channel, until newer dashboard input. |
 | `blocking_question_timeout_seconds` | Remind once after 30 minutes if an active dashboard user left a blocking question unanswered. |
 | `dashboard_url` | HTTPS origin for links back to a native question or approval. |
+| `native_replies` | With plugin 0.7.0 or later, allow one trusted DM user to answer native questions and authorize individual actions. Off by default. |
+| `native_replies_port` | Port of the trusted local AoE HTTP server. The default is 8080. |
 | `question_ttl_minutes` | How long a question stays linked to its session. The default is 24 hours, the maximum 30 days. |
 | `max_active_questions` | How many links the worker keeps. The oldest go first. |
 
@@ -221,9 +225,21 @@ the ordinary dashboard wait provides a fallback.
   cannot proceed. A dashboard message submitted in that same session after the question
   counts as an answer, even if the subject changes. The plugin checks event metadata in
   AoE 1.28's local `acp_events.db`. Each session can have one pending MCP question.
-- **Native choices and approvals** use their own request IDs. Resolve them on the website.
-  Slack gets a reminder with the session name and a link when configured. The plugin leaves
-  the request text and options in AoE. Replying to a reminder in Slack cannot approve it.
+- **Native choices and approvals** use their own request IDs. By default Slack gets a reminder
+  with the session name and a link when configured. Shared channels always use this mode.
+
+### Answer native requests in a personal DM
+
+Use AoE Channels 0.7.0 or later with adaptive delivery, one bot DM and exactly one allowed
+member. For an existing app, enable **Interactivity & Shortcuts → Interactivity** in
+[Slack Apps](https://api.slack.com/apps) and save. Socket Mode carries the button clicks.
+Set `native_replies = true` in AoE’s plugin settings. Only enable this if Slack may receive
+the question text, options and tool details for your sessions.
+
+The same Auto and Leaving rules apply. On a new card, check what the agent is requesting,
+then use a button or follow the typed instructions in that card’s thread. An answer on the
+website closes the same request. Permanent permission changes, older reminders and requests
+marked dashboard-only still require the website. See the [plugin guide](https://github.com/wu-sheng/aoe-plugin-channels#native-questions-and-approvals).
 
 ### Try a question
 

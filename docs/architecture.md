@@ -268,6 +268,13 @@ AoE’s local SQLite database. It uses the session and request IDs to match nati
 and approvals to their resolutions. The worker sends reminders and handles Slack threads
 even when the browser is closed. See [Auto and Leaving](aoe-channels.md#auto-and-leaving).
 
+With [personal DM replies](aoe-channels.md#answer-native-requests-in-a-personal-dm) enabled,
+the worker reads a due request’s details and posts a Slack card. Button clicks arrive over
+the same Socket Mode connection as thread replies. The worker verifies the member, message
+and pending request, then submits the decision to AoE over loopback using the daemon’s private
+`serve.token`. AoE consumes the same single-use request ID as the web dashboard. This path
+runs entirely in the plugin and AoE, even if the browser is closed.
+
 ## Boot and lifecycles
 
 `loginctl enable-linger "$USER"` starts the workstation user's service manager at boot, and
