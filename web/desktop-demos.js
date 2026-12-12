@@ -1,4 +1,4 @@
-// The Published Demos menu on the desktop page: the web apps agents published with their
+// The Published Sites menu on the desktop page: the web apps agents published with their
 // demo_publish tool, each at an https link of its own, listed by project, AoE session and
 // worktree (GET /desk-api/demos), and unpublished from here after a confirmation (DELETE
 // /desk-api/demos/{id}). desktop.html carries this script inline, as it does the others; the
@@ -99,7 +99,7 @@
     function build() {
       v = {};
       var head = el(doc, "div", "dhdr");
-      var title = el(doc, "h2", null, "Published Demos");
+      var title = el(doc, "h2", null, "Published Sites");
       title.id = "demoTitle";
       v.count = el(doc, "span", "dcount");
       v.status = el(doc, "span", "dstatus");
@@ -108,11 +108,11 @@
       v.refresh.title = "Read the list again";
       v.refresh.addEventListener("click", function () { load(); });
       v.close = button(doc, "btn", "Close");
-      v.close.title = "Close Published Demos (Esc)";
+      v.close.title = "Close Published Sites (Esc)";
       v.close.addEventListener("click", function () { if (o.onClose) o.onClose(); });
       // Refresh and Close stay together on the right; on phones the counts go under the title.
       add(head, title, v.count, v.status, add(el(doc, "div", "dhbtns"), v.refresh, v.close));
-      var note = el(doc, "p", "dnote", "Demos open in a new tab. Sign in to the desktop first, then to the app if required.");
+      var note = el(doc, "p", "dnote", "Sites open in a new tab. Sign in to the desktop first, then to the app if required.");
       v.state = el(doc, "div", "dstate");
       v.msg = el(doc, "p", "dmsg");
       v.sub = el(doc, "p", "dsub");
@@ -148,16 +148,16 @@
       v.refresh.disabled = state === "loading";
       var running = (data || []).filter(function (d) { return d.status === "running"; }).length;
       v.count.textContent = data && state !== "offline" && state !== "error" ?
-        plural(data.length, "demo") + (data.length ? " · " + running + " running" : "") : "";
+        plural(data.length, "site") + (data.length ? " · " + running + " running" : "") : "";
       if (state === "loading") setStatus(data ? "Updating…" : "", false);
       else if (state === "ok") setStatus(message, false);
       else setStatus("", false);
       if (!showList) {
         var m = ["", ""];
-        if (state === "loading") m = ["Reading the published demos…", ""];
-        else if (state === "offline") m = ["The demo gateway is not running.", "Demo links do not open until it runs again. The apps themselves are not affected."];
-        else if (state === "error") m = ["Could not read the published demos.", message || "The desktop platform did not answer."];
-        else m = ["No published demos.", "When you ask an agent to share a running web app, it publishes it with demo_publish and its link shows here."];
+        if (state === "loading") m = ["Reading the published sites…", ""];
+        else if (state === "offline") m = ["The demo gateway is not running.", "Site links do not open until it runs again. The apps themselves are not affected."];
+        else if (state === "error") m = ["Could not read the published sites.", message || "The desktop platform did not answer."];
+        else m = ["No published sites.", "When you ask an agent to share a running web app, it publishes it with demo_publish and its link shows here."];
         v.msg.textContent = m[0];
         v.sub.textContent = m[1];
         v.sub.hidden = !m[1];
@@ -297,7 +297,7 @@
         return body(r).then(function (j) {
           if (r.status === 503 || j.state === "offline") throw { state: "offline" };
           if (!r.ok) throw { state: "error", text: j.error || "HTTP " + r.status };
-          if (!Array.isArray(j.demos)) throw { state: "error", text: "The answer was not a list of demos." };
+          if (!Array.isArray(j.demos)) throw { state: "error", text: "The answer was not a list of sites." };
           return j.demos;
         });
       }).then(function (list) {

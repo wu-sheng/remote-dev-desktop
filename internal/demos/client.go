@@ -1,10 +1,10 @@
-// Package demos is the desktop's Published Demos: web apps running on this machine's loopback
+// Package demos is the desktop's Published Sites: web apps running on this machine's loopback
 // that agents published through the demo gateway, each at an https link of its own. Visitors
 // sign in to the desktop first; the app keeps its own login behind that.
 //
 // The gateway is a separate service. desktop-server and the agents' MCP tools reach it only
 // through its private control socket ($XDG_RUNTIME_DIR/remote-dev-desktop/demo.sock), with the
-// calls of client.go. The desktop's Published Demos menu lists the demos and unpublishes them
+// calls of client.go. The desktop's Published Sites menu lists the demos and unpublishes them
 // (module.go); agents publish, list and unpublish their own session's demos (tools.go). Nothing
 // is published from the browser.
 package demos

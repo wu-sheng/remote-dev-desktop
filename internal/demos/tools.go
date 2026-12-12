@@ -14,7 +14,7 @@ import (
 	"github.com/wu-sheng/remote-dev-desktop/internal/codeview"
 )
 
-// The Published Demos MCP tools, served by `desktop-server mcp` beside code_view_link:
+// The Published Sites MCP tools, served by `desktop-server mcp` beside code_view_link:
 // demo_publish, demo_list and demo_unpublish. Each call is made for the agent's own AoE
 // session, found from the environment aoe gave it and checked against aoe's records (live and
 // not archived); no tool takes a session as an argument.
@@ -72,7 +72,7 @@ func Tools(o ToolOptions) []codeview.MCPTool {
 				"a login of its own is open to everyone who can sign in to the desktop. name is the link's slug " +
 				"(lowercase letters, digits and hyphens, at most 63, e.g. ai-agent-monitoring); root is the worktree " +
 				"or project directory the app is served from (absolute, or relative to the current directory), for the " +
-				"desktop's Published Demos menu. Publish only when the user asks to share or demo a running app, and post " +
+				"desktop's Published Sites menu. Publish only when the user asks to share or demo a running app, and post " +
 				"the link it returns. Publishing the same name, port and root again returns the same demo; after the app " +
 				"restarts, publish again for a new link. Publishing does not start, stop or change the app.",
 			InputSchema: map[string]any{
@@ -109,7 +109,7 @@ func Tools(o ToolOptions) []codeview.MCPTool {
 			Title: "Unpublish a demo",
 			Description: "Unpublish a demo this AoE session published, by the id demo_publish or demo_list gave. Its " +
 				"link stops working at once. The app is not stopped: it keeps running on its port until you stop it. " +
-				"Demos of other sessions are unpublished from the desktop's Published Demos menu.",
+				"Demos of other sessions are unpublished from the desktop's Published Sites menu.",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -338,7 +338,7 @@ func (t *tools) unpublish(ctx context.Context, c caller, raw json.RawMessage) (s
 	}
 	if d.Session != sess.ID {
 		return "", fmt.Errorf("demo %s (%s) was published by another AoE session (%s); only that session, or the "+
-			"desktop's Published Demos menu, can unpublish it", id, d.Name, orUnknown(d.SessionName))
+			"desktop's Published Sites menu, can unpublish it", id, d.Name, orUnknown(d.SessionName))
 	}
 	if err := t.client.Unpublish(ctx, id, sess.ID); err != nil {
 		if errors.Is(err, ErrNotFound) {

@@ -6,7 +6,7 @@ A small web desktop for an AI agent workstation: a remote VM that runs coding ag
 desktop frame, and gives that frame a top bar fed by a platform server. The platform's
 features are usage (the token, credit and plan-limit usage of every agent account aoe has
 registered on the machine, in one call), a read-only code view of the agents' worktrees,
-System, the machine's CPU, memory, disks and network as live charts, and Published Demos, the
+System, the machine's CPU, memory, disks and network as live charts, and Published Sites, the
 web apps agents run on the machine, each at an https link of its own.
 
 ```
@@ -36,11 +36,11 @@ browser ──https──▶ HAProxy ─┬─ /login                    sign-in
   the code of the sessions active in the last hour, and code links in the dashboard's
   conversations open there too; code opens in a panel over the dashboard (see
   [On the desktop](#on-the-desktop)). The System button opens charts of the machine's health
-  and its top processes (see [System](#system)). Published Demos lists the web apps agents
-  published, with their links (see [Published Demos](#published-demos)).
+  and its top processes (see [System](#system)). Published Sites lists the web apps agents
+  published, with their links (see [Published Sites](#published-sites)).
 - **desktop-server** is the platform: one Go binary on loopback, standard library only. Each
   feature is a module that registers its own handlers; API calls live under `/desk-api/`.
-- **demo-gateway** serves Published Demos: a separate Go service on loopback, installed only on
+- **demo-gateway** serves Published Sites: a separate Go service on loopback, installed only on
   hosts that serve demos. It keeps the published demos in memory and gives each its own host,
   `<id>.demo.<domain>`. desktop-server and the agents' MCP tools reach it only on its private
   control socket. HAProxy's demo routing is in [haproxy/demo-setup.md](haproxy/demo-setup.md).
@@ -57,7 +57,7 @@ internal/codeview/      module: the code view (/code-view/{id}, /desk-api/code-v
                         registry, syntax highlighting, and the stdio MCP server agents run
 internal/system/        module: the machine's CPU, memory, disks, network and top processes from
                         /proc, /sys and statfs (/desk-api/system)
-internal/demos/         module: Published Demos (/desk-api/demos), the client of the demo
+internal/demos/         module: Published Sites (/desk-api/demos), the client of the demo
                         gateway's control socket, and the demo_publish, demo_list and
                         demo_unpublish MCP tools
 web/                    desktop.html (with desktop-workspaces.js, desktop-system.js,
@@ -91,7 +91,7 @@ All calls need a signed-in session (HAProxy returns 401 otherwise).
 | `GET /desk-api/code-view/roots/{id}/find?q=<text>&scope=all\|changes&changes=worktree\|main` | file names matching `q`, ranked: across the tree (`all`) or within a Changes scope (`changes`): `{"query", "scope", "results": [{"path", "name", "dir"}], "total", "truncated", "git"}` |
 | `GET /desk-api/code-view/roots/{id}/changes?scope=worktree\|main` | the working tree's changes, or the commits compared with `main`: `{"scope", "changes": [{"path", "orig", "status", "short", "staged", "unstaged", "untracked"}], "state", "branch", "base", "ahead", "truncated"}` |
 | `GET /desk-api/code-view/roots/{id}/diff?scope=worktree\|main&path=<file>&side=staged\|unstaged` | one change's read-only diff: `{"scope", "path", "orig", "side", "status", "state", "left", "right", "diff": {"hunks": […], "added", "removed", "truncated"}}` |
-| `GET /desk-api/demos` | the published demos, by project, session and worktree (see [Published Demos](#published-demos)): `{"demos": [{"id", "name", "url", "status", "port", "session", "session_title", "group", "session_state", "root", "project", "worktree", "branch", "detached", "git", "root_gone"}]}`; `503 {"state": "offline"}` while the demo gateway is not running |
+| `GET /desk-api/demos` | the published demos, by project, session and worktree (see [Published Sites](#published-sites)): `{"demos": [{"id", "name", "url", "status", "port", "session", "session_title", "group", "session_state", "root", "project", "worktree", "branch", "detached", "git", "root_gone"}]}`; `503 {"state": "offline"}` while the demo gateway is not running |
 | `DELETE /desk-api/demos/{id}` | unpublishes a demo, whichever session published it; the app keeps running. Needs `X-Desk-Request: 1` and the site's own `Origin`, otherwise `403`; `204` when done |
 
 The code view calls are read-only (GET only). A root that is gone answers `410` with
@@ -354,7 +354,7 @@ any other frame on this site it opens the desktop in a new tab.
 ### The `code_view_link` MCP tool
 
 `desktop-server mcp https://remotedev.ws` is an MCP server on stdio, registered with AoE as
-`desktop-code-view`. It serves `code_view_link` and the Published Demos tools (`demo_publish`,
+`desktop-code-view`. It serves `code_view_link` and the Published Sites tools (`demo_publish`,
 `demo_list`, `demo_unpublish`; see [From an agent](#from-an-agent)).
 `code_view_link(root, file?, line?)` returns a complete link such as
 `https://remotedev.ws/code-view/k3jx…?file=src/main.go&line=42` that an agent can post in its
@@ -492,7 +492,7 @@ the keyboard or on a phone, the panel takes the focus; Escape, Close or a click 
 it and gives the focus back to its button. Before the first answer it says it is reading the
 machine; with no answer it offers Retry.
 
-## Published Demos
+## Published Sites
 
 A demo is a web app an agent runs on this machine, published at an https link of its own so
 it can be opened from anywhere the desktop can. Opening a demo asks for the desktop's sign-in
@@ -508,7 +508,7 @@ running and the agents' tools report it.
 
 ### On the desktop
 
-**Published Demos**, after System in the top bar (**Menu → Published Demos** on phones), lists
+**Published Sites**, after System in the top bar (**Menu → Published Sites** on phones), lists
 the demos by project, then AoE session, then worktree with its branch. It reads the list from
 the gateway each time it opens. Each demo shows its name, which opens it in a new tab, whether
 its app is running, and its port on the machine. The link's full address is in its tooltip,
@@ -602,7 +602,7 @@ Needs Go (see `go.mod`); no other dependencies. The AoE history tests need `pyth
 skipped without it, except in CI). With Node.js installed (18 or later), `make`
 also runs the page scripts' tests in `web/testdata/` (the last-hour filter, the grouping, the
 File Workspaces menu, the code panel, the code view's Changes in Tree and List, the System
-panel's charts, polling and states, the Published Demos menu, and what the pages do across
+panel's charts, polling and states, the Published Sites menu, and what the pages do across
 windows) on fixtures and a small fake DOM, with nothing fetched; without Node they are skipped,
 except in CI.
 
@@ -643,7 +643,7 @@ run (`make install install-web OWNER=Sheng`); it may not contain `" \ % $ |` or 
 desktop-server restarts whenever it exits and starts at boot. While it is down, HAProxy sends
 `/desktop` to the plain dashboard.
 
-On a host that serves [Published Demos](#published-demos), install the demo gateway once:
+On a host that serves [Published Sites](#published-sites), install the demo gateway once:
 
 ```sh
 make install-demo-gateway        # demo-gateway as a systemd user service on 127.0.0.1:8091
@@ -667,7 +667,7 @@ scripts/check-boot.sh
 
 The registration script verifies the installed binary advertises `code_view_link`,
 `demo_publish`, `demo_list` and `demo_unpublish`, and can be run again. A binary built before
-Published Demos fails the check: run `make install` first.
+Published Sites fails the check: run `make install` first.
 It defaults to the installed `desktop-server` and `https://remotedev.ws`; see `--help` for overrides.
 AoE forwards the global stdio registration to supported structured-view agents at session startup.
 For terminal sessions, configure the agent's native MCP client with the same executable and
@@ -733,7 +733,7 @@ session; it still proxies to the real aoe and desktop-server.
   Errors are logged by kind, without data from the store.
 - A root's absolute path is sent only to the signed-in desktop: in a session's root list, which
   File Workspaces shows and keeps out of its storage, and in the demo list, whose worktrees
-  Published Demos shows. Links, the code view page
+  Published Sites shows. Links, the code view page
   and its root call carry the opaque id only, so a shared link says nothing about the machine's
   directories.
 - The code view page runs only its own script and style sheet (`script-src 'self'`, no inline
@@ -755,7 +755,7 @@ session; it still proxies to the real aoe and desktop-server.
 - desktop-server trusts whoever reaches its loopback port, as before: on a machine shared with
   other users, they could read code view roots by id (ids are 80 random bits) or by aoe session
   id, and this machine's System numbers.
-- Published Demos has no publish call over HTTP: only the MCP tools publish, on the gateway's
+- Published Sites has no publish call over HTTP: only the MCP tools publish, on the gateway's
   control socket, which only this user can reach. The desktop's one change, unpublishing,
   needs the `X-Desk-Request` header and the site's exact `Origin`, so another site cannot
   make a signed-in browser send it. desktop-server forwards no browser cookie or header to the

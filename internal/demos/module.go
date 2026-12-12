@@ -20,7 +20,7 @@ import (
 // the owner's sign-in.
 const CSRFHeader = "X-Desk-Request"
 
-// Options configures the Published Demos module.
+// Options configures the Published Sites module.
 type Options struct {
 	Client   *Client
 	Sessions *codeview.Sessions // AoE sessions and checkouts, for names, groups and branches; nil for none
@@ -28,7 +28,7 @@ type Options struct {
 }
 
 // Module serves GET /desk-api/demos and DELETE /desk-api/demos/{id} for the desktop's
-// Published Demos menu. Publishing is not among them: only agents publish, through the MCP
+// Published Sites menu. Publishing is not among them: only agents publish, through the MCP
 // tools.
 type Module struct {
 	client   *Client
@@ -36,7 +36,7 @@ type Module struct {
 	log      *slog.Logger
 }
 
-// New returns the Published Demos module.
+// New returns the Published Sites module.
 func New(o Options) *Module {
 	if o.Logger == nil {
 		o.Logger = slog.Default()
