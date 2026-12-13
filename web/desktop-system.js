@@ -58,6 +58,29 @@
     return pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds());
   }
   function short(x) { return String(Math.round(x * 100) / 100); }
+  // The exact values a chart's pointer reads: percentages to 2 decimals, sizes and rates to 2
+  // decimals of their unit with the whole number of bytes beside them.
+  function exactPercent(p) { return isNum(p) ? [short(p) + "%", ""] : ["—", ""]; }
+  function grouped(n) { return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ","); }
+  function exactBytes(n, per) {
+    if (!isNum(n) || n < 0) return ["—", ""];
+    var i = 0, v = n;
+    while (i < UNITS.length - 1 && v >= 1024) { v /= 1024; i++; }
+    if (i === 0) return [Math.round(n) + " B" + per, ""];
+    return [v.toFixed(2) + " " + UNITS[i] + per, grouped(n) + " B" + per];
+  }
+  function exactOf(format) {
+    if (format === formatPercent) return exactPercent;
+    if (format === formatRate) return function (n) { return exactBytes(n, "/s"); };
+    if (format === formatBytes) return function (n) { return exactBytes(n, ""); };
+    return function (n) { return [format(n), ""]; };
+  }
+  // What 100% of the CPU chart is: all of the machine's CPUs.
+  function cpuScaleNote(cpus) {
+    if (!isNum(cpus) || cpus < 1) return "100% = all vCPUs";
+    cpus = Math.round(cpus);
+    return cpus === 1 ? "100% = 1 vCPU" : "100% = all " + cpus + " vCPUs";
+  }
 
   // The least of 1, 2 and 5 times a power of ten that is at least v.
   function niceCeil(v) {
@@ -165,7 +188,13 @@
 
   // A time-series chart with its scale, time axis and legend. The SVG carries a text summary
   // for screen readers; the legend gives each series' latest value as text.
-  function makeChart(doc) {
+  //
+  // Pointing at the chart (a mouse, a tap or a sideways drag, or the arrow keys while it has
+  // the focus) picks the sample nearest in time and shows its time and exact values, with a
+  // cursor at it. Nothing is interpolated: in a gap, or with no data, nothing is picked. The
+  // pick follows its sample across refreshes and goes when the sample leaves the window.
+  // onShow(chart) is called when a pick shows, so the panel can hide the other charts' picks.
+  function makeChart(doc, onShow) {
     var fig = el(doc, "figure", "syschart"), plot = el(doc, "div", "sysplot");
     var svg = svgEl(doc, "svg", { viewBox: "0 0 " + W + " " + H, preserveAspectRatio: "none", role: "img" });
     [0, H / 2, H].forEach(function (y) {
@@ -173,13 +202,20 @@
     });
     var layer = svgEl(doc, "g", {});
     svg.appendChild(layer);
+    var cursor = svgEl(doc, "line", { "class": "syscursor", x1: 0, x2: 0, y1: 0, y2: H, "vector-effect": "non-scaling-stroke", display: "none" });
+    svg.appendChild(cursor);
     var top = quiet(el(doc, "span", "sysy systop")), mid = quiet(el(doc, "span", "sysy sysmid")), empty = quiet(el(doc, "span", "sysempty"));
-    add(plot, svg, top, mid, empty);
+    var tip = quiet(el(doc, "div", "systip")), said = el(doc, "span", "vh");
+    tip.hidden = true;
+    said.setAttribute("role", "status");
+    plot.setAttribute("tabindex", "0");
+    plot.setAttribute("role", "group");
+    add(plot, svg, top, mid, empty, tip, said);
     var axis = quiet(el(doc, "div", "sysx")), xl = el(doc, "span"), xm = el(doc, "span"), xr = el(doc, "span", null, "now");
     add(axis, xl, xm, xr);
     var legend = el(doc, "ul", "syslegend");
     add(fig, plot, axis, legend);
-    var sig = null, parts = [];
+    var sig = null, parts = [], last = null, pick = null, api;
 
     function build(series) {
       layer.replaceChildren();
@@ -219,8 +255,88 @@
       empty.hidden = drawn;
       svg.setAttribute("aria-label", d.title + " over the last " + spanLabel(d.span) + ": " +
         (summary.length ? summary.join("; ") : d.empty || "no data"));
+      plot.setAttribute("aria-label", d.title + " chart; arrow keys read each sample");
+      last = d;
+      if (pick != null) { var keep = picks().filter(function (s) { return s.seq === pick; })[0]; if (keep) show(keep, false); else hide(); }
     }
-    return { el: fig, svg: svg, legend: legend, update: update };
+
+    // The samples a pointer can pick: in the window, with a value for at least one series.
+    function picks() {
+      if (!last) return [];
+      return last.samples.filter(function (s) {
+        return s.t >= last.start && s.t <= last.start + last.span && last.series.some(function (x) { return isNum(x.value(s)); });
+      });
+    }
+    // The sample nearest the time t, none farther than half a gap (in a gap, or with no data).
+    function nearest(t) {
+      var best = null;
+      picks().forEach(function (s) { if (!best || Math.abs(s.t - t) < Math.abs(best.t - t)) best = s; });
+      return best && Math.abs(best.t - t) <= last.gap / 2 ? best : null;
+    }
+    function show(s, announce) {
+      pick = s.seq;
+      var f = Math.min(1, Math.max(0, (s.t - last.start) / last.span)), x = Math.round(f * W * 100) / 100;
+      cursor.setAttribute("x1", x); cursor.setAttribute("x2", x);
+      cursor.removeAttribute("display");
+      var head = el(doc, "div", "systiph"), list = el(doc, "ul"), text = [];
+      add(head, el(doc, "b", null, formatClock(s.t)), last.note ? el(doc, "small", null, last.note) : null);
+      last.series.forEach(function (x) {
+        var v = exactOf(x.format)(x.value(s)), li = el(doc, "li"), sw = el(doc, "i", "sysswatch sw-" + x.line);
+        sw.style.borderTopColor = x.color;
+        add(list, add(li, sw, el(doc, "span", null, x.label), el(doc, "b", null, v[0]), v[1] ? el(doc, "small", null, v[1]) : null));
+        text.push(x.label + " " + v[0]);
+      });
+      tip.replaceChildren(head, list);
+      tip.hidden = false;
+      // Beside the cursor, on whichever side it fits, and never outside the chart.
+      var pw = plot.getBoundingClientRect().width, tw = tip.getBoundingClientRect().width;
+      if (pw > 0 && tw > 0) {
+        var px = f * pw, left = px + 10 + tw <= pw ? px + 10 : px - 10 - tw;
+        tip.style.left = Math.round(Math.max(0, Math.min(pw - tw, left))) + "px";
+      } else tip.style.left = f > 0.5 ? "0px" : Math.round(f * 100) + "%";
+      if (announce) said.textContent = last.title + " at " + formatClock(s.t) + ": " + text.join(", ");
+      if (onShow) onShow(api);
+    }
+    function hide() {
+      if (pick == null && tip.hidden) return;
+      pick = null;
+      cursor.setAttribute("display", "none");
+      tip.hidden = true;
+      tip.replaceChildren();
+      said.textContent = "";
+    }
+    function at(e) {
+      var r = plot.getBoundingClientRect();
+      if (!last || !(r.width > 0)) return null;
+      return nearest(last.start + Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * last.span);
+    }
+    function point(e) { var s = at(e); if (s) show(s, false); else hide(); }
+    plot.addEventListener("pointermove", point);
+    plot.addEventListener("pointerdown", point);
+    // A tap stays to be read; a mouse leaving takes it away, and so does a touch the browser
+    // takes over to scroll the page (touch-action: pan-y keeps vertical scrolling).
+    plot.addEventListener("pointerleave", function (e) { if (e.pointerType !== "touch") hide(); });
+    plot.addEventListener("pointercancel", hide);
+    plot.addEventListener("blur", hide);
+    plot.addEventListener("keydown", function (e) {
+      if (e.key === "Escape") {
+        if (pick == null) return;
+        hide(); e.stopPropagation(); e.preventDefault();
+        return;
+      }
+      var keys = { ArrowLeft: -1, ArrowRight: 1, Home: -Infinity, End: Infinity };
+      if (!(e.key in keys) || e.altKey || e.ctrlKey || e.metaKey) return;
+      var list = picks();
+      e.preventDefault();
+      if (!list.length) { hide(); return; }
+      var i = -1;
+      list.forEach(function (s, j) { if (s.seq === pick) i = j; });
+      var step = keys[e.key];
+      i = step === -Infinity ? 0 : step === Infinity || i < 0 ? list.length - 1 : Math.max(0, Math.min(list.length - 1, i + step));
+      show(list[i], true);
+    });
+    api = { el: fig, svg: svg, legend: legend, update: update, hide: hide, picked: function () { return pick; } };
+    return api;
   }
 
   // ---- the cards ---------------------------------------------------------------------------
@@ -236,13 +352,12 @@
     values.forEach(function (v) { best = Math.max(best, peakValue(samples, v) || 0); });
     return best;
   }
-  function plural(n, one) { return n + " " + one + (n === 1 ? "" : "s"); }
 
   var CARDS = [
     { id: "cpu", title: "CPU", source: "cpu", view: function (rep) {
       var h = rep.host || {};
-      var meta = [h.cpus ? plural(h.cpus, "CPU") : "", Array.isArray(h.load) ? "load " + h.load.map(function (x) { return isNum(x) ? x.toFixed(2) : "?"; }).join(" ") : ""];
-      return { meta: meta.filter(Boolean).join(" · "), scale: PERCENT, empty: "Measuring…", series: [
+      var meta = [cpuScaleNote(h.cpus), Array.isArray(h.load) ? "load " + h.load.map(function (x) { return isNum(x) ? x.toFixed(2) : "?"; }).join(" ") : ""];
+      return { meta: meta.filter(Boolean).join(" · "), note: cpuScaleNote(h.cpus), scale: PERCENT, empty: "Measuring…", series: [
         { key: "used", label: "Used", color: C.amber, line: "solid", area: true, value: cpuOf("used"), format: formatPercent },
         { key: "iowait", label: "I/O wait", color: C.blue, line: "dashed", value: cpuOf("iowait"), format: formatPercent },
         { key: "steal", label: "Steal", color: C.red, line: "dotted", value: cpuOf("steal"), format: formatPercent }
@@ -417,7 +532,9 @@
         h.id = "sys-h-" + def.id;
         card.setAttribute("aria-labelledby", h.id);
         card.setAttribute("data-card", def.id);
-        var chart = makeChart(doc), err = el(doc, "p", "syserr");
+        var chart = makeChart(doc, function (shown) {
+          v.cards.forEach(function (o) { if (o.chart !== shown) o.chart.hide(); });
+        }), err = el(doc, "p", "syserr");
         err.hidden = true;
         add(card, add(el(doc, "div", "syscardh"), h, meta), chart.el, err);
         var c = { def: def, el: card, meta: meta, chart: chart, err: err };
@@ -438,7 +555,7 @@
       h.id = "sys-h-procs";
       card.setAttribute("aria-labelledby", h.id);
       card.setAttribute("data-card", "processes");
-      var head = add(el(doc, "div", "syscardh"), h, el(doc, "span", "sysmeta", "by CPU or memory, on demand"));
+      var head = add(el(doc, "div", "syscardh"), h, el(doc, "span", "sysmeta", "by CPU or memory, on demand · CPU 100% = 1 vCPU"));
       var bar = el(doc, "div", "sysprocbar");
       v.load = el(doc, "button", "btn sysload", "Load processes");
       v.load.type = "button";
@@ -478,6 +595,7 @@
       [["Process", ""], ["CPU", "num"], ["Memory", "num"]].forEach(function (c) {
         var th = el(doc, "th", c[1], c[0]);
         th.setAttribute("scope", "col");
+        if (c[0] === "CPU") th.title = "100% = 1 vCPU";
         tr.appendChild(th);
       });
       v.tbody = el(doc, "tbody");
@@ -525,7 +643,7 @@
         c.err.hidden = !err;
         c.err.textContent = err ? "Unavailable: " + err : "";
         c.chart.update({ title: c.def.title, series: d.series, samples: samples, start: now - span, span: span,
-          gap: 3 * every() * 1000, scale: d.scale, empty: err ? "Unavailable" : d.empty });
+          gap: 3 * every() * 1000, scale: d.scale, note: d.note, empty: err ? "Unavailable" : d.empty });
         if (c.list) fillFilesystems(doc, c.list, report.filesystems || []);
       });
       renderProcesses();
@@ -590,6 +708,7 @@
     function close() {
       isOpen = false;
       stop();
+      if (v) v.cards.forEach(function (c) { c.chart.hide(); });
     }
     // The page was hidden or shown again.
     function visibility() {
@@ -609,6 +728,9 @@
     formatRate: formatRate,
     formatPercent: formatPercent,
     formatDuration: formatDuration,
+    exactPercent: exactPercent,
+    exactBytes: exactBytes,
+    cpuScaleNote: cpuScaleNote,
     spanLabel: spanLabel,
     niceCeil: niceCeil,
     rateScale: rateScale,

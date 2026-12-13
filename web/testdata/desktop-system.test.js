@@ -304,7 +304,7 @@ test("the charts: a series per line, legends as drawn, a summary for screen read
   const cpu = t.card("cpu");
   assert.equal(cpu.getAttribute("aria-labelledby"), "sys-h-cpu");
   assert.equal(cpu.querySelector("h3").id, "sys-h-cpu");
-  assert.equal(cpu.querySelector(".sysmeta").textContent, "16 CPUs · load 0.77 0.60 0.89");
+  assert.equal(cpu.querySelector(".sysmeta").textContent, "100% = all 16 vCPUs · load 0.77 0.60 0.89");
   const svg = cpu.querySelector("svg");
   assert.equal(svg.getAttribute("role"), "img");
   assert.equal(svg.getAttribute("aria-label"),
