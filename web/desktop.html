@@ -81,6 +81,11 @@ header{position:relative;z-index:2;flex:none;display:flex;align-items:center;gap
 .conn i{width:8px;height:8px;border-radius:50%;background:var(--muted);box-shadow:0 0 0 3px rgba(138,145,160,.16)}
 .conn[data-state="ok"] i{background:var(--ok);box-shadow:0 0 0 3px rgba(63,191,169,.16)}
 .conn[data-state="off"] i{background:var(--bad);box-shadow:0 0 0 3px rgba(240,122,128,.16)}
+.conn[data-state="warn"] i{background:var(--warn);box-shadow:0 0 0 3px rgba(227,164,71,.2)}
+/* in the connection popover, under its details: a shortcut to AoE's own Reconnect */
+.paoe{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;margin-top:10px}
+.paoe[hidden]{display:none}
+.paoe p{flex:1 1 140px;margin:0;color:var(--warn)}
 /* The profile control: avatar, current Slack mode and a chevron; its dropdown holds the mode and Log out. */
 .profile{display:inline-flex;align-items:center;gap:7px;flex:none;height:28px;padding:0 8px 0 3px;border-radius:999px;border:1px solid var(--line);background:#141821;color:var(--text);font:inherit;font-size:12.5px;cursor:pointer;white-space:nowrap}
 .profile:hover{border-color:#343b48;background:#181d27}
@@ -409,9 +414,14 @@ html.desk-kb .sendbar{padding-bottom:6px}
     <h3 id="connTitle">Connection</h3>
     <dl>
       <dt>Desktop</dt><dd id="connStatus" role="status">Checking…</dd>
+      <dt>AoE session</dt><dd id="connAoe">No disconnect detected</dd>
       <dt>Host</dt><dd id="hostname"></dd>
       <dt>Last check</dt><dd id="connChecked">not yet</dd>
     </dl>
+    <div class="paoe" id="aoeLost" hidden>
+      <p id="aoeNote"></p>
+      <button class="btn" id="aoeReconnect" type="button" aria-describedby="aoeNote">Reconnect</button>
+    </div>
   </div>
   <div class="psec">
     <p class="plabel">Plan limits</p>
@@ -454,6 +464,7 @@ html.desk-kb .sendbar{padding-bottom:6px}
 <div id="filesmenu" role="dialog" aria-labelledby="filesTitle" tabindex="-1"></div>
 <div id="xferpanel" role="dialog" aria-labelledby="xferTitle" tabindex="-1"></div>
 <div id="safeArea" aria-hidden="true"></div>
+<p class="vh" id="aoeLive" role="status"></p>
 <div id="stage">
   <iframe id="app" title="Agent of Empires dashboard" allow="clipboard-read; clipboard-write; fullscreen; microphone"></iframe>
   <div class="shade" id="viewerShade" hidden></div>
@@ -481,6 +492,87 @@ html.desk-kb .sendbar{padding-bottom:6px}
 <script>/*desktop-sendbar.js*/</script>
 <script>/*desktop-channels.js*/</script>
 <script>/*desktop-transfers.js*/</script>
+<script>
+// ---- DeskAoeLink: the dashboard's lost session WebSocket ---------------------------------
+// AoE shows a Reconnect button in its notices while a session's socket is lost. The button
+// reconnects the socket only. This watches the dashboard's document in the #app frame with one
+// MutationObserver (no polling, no network) and reports whether such a button is on screen. reconnect() presses the button in the frame's current document, found anew at that
+// moment, only when exactly one is visible. Nothing else in the dashboard is read or pressed. testdata/desktop-aoelink.test.js
+// runs this script under Node.
+(function (root) {
+  var SEL = 'button[data-testid="acp-reconnect"]';
+  var DELAY = 120;
+  // A button counts only while it is on screen: connected, laid out, not hidden by an ancestor.
+  function visible(el, fwin) {
+    if (!el || el.isConnected === false) return false;
+    if (typeof el.closest === "function" && el.closest('[hidden],[aria-hidden="true"],[inert]')) return false;
+    if (typeof el.getClientRects === "function" && el.getClientRects().length === 0) return false;
+    try {
+      var cs = fwin && typeof fwin.getComputedStyle === "function" ? fwin.getComputedStyle(el) : null;
+      if (cs && (cs.visibility === "hidden" || cs.display === "none")) return false;
+    } catch (e) {}
+    return true;
+  }
+  function createAoeLink(o) {
+    var win = o.win, watched = null, queued = false, last = null;
+    function frameDoc() {
+      try {
+        var f = o.frame(), fwin = f && f.contentWindow, fdoc = f && f.contentDocument;
+        if (!fwin || !fdoc || !fdoc.documentElement) return null;
+        if (fwin.location.origin !== win.location.origin) return null;
+        return { doc: fdoc, win: fwin };
+      } catch (e) { return null; } // another site's page, or a frame going away
+    }
+    function unwatch() {
+      if (watched && watched.mo) { try { watched.mo.disconnect(); } catch (e) {} }
+      watched = null;
+    }
+    function watch(fd) {
+      if (watched && watched.doc === fd.doc) return;
+      unwatch();
+      var mo = null;
+      if (typeof fd.win.MutationObserver === "function") {
+        mo = new fd.win.MutationObserver(later);
+        mo.observe(fd.doc.documentElement, { subtree: true, childList: true, attributes: true,
+          attributeFilter: ["hidden", "aria-hidden", "inert", "disabled", "data-testid"] });
+      }
+      watched = { doc: fd.doc, mo: mo };
+    }
+    function find() {
+      var fd = frameDoc();
+      if (!fd) { unwatch(); return { fd: null, list: [] }; }
+      watch(fd);
+      var all = fd.doc.querySelectorAll(SEL), list = [];
+      for (var i = 0; i < all.length; i++) if (visible(all[i], fd.win)) list.push(all[i]);
+      return { fd: fd, list: list };
+    }
+    function check() {
+      // Only a single visible button is a target; with several, the user picks the pane.
+      var f = find(), btn = f.list.length === 1 ? f.list[0] : null;
+      var s = { lost: f.list.length > 0, count: f.list.length, busy: !!(btn && (btn.disabled || btn.getAttribute("aria-disabled") === "true")) };
+      if (!last || last.lost !== s.lost || last.count !== s.count || last.busy !== s.busy) { last = s; if (o.onChange) o.onChange(s); }
+      return s;
+    }
+    function later() {
+      if (queued) return;
+      queued = true;
+      win.setTimeout(function () { queued = false; check(); }, DELAY);
+    }
+    // Presses the one button on screen in the frame's current document; false when there is
+    // none, more than one, or it is disabled.
+    function reconnect() {
+      var f = find(), btn = f.list.length === 1 ? f.list[0] : null;
+      if (!btn || btn.disabled) { check(); return false; }
+      btn.click();
+      later();
+      return true;
+    }
+    return { check: check, later: later, reconnect: reconnect, state: function () { return last; }, stop: unwatch };
+  }
+  var api = { createAoeLink: createAoeLink, SELECTOR: SEL };
+  if (typeof module === "object" && module.exports) module.exports = api; else root.DeskAoeLink = api;
+})(this);
+</script>
 <script>
 (function () {
   var frame = document.getElementById("app"), unframe = document.getElementById("unframe");
@@ -914,13 +1006,60 @@ html.desk-kb .sendbar{padding-bottom:6px}
   function renderConn() {
     var st = health.state, text = st === "ok" ? "Online" : st === "off" ?
       (navigator.onLine === false ? "Offline: this browser has no network" : "Not answering: the desktop server did not reply") : "Checking…";
-    connBtn.setAttribute("data-state", st);
-    connBtn.setAttribute("aria-label", "Connection: " + (st === "ok" ? "online" : st === "off" ? "offline" : "checking"));
-    connBtn.title = "Connection: " + text;
+    // The desktop's health decides the light; a lost AoE session connection turns an
+    // otherwise online light amber.
+    var lost = !!(aoe && aoe.state && aoe.state.lost), light = st === "ok" && lost ? "warn" : st;
+    connBtn.setAttribute("data-state", light);
+    connBtn.setAttribute("aria-label", "Connection: " + (st === "ok" ? "online" : st === "off" ? "offline" : "checking") +
+      (lost ? ", AoE session disconnected" : ""));
+    connBtn.title = "Connection: " + text + (lost ? " · AoE session disconnected" : "");
     var cs = document.getElementById("connStatus");
     if (cs.textContent !== text) cs.textContent = text;
+    document.getElementById("connAoe").textContent = !lost ? "No disconnect detected" :
+      aoe.state.count > 1 ? "Disconnected in " + aoe.state.count + " panes" :
+      aoe.state.busy ? "Disconnected, reconnecting…" : "Disconnected";
     document.getElementById("connChecked").textContent = health.at ? agoLong(health.at) : "not yet";
   }
+  // ---- the dashboard's session connection (DeskAoeLink) --------------------------------
+  // AoE's own warning with Reconnect stays in the frame. While it shows, the light is amber and
+  // the connection popover offers a shortcut that presses AoE's button: the session's socket
+  // reconnects, nothing restarts or reloads. With several panes disconnected the shortcut is
+  // off, since only the user knows which pane is meant.
+  var aoeBox = document.getElementById("aoeLost"), aoeBtn = document.getElementById("aoeReconnect"),
+    aoeNote = document.getElementById("aoeNote"), aoeLive = document.getElementById("aoeLive");
+  var aoe = { state: null, pressed: 0, link: null };
+  function renderAoe() {
+    var s = aoe.state, lost = !!(s && s.lost), many = lost && s.count > 1;
+    if (aoeBox.hidden === lost) aoeBox.hidden = !lost;
+    var wait = lost && !many && (s.busy || Date.now() - aoe.pressed < 4000);
+    aoeBtn.disabled = !!(many || wait);
+    aoeBtn.textContent = wait ? "Reconnecting…" : "Reconnect";
+    var note = many ? "Several panes are disconnected. Use Reconnect in the affected pane." :
+      "Live updates paused. Reconnecting keeps your draft.";
+    if (aoeNote.textContent !== note) aoeNote.textContent = note;
+    var say = lost ? "AoE session disconnected." : "";
+    if (aoeLive.textContent !== say) aoeLive.textContent = say;
+    renderConn();
+    if (connPanel.classList.contains("open")) placePop(connBtn, connPanel);
+  }
+  aoe.link = window.DeskAoeLink.createAoeLink({
+    win: window, frame: function () { return frame; },
+    onChange: function (s) {
+      if (!s.lost) aoe.pressed = 0;
+      aoe.state = s; renderAoe();
+    }
+  });
+  aoeBtn.addEventListener("click", function () {
+    if (aoeBtn.disabled) return;
+    if (aoe.link.reconnect()) {
+      aoe.pressed = Date.now(); renderAoe();
+      setTimeout(renderAoe, 4100);
+    }
+  });
+  frame.addEventListener("load", function () { aoe.link.check(); });
+  addEventListener("resize", function () { aoe.link.later(); });
+  document.addEventListener("visibilitychange", function () { if (document.visibilityState === "visible") aoe.link.later(); });
+  aoe.link.check();
   function checkHealth() {
     if (health.inflight) return health.inflight;
     if (navigator.onLine === false) { health.state = "off"; health.at = Date.now(); renderConn(); return Promise.resolve(); }

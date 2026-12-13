@@ -68,6 +68,12 @@ connections, SSO for demo apps, token sync, certificate renewal, AoE Channels an
   dashboard. The desktop page links the dashboard's web app manifest, so the app can be
   installed from it too. On phones the top bar's controls move into **Menu**, and a large Send
   button under the dashboard presses the dashboard's own send button once.
+- **Lost session connection.** When AoE shows its Reconnect button
+  (`button[data-testid="acp-reconnect"]`), the connection light turns amber if the desktop
+  server is online. The connection popover then offers a Reconnect shortcut that presses AoE's
+  button. This reconnects the socket only and restarts or reloads nothing. If several panes are
+  disconnected, the shortcut is off and you use Reconnect in the affected pane. The desktop
+  watches the dashboard with one MutationObserver and sends no requests.
 - **Usage.** One usage pill sums up all accounts at every screen width. It counts the accounts
   under 70% of their most-used weekly limit (for Kiro, monthly credits), at 70–90% and at 90% or
   more. Its tooltip and the usage panel give each account's numbers, and 5-hour session limits
@@ -735,7 +741,7 @@ Needs Go (see `go.mod`); no other dependencies. The AoE history tests need `pyth
 skipped without it, except in CI). With Node.js installed (18 or later), `make`
 also runs the page scripts' tests in `web/testdata/` (the last-hour filter, the grouping, the
 File Workspaces menu, the code panel, the code view's Changes in Tree and List, the System
-panel's charts, polling and states, the Published Sites menu, and what the pages do across
+panel's charts, polling and states, the Published Sites menu, the lost-connection warning, and what the pages do across
 windows) on fixtures and a small fake DOM, with nothing fetched; without Node they are skipped,
 except in CI.
 
