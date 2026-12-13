@@ -406,6 +406,56 @@ class DemosRealFrontend(unittest.TestCase):
         self.assertEqual(again, cand)
 
 
+NAV = ("http-request set-header Sec-Fetch-Dest document if !demo_host demo_path METH_GET "
+       "{ req.hdr_cnt(sec-fetch-mode) eq 1 } { req.hdr(sec-fetch-mode) -m str navigate } "
+       "{ req.hdr_cnt(sec-fetch-dest) eq 1 } { req.hdr(sec-fetch-dest) -m str empty }")
+
+
+class DemoNavigation(unittest.TestCase):
+    """A service worker's re-fetched navigation (navigate + empty) reaches the gateway as a document."""
+
+    def assert_nav(self, cfg):
+        fe = frontend(cfg)
+        self.assertEqual(sum("sec-fetch-dest document" in l.lower() for l in fe), 1)
+        i = fe.index(NAV)
+        self.assertEqual(fe[i - 1], "http-request set-header X-Desktop-Verified 1 if !demo_host demo_path")
+        self.assertIn("    " + NAV + "\n", cfg)
+        self.assertNotIn("Sec-Fetch", cfg[cfg.index("\nbackend demo_gateway\n"):])
+
+    def test_fresh_build_and_idempotent(self):
+        for config in (LIVE, REAL):
+            cand, test = build(config, demos=True)
+            self.assert_nav(cand)
+            self.assert_nav(test)
+            self.assertEqual(build(cand, demos=True)[0], cand)
+
+    def test_no_demos_has_no_rewrite(self):
+        cand, _ = build(REAL)
+        self.assertNotIn("Sec-Fetch-Dest document", cand)
+
+    def test_adds_to_an_existing_demo_config(self):
+        cand, _ = build(REAL, demos=True)
+        old = cand.replace("    " + NAV + "\n", "")
+        self.assertNotEqual(old, cand)
+        self.assertEqual(build(old, demos=True)[0], cand)
+
+    def test_refuses_mutated_duplicate_or_misplaced(self):
+        cand, _ = build(REAL, demos=True)
+        line = "    " + NAV + "\n"
+        verified = "    http-request set-header X-Desktop-Verified 1 if !demo_host demo_path\n"
+        bad = {
+            "mutated": cand.replace(line, line.replace("-m str empty", "-m found")),
+            "duplicate": cand.replace(line, line + line),
+            "misplaced": cand.replace(verified + line, line + verified),
+            "on demo hosts": cand.replace(line, line.replace("if !demo_host ", "if demo_host ")),
+            "extra rewrite": cand.replace(line, line + "    http-request del-header Sec-Fetch-Mode if !demo_host demo_path\n"),
+        }
+        for what, cfg in bad.items():
+            self.assertNotEqual(cfg, cand, what)
+            with self.assertRaises(subprocess.CalledProcessError, msg=what):
+                build(cfg, demos=True)
+
+
 @unittest.skipUnless(HAPROXY, "haproxy not installed")
 class HaproxyAccepts(unittest.TestCase):
     """The real HAProxy parses the generated candidate and test configs (regex ACLs included)."""

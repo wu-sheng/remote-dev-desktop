@@ -178,12 +178,31 @@ def scope_to_main_host(block):
     return "\n".join(out)
 
 
+VERIFIED_RULE = "    http-request set-header X-Desktop-Verified 1 if !demo_host demo_path\n"
+# aoe's service worker re-fetches a top-level navigation with fetch(event.request), which
+# Chromium sends as Sec-Fetch-Mode navigate with Sec-Fetch-Dest empty; the gateway grants only
+# document navigations. Only that exact single-valued pair, on signed-in main-site /demo GETs,
+# becomes "document"; every other request keeps its metadata, demo hosts included.
+NAV_RULE = ("    http-request set-header Sec-Fetch-Dest document if !demo_host demo_path METH_GET "
+            "{ req.hdr_cnt(sec-fetch-mode) eq 1 } { req.hdr(sec-fetch-mode) -m str navigate } "
+            "{ req.hdr_cnt(sec-fetch-dest) eq 1 } { req.hdr(sec-fetch-dest) -m str empty }\n")
+
+
+def add_nav_rule(text):
+    """Put NAV_RULE right after the verification header; idempotent."""
+    if NAV_RULE in text:
+        return text
+    check(text.count(VERIFIED_RULE) == 1, "expected exactly one X-Desktop-Verified rule to anchor the navigation rule")
+    return text.replace(VERIFIED_RULE, VERIFIED_RULE + NAV_RULE, 1)
+
+
 def add_demos(text):
     """Add the demo gateway routing (opt-in). Idempotent: once the gateway backend is present
-    the whole block is left as it is. The main site keeps every existing rule; demo hosts and
-    the main-site /demo path reach the gateway, and the desktop's credentials never leak to it."""
+    the block is left as it is, apart from adding the navigation rule if it is missing. The main
+    site keeps every existing rule; demo hosts and the main-site /demo path reach the gateway,
+    and the desktop's credentials never leak to it."""
     if "\nbackend demo_gateway\n" in text:
-        return text
+        return add_nav_rule(text)
     domain = main_domain(text)
     dom_re = ("demo." + domain).replace(".", r"\.")          # one DNS label under demo.<domain>
     label = r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?"
@@ -237,7 +256,7 @@ def add_demos(text):
     text = text.replace(bearer.group(0) + "\n", bearer.group(0) + "\n"
                         "    http-request del-header Authorization if !demo_host demo_path\n"
                         "    http-request del-header Cookie if !demo_host demo_path\n"
-                        "    http-request set-header X-Desktop-Verified 1 if !demo_host demo_path\n", 1)
+                        + VERIFIED_RULE + NAV_RULE, 1)
 
     # 7. Route demo hosts and the main-site /demo path to the gateway, before the desktop and the
     #    dashboard; a demo host never reaches default_backend, so it never falls back to the dashboard.
@@ -336,6 +355,13 @@ def verify_demos(fe, sec):
     check(len(setv) == 1 and "!demo_host" in fe[setv[0]] and "demo_path" in fe[setv[0]]
           and fe.index("http-request del-header X-Desktop-Verified") < setv[0],
           "X-Desktop-Verified must be set only for the main-site /demo path, after the inbound strip")
+    # Fetch metadata is rewritten once, by NAV_RULE as written, right after the verification
+    # header; nothing else touches Sec-Fetch-* in the frontend or the gateway backend.
+    meta = [i for i, l in enumerate(fe) if l.startswith("http-request ") and "sec-fetch-" in l.lower()
+            and not l.lower().startswith(("http-request redirect ", "http-request deny "))]
+    check(meta == [setv[0] + 1] and words(fe[meta[0]]) == words(NAV_RULE),
+          "the Sec-Fetch-Dest rewrite must come once, right after X-Desktop-Verified, as written")
+    check(not any("sec-fetch-" in l.lower() for l in gw), "the demo gateway backend must not rewrite fetch metadata")
     # A demo page's credentialed cross-origin request to the main site is denied.
     xorigin = [l for l in fe if l.startswith("http-request deny") and "demo_origin" in l]
     check(len(xorigin) == 1 and "!demo_host" in xorigin[0],

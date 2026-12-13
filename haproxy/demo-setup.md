@@ -30,6 +30,16 @@ unchanged. With it, on top of the desktop, code view and platform rules, the can
   still gets the `401 Sign in at /login`. Only once signed in does the request go to the
   gateway, with `X-Desktop-Verified: 1` set by the proxy (any inbound copy is stripped first,
   so a client cannot forge it) and with the AoE token and every desktop cookie removed.
+- **Service-worker navigations.** AoE's service worker re-fetches a top-level page load with
+  `fetch(event.request)`, which Chromium sends as `Sec-Fetch-Mode: navigate` with
+  `Sec-Fetch-Dest: empty`, and the gateway refused it (`403`). On a signed-in main-site `GET`
+  of `/demo…` carrying exactly one of each with those values, the proxy sets
+  `Sec-Fetch-Dest: document`, right after `X-Desktop-Verified`. Nothing else is rewritten, and
+  never on a demo host, so unmodified script requests, iframes and prefetches keep their
+  metadata and never receive grants. Running the builder with `--demos` on an existing demo
+  config adds the rule. It rejects a changed, duplicated or misplaced rule. To
+  test, open `/demo/<name>/<id>` in Chromium with the dashboard's service worker active,
+  through the loopback test instance, and confirm the app opens.
 - **Cross-origin defense.** A credentialed request a demo page aims at the main site — `fetch`
   or a WebSocket, both carry `Origin` — is denied `403` when its `Origin` is a demo subdomain.
   Demo subdomains and the main site share a registrable domain, so the browser would otherwise
