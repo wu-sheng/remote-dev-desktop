@@ -29,6 +29,9 @@ flowchart TB
       desk["desktop-server.service<br/>127.0.0.1:8090"]
       aoe["aoe-dashboard.service<br/>aoe serve, 127.0.0.1:8080"]
       gateway["demo-gateway.service<br/>127.0.0.1:8091"]:::opt
+      filegw["file-gateway.service<br/>files.sock only"]:::opt
+      transfers[("Transfers storage<br/>~/.local/share/remote-dev-desktop/transfers")]:::opt
+      cleanup["Daily cleanup schedule<br/>file-gateway cleanup, e.g. cron"]:::opt
       files[("AoE records and event store,<br/>agent logs, code view registry,<br/>/proc and /sys")]
       agents["Agent sessions<br/>Claude Code, Codex, Kiro, Antigravity"]
       worker["AoE Channels worker"]:::opt
@@ -56,6 +59,7 @@ flowchart TB
 
   desk -->|"reads"| files
   desk -->|"demo.sock"| gateway
+  desk -.->|"files.sock, /desk-api/transfers proxy"| filegw
   desk -->|"quota CLIs"| providers
   aoe -->|"starts"| agents
   aoe -->|"starts plugin"| worker
@@ -73,6 +77,10 @@ flowchart TB
   agents -->|"HTTPS"| providers
   mcp -->|"reads, registers roots"| files
   mcp -->|"demo.sock"| gateway
+  mcp -.->|"files.sock, /control/"| filegw
+  worker -.->|"files.sock, /control/events"| filegw
+  cleanup -.->|"files.sock, cleanup"| filegw
+  filegw -.->|"reads, writes"| transfers
   connector -.->|"Unix socket"| worker
   gateway -->|"HTTP on loopback"| apps
   apps -.->|"token exchange"| sso
@@ -85,7 +93,8 @@ flowchart TB
   The application backends listen on loopback or a Unix socket.
 - **Accounts.** The system manager runs HAProxy and Certbot. On this VM the HAProxy
   worker drops privileges to the `haproxy` account. AoE, the agents, desktop-server, the demo
-  gateway, demo apps and the AoE Channels worker all run as one workstation account, so they
+  gateway, the file gateway, demo apps and the AoE Channels worker all run as one workstation
+  account, so they
   share its files and rights. Run only trusted agents under it.
 - **Outbound.** Agents call their model services. The quota CLIs that desktop-server
   runs reach their providers. Demo apps may call an SSO
@@ -99,6 +108,7 @@ flowchart TB
 | `127.0.0.1:8090` | desktop-server | HAProxy |
 | `127.0.0.1:8091` | demo gateway (optional) | HAProxy |
 | `$XDG_RUNTIME_DIR/remote-dev-desktop/demo.sock` | demo gateway control API | desktop-server, `desktop-server mcp` |
+| `$XDG_RUNTIME_DIR/remote-dev-desktop/files.sock`, mode 0600 | file gateway (optional), its only listener | desktop-server, `desktop-server mcp`, the AoE Channels worker, the cleanup command |
 | `127.0.0.1:<port>` | a demo app | the demo gateway |
 | a private socket under the temp directory | AoE Channels worker (optional) | the Channels stdio connector |
 | `127.0.0.1:18443` | HAProxy test instance, only while an operator runs it | the operator |
@@ -107,8 +117,9 @@ flowchart TB
 
 ### Browser, on a computer or a phone
 
-A browser opens `/desktop`. The page has a top bar with Usage, File Workspaces, System and
-Published Sites above the AoE dashboard, which runs in a same-origin iframe. Code opens in a
+A browser opens `/desktop`. The page has a top bar with Usage, File Workspaces, System,
+Published Sites and File Transfers above the AoE dashboard, which runs in a same-origin
+iframe. Code opens in a
 panel over the dashboard. On a phone the top bar's controls move into **Menu**, and a large
 Send button under the dashboard presses the dashboard's own send button once. A browser that
 opens `/` goes to `/desktop`. The dashboard inside the frame, the Full screen button
@@ -150,19 +161,21 @@ loopback for Published Sites.
 
 desktop-server is one Go binary, run as `desktop-server.service` on `127.0.0.1:8090`. It has
 no login of its own, which is why it stays on loopback behind HAProxy. Its modules are
-`desktop`, `usage`, `codeview`, `system` and `demos`, and `/desk-api/healthz` lists them. It
-reads files on the machine and runs a few local programs (`git`, an embedded `python3` helper
-and the agents' quota CLIs). It reaches the demo gateway only through the gateway's control
-socket.
+`desktop`, `usage`, `codeview`, `system`, `demos` and `transfers`, and `/desk-api/healthz`
+lists them. It reads files on the machine and runs a few local programs (`git`, an embedded
+`python3` helper and the agents' quota CLIs). It reaches the demo gateway only through the
+gateway's control socket, and the file gateway only through `files.sock`.
 
 ### The `desktop-server mcp` helper
 
 `desktop-server mcp <site>` is the same binary as a stdio MCP server, registered with AoE as
 `desktop-code-view` by `scripts/register-code-view-mcp.py`. Each agent starts its own copy on
-demand. It serves `code_view_link` and the Published Sites tools (`demo_publish`, `demo_list`,
-`demo_unpublish`). It finds its AoE session from `AOE_INSTANCE_ID` or `AOE_ARTIFACT_DIR` and
-checks it against AoE's records. It writes code view roots to the same registry the service
-reads, and it talks to the demo gateway over the control socket. It opens no network port.
+demand. It serves `code_view_link`, the Published Sites tools (`demo_publish`, `demo_list`,
+`demo_unpublish`) and the [file tools](file-transfers.md#from-an-agent) (`file_*`). It finds
+its AoE session from `AOE_INSTANCE_ID` or `AOE_ARTIFACT_DIR` and checks it against AoE's
+records. It writes code view roots to the same registry the service reads, and it talks to the
+demo gateway over the control socket and to the file gateway's `/control/` API over
+`files.sock`. It opens no network port.
 
 ### Code view
 
@@ -215,6 +228,21 @@ exchange. Environment reservations are files under
 `~/.local/state/remote-dev-desktop/demo-gateway/environments/`. Demo hosts also need wildcard
 DNS and a wildcard certificate, set up in [haproxy/demo-setup.md](../haproxy/demo-setup.md).
 See [Published Sites](../README.md#published-sites).
+
+### File gateway (optional)
+
+The file gateway is an optional Go service, `file-gateway.service`, installed with
+`make install-file-gateway`. It has no network listener. Its only listener is the Unix socket
+`$XDG_RUNTIME_DIR/remote-dev-desktop/files.sock` (mode 0600, in a 0700 directory), and it
+refuses connections from other users. desktop-server proxies the browser's
+`/desk-api/transfers` calls to it, and the agents' file tools reach its `/control/` API on the
+same socket. It keeps transfers and their records in
+`~/.local/share/remote-dev-desktop/transfers`. It adds no port and needs no HAProxy change,
+since `/desk-api/` already goes to desktop-server behind the sign-in.
+
+The gateway does not clean up on its own. A daily schedule outside the repository, such as a
+user crontab entry, runs `file-gateway cleanup`, which asks the running gateway over the socket
+to remove expired transfers and leftovers. See [File Transfers](file-transfers.md).
 
 ### AoE Channels (optional)
 
@@ -275,6 +303,12 @@ and pending request, then submits the decision to AoE over loopback using the da
 `serve.token`. AoE consumes the same single-use request ID as the web dashboard. This path
 runs entirely in the plugin and AoE, even if the browser is closed.
 
+From v0.8.0, where the file gateway is installed, the worker polls its `GET /control/events`
+over `files.sock`. It tells the requesting session when the user completes an agent's upload
+or download request and sends Slack reminders for requests still waiting. Events carry ids,
+kinds and status only, never titles, file names or paths. See
+[Notifications in Slack](file-transfers.md#notifications-in-slack).
+
 ## Boot and lifecycles
 
 `loginctl enable-linger "$USER"` starts the workstation user's service manager at boot, and
@@ -289,6 +323,8 @@ with it every enabled user service. Nobody needs to log in.
 | agent sessions | AoE | the user, from the dashboard | Each session starts its own MCP servers. A session started before `make install` keeps the old tools until it restarts. |
 | `desktop-server.service` | user | boot | `Restart=always`. `make install` restarts it. Usage and System history are rebuilt in memory, and the code view registry stays on disk. |
 | `demo-gateway.service` (optional) | user | boot | `Restart=always`. A restart unpublishes every demo and keeps environment reservations. `make install` leaves it running. |
+| `file-gateway.service` (optional) | user | boot | `Restart=always`. A restart keeps stored transfers and cuts off transfers in progress. `make install` leaves it running. |
+| `file-gateway cleanup` (optional) | the operator's schedule, e.g. cron | once a day | Not installed by the repository. It exits non-zero while the gateway is down. |
 | demo apps | none | the agent | After an app restarts, the agent publishes it again for a new link. |
 | AoE Channels worker (optional) | AoE | `aoe serve`, while the plugin is enabled | Restarts with AoE. Running Codex and Kiro sessions then need a restart to get their tools back. |
 | `rddtests.slice` | user | `make install-test-slice` | Caps test jobs from `scripts/bounded` at 2 GiB each and 6 GiB in all. It runs no service. |
@@ -314,10 +350,14 @@ installs the new certificate for HAProxy, checks the config and reloads HAProxy.
 scripts/check-boot.sh
 curl -fsS http://127.0.0.1:8090/desk-api/healthz
 curl -fsS http://127.0.0.1:8091/healthz    # only where the demo gateway is installed
+curl -fsS --unix-socket "$XDG_RUNTIME_DIR/remote-dev-desktop/files.sock" \
+  http://file-gateway/healthz              # only where the file gateway is installed
 ```
 
 `scripts/check-boot.sh` is read-only. It checks lingering, `aoe-dashboard.service`,
 `desktop-server.service`, `haproxy.service`, `aoe-sync-web-token.path` and
-`snap.certbot.renew.timer`, plus the demo gateway and its `/healthz` where the gateway is
-installed. It does not check AoE Channels or Slack. Those steps are in
+`snap.certbot.renew.timer`, plus each of the demo and file gateways and its `/healthz` where
+that gateway is installed. It does not check the file gateway's cleanup schedule (see
+[Expiry, revocation and cleanup](file-transfers.md#expiry-revocation-and-cleanup)), AoE
+Channels or Slack. The Channels steps are in
 [AoE Channels](aoe-channels.md#verify).

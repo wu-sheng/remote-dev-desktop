@@ -3,9 +3,10 @@
 // usage (token, credit and quota usage of every agent account aoe has registered here),
 // codeview (the read-only code view at /code-view/{id}), system (this machine's CPU,
 // memory, disks, network and top processes, read-only) and demos (the Published Sites menu,
-// read from the demo gateway).
+// read from the demo gateway) and transfers (the desktop's file transfers, proxied to the files
+// service's socket).
 //
-// `desktop-server mcp https://<site>` runs the code_view_link and demo MCP tools on stdio
+// `desktop-server mcp https://<site>` runs the code_view_link, demo and file MCP tools on stdio
 // instead, for the agents aoe starts (see the README).
 package main
 
@@ -27,6 +28,7 @@ import (
 	"github.com/wu-sheng/remote-dev-desktop/internal/desktop"
 	"github.com/wu-sheng/remote-dev-desktop/internal/platform"
 	"github.com/wu-sheng/remote-dev-desktop/internal/system"
+	"github.com/wu-sheng/remote-dev-desktop/internal/transfers"
 	"github.com/wu-sheng/remote-dev-desktop/internal/usage"
 	"github.com/wu-sheng/remote-dev-desktop/web"
 )
@@ -46,12 +48,13 @@ func main() {
 	owner := flag.String("owner", "", "whose desktop it is: the pages are titled \"<owner>'s Remote Development Desktop\"")
 	stateDir := flag.String("state-dir", codeview.DefaultStateDir(home), "private directory for desktop-server's own state (the code view's roots)")
 	demoSocket := flag.String("demo-socket", demos.DefaultSocket(), "the demo gateway's private control socket, for Published Sites")
+	fileSocket := flag.String("file-socket", transfers.DefaultSocket(), "the file transfer service's private socket, for file transfers")
 	printLogin := flag.Bool("print-login-page", false, "write the sign-in page, titled for --owner, to stdout and exit (HAProxy serves it)")
 	debug := flag.Bool("debug", false, "log debug messages")
 	flag.Usage = func() {
 		out := flag.CommandLine.Output()
 		fmt.Fprintf(out, "Usage:\n  desktop-server [flags]                 serve the desktop platform\n"+
-			"  desktop-server [flags] mcp <site-url>  serve the code_view_link and demo MCP tools on stdio, links under <site-url>\n\nFlags:\n")
+			"  desktop-server [flags] mcp <site-url>  serve the code_view_link, demo and file MCP tools on stdio, links under <site-url>\n\nFlags:\n")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -65,9 +68,10 @@ func main() {
 	case flag.NArg() == 2 && flag.Arg(0) == "mcp":
 		// The launcher can terminate an idle stdio server while it waits for input.
 		tools := demos.Tools(demos.ToolOptions{Client: demos.NewClient(*demoSocket), Reserved: demos.PlatformPorts(*listen)})
+		tools = append(tools, transfers.Tools(transfers.ToolOptions{Client: transfers.NewClient(*fileSocket)})...)
 		err := codeview.ServeMCP(context.Background(), os.Stdin, os.Stdout, codeview.MCPOptions{
 			Home: home, AOEConfig: *aoeConfig, StateDir: *stateDir, PublicURL: flag.Arg(1), Version: "1",
-			Tools: tools, Instructions: demos.Instructions})
+			Tools: tools, Instructions: demos.Instructions + " " + transfers.Instructions})
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "desktop-server mcp:", err)
 			os.Exit(1)
@@ -100,6 +104,7 @@ func main() {
 		system.New(system.Options{}),
 		demos.New(demos.Options{Client: demos.NewClient(*demoSocket),
 			Sessions: codeview.NewSessions(home, *aoeConfig, *stateDir), Logger: log}),
+		transfers.New(transfers.Options{Socket: *fileSocket, Logger: log}),
 	)
 	ran := make(chan struct{})
 	go func() {

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Register this workstation's code_view_link and Published Sites tools with Agent of Empires."""
+"""Register this workstation's code_view_link, Published Sites and file transfer tools with Agent of Empires."""
 
 import argparse
 import json
@@ -9,8 +9,11 @@ import subprocess
 import sys
 
 NAME = "desktop-code-view"
-# The tools the stdio server must offer: the code view link and the Published Sites tools.
-TOOLS = ("code_view_link", "demo_publish", "demo_list", "demo_unpublish")
+# The tools the stdio server must offer: the code view link, the Published Sites tools and the
+# file transfer tools.
+TOOLS = ("code_view_link", "demo_publish", "demo_list", "demo_unpublish",
+         "file_mount", "file_unmount", "file_list", "file_request_upload", "file_request_download",
+         "file_request_status", "file_request_cancel", "file_link")
 
 
 def verify_tool(command):

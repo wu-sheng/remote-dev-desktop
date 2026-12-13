@@ -1,0 +1,37 @@
+# systemd user unit for the file gateway (file transfers). With lingering enabled
+# (loginctl enable-linger <user>) it starts at boot. It serves one private Unix socket under
+# the user's runtime directory (%t is $XDG_RUNTIME_DIR), mode 0600 and this user's only:
+# desktop-server proxies the desktop's /desk-api/transfers to it, and the agents' MCP tools
+# use its /control/ API. It never listens on a network address. Transfers are kept in
+# ~/.local/share/remote-dev-desktop/transfers (inbox/, sessions/, partial/), so a restart
+# keeps them; an upload or download in progress during a restart is cut off.
+#
+# The hardening below needs no user namespace (seccomp and resource limits only), so it works
+# in a user manager on a stock Ubuntu with unprivileged user namespaces restricted.
+[Unit]
+Description=Remote development desktop file gateway (file-gateway)
+
+[Service]
+ExecStart=%h/.local/bin/file-gateway --root %h/.local/share/remote-dev-desktop/transfers --socket %t/remote-dev-desktop/files.sock
+Restart=always
+RestartSec=3
+UMask=0077
+MemoryMax=512M
+MemorySwapMax=0
+TasksMax=256
+LimitNOFILE=4096
+NoNewPrivileges=yes
+# The gateway only talks over its Unix socket.
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=default.target

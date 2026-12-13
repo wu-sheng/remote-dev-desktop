@@ -12,6 +12,9 @@ bar. A platform server, desktop-server, feeds the top bar's features.
 - **System** charts the machine's CPU, memory, disks and network over the last 15 minutes.
 - **[Auto and Leaving](docs/aoe-channels.md#auto-and-leaving)** control Slack delivery across sessions. The profile shows the time left before automatic forwarding.
 - **Published Sites** gives web apps that agents run on the machine an https link each.
+- **[File Transfers](docs/file-transfers.md)** moves files between the browser and the
+  machine: the agents' waiting requests, a Personal Inbox that no agent is told about (copy a
+  transfer's folder path to share it), and each AoE session's transfers.
 
 It works in a desktop browser, on a phone and as an installed home-screen app.
 
@@ -21,6 +24,7 @@ It works in a desktop browser, on a phone and as an installed home-screen app.
 | --- | --- |
 | [docs/architecture.md](docs/architecture.md) | the processes, network and account boundaries, boot and lifecycles, with a diagram |
 | this README | each feature, the API, build and test, deploy and security notes |
+| [docs/file-transfers.md](docs/file-transfers.md) | File Transfers: the desktop panel, the agents' file tools, storage, limits, cleanup and the file gateway's API |
 | [haproxy/demo-setup.md](haproxy/demo-setup.md) | HAProxy routing, DNS and certificate for Published Sites |
 | [deploy/demo-renewal.md](deploy/demo-renewal.md) | renewing the wildcard demo certificate |
 | [docs/aoe-channels.md](docs/aoe-channels.md) | the optional AoE Channels plugin, for choosing a session and answering agent questions in Slack |
@@ -36,12 +40,16 @@ browser ──https──▶ HAProxy ─┬─ /login                    sign-in
                              │  <label>.demo.<domain>          (optional)
                              └─ everything else           ─▶ aoe dashboard   127.0.0.1:8080
 
+desktop-server ── /desk-api/transfers ──▶ files.sock ──▶ file-gateway (optional)
+
 aoe ──starts──▶ agent sessions ──stdio──▶ desktop-server mcp ──▶ code view registry,
-                                                                demo gateway socket
+                                                                demo gateway socket,
+                                                                file gateway socket
 ```
 
 [docs/architecture.md](docs/architecture.md) has the full diagram, with the agents' outbound
-connections, SSO for demo apps, token sync, certificate renewal and AoE Channels.
+connections, SSO for demo apps, token sync, certificate renewal, AoE Channels and the
+[file gateway](docs/file-transfers.md).
 
 - **HAProxy** handles desktop authentication. It has one user in a userlist, sets a session
   cookie after sign-in and rate-limits failed attempts. The demo gateway checks each demo's
@@ -49,7 +57,8 @@ connections, SSO for demo apps, token sync, certificate renewal and AoE Channels
 - **`/login`** is a static page HAProxy serves itself, so signing in works even when
   desktop-server is down.
 - **`/desktop`** is the desktop frame. desktop-server serves it. Its top bar (usage, File
-  Workspaces, System, Published Sites, Slack mode, connection, full screen, log out) sits above the
+  Workspaces, System, Published Sites, File Transfers, Slack mode, connection, full screen, log
+  out) sits above the
   dashboard in a same-origin iframe. If desktop-server is down, HAProxy sends `/desktop` to the
   plain dashboard instead. A browser that opens the site's root (`/`) itself is sent to
   `/desktop`. The dashboard in the frame, the "Full screen" button (`/?plain`) and the installed
@@ -69,13 +78,20 @@ connections, SSO for demo apps, token sync, certificate renewal and AoE Channels
 - **desktop-server** is the platform, one Go binary on loopback, standard library only. Each
   feature is a module that registers its own handlers. API calls live under `/desk-api/`.
 - **`desktop-server mcp`** is the same binary as a stdio MCP server that each agent starts for
-  itself. It serves `code_view_link` and the Published Sites tools (see
+  itself. It serves `code_view_link`, the Published Sites tools and the
+  [file tools](docs/file-transfers.md#from-an-agent) (see
   [The code_view_link MCP tool](#the-code_view_link-mcp-tool)).
 - **demo-gateway** serves Published Sites. It is a separate Go service on loopback, installed
   only on hosts that serve demos. It keeps the published demos in memory and gives each its own
   host, `<id>.demo.<domain>` or a fixed `<environment>.demo.<domain>`. desktop-server and the
   agents' MCP tools reach it only on its private control socket. HAProxy's demo routing is in
   [haproxy/demo-setup.md](haproxy/demo-setup.md).
+- **file-gateway** serves [File Transfers](docs/file-transfers.md). It is a separate, opt-in
+  Go service with no network listener, only the private socket
+  `$XDG_RUNTIME_DIR/remote-dev-desktop/files.sock` (mode 0600). desktop-server proxies the
+  browser's `/desk-api/transfers` calls to it, and the agents' file tools use its private
+  `/control/` API on the same socket. It keeps the files in
+  `~/.local/share/remote-dev-desktop/transfers`.
 - **aoe** runs as its own user service, `aoe-dashboard.service`, and starts the agent sessions.
   The optional [AoE Channels](docs/aoe-channels.md) plugin can
   [adjust Slack notifications](docs/aoe-channels.md#auto-and-leaving) when you switch between
@@ -86,6 +102,8 @@ connections, SSO for demo apps, token sync, certificate renewal and AoE Channels
 ```
 cmd/desktop-server/     the platform server (flags, wiring, graceful shutdown)
 cmd/demo-gateway/       the demo gateway service; internal/demogateway/ is its code
+cmd/file-gateway/       the file gateway service and its cleanup command; internal/filegateway/
+                        is its code (storage, the browser and agent APIs, cleanup, events)
 internal/platform/      Module interface, /desk-api/healthz, JSON helpers
 internal/desktop/       module: serves the /desktop page
 internal/usage/         module: agent account discovery, log readers, quota CLIs, /desk-api/usage
@@ -96,19 +114,23 @@ internal/system/        module: the machine's CPU, memory, disks, network and to
 internal/demos/         module: Published Sites (/desk-api/demos), the client of the demo
                         gateway's control socket, and the demo_publish, demo_list and
                         demo_unpublish MCP tools
+internal/transfers/     module: the /desk-api/transfers proxy to the file gateway's socket, its
+                        client, and the file_* MCP tools
 web/                    desktop.html (with desktop-workspaces.js, desktop-system.js,
-                        desktop-demos.js and desktop-sendbar.js inline), code-view.{html,js,css} and
+                        desktop-demos.js and desktop-sendbar.js inline), desktop-transfers.{js,css}
+                        (the File Transfers panel), code-view.{html,js,css} and
                         login.html, embedded in the binary; login.html is rendered for HAProxy at
                         install; testdata/ has the page scripts' tests (Node) and their fixtures
 haproxy/                build-configs.py: adds the desktop, code view and platform rules to the live
                         config; test_build_configs.py checks it on a made-up config;
                         test_demo_auth.py checks the certificate hooks; demo-setup.md: the opt-in
                         demo routing
-deploy/                 systemd user units: desktop-server's and the demo gateway's services, and
+deploy/                 systemd user units: desktop-server's, the demo gateway's and the file
+                        gateway's services, and
                         the test slice; the demo certificate's Certbot hooks (aoe-demos-auth,
                         52-aoe-haproxy-demos) and demo-renewal.md
 docs/                   architecture.md: processes, network and boot; aoe-channels.md: the optional
-                        Slack plugin
+                        Slack plugin; file-transfers.md: File Transfers
 scripts/                bounded (the test runner), register-code-view-mcp.py, check-boot.sh
 ```
 
@@ -118,7 +140,7 @@ All calls need a signed-in session (HAProxy returns 401 otherwise).
 
 | Call | What it does |
 | --- | --- |
-| `GET /desk-api/healthz` | `{"ok":true,"modules":["codeview","demos","desktop","system","usage"]}` |
+| `GET /desk-api/healthz` | `{"ok":true,"modules":["codeview","demos","desktop","system","transfers","usage"]}` |
 | `GET /desk-api/usage` | the latest usage report for every account (below) |
 | `POST /desk-api/usage/refresh` | asks for fresh plan limits now, except those fetched under a minute ago; `202 {"refreshing":["claude", …]}` |
 | `GET /desk-api/system?run=<run>&since=<seq>` | the machine's newest gauges and the samples after `since` of `run`, all of the last 15 minutes without them (see [System](#system)) |
@@ -137,6 +159,7 @@ All calls need a signed-in session (HAProxy returns 401 otherwise).
 | `POST /desk-api/channels/heartbeat` | report an open or closing desktop tab and explicit dashboard activity |
 | `GET /desk-api/demos` | the published sites, by name (see [Published Sites](#published-sites)): `{"demos": [{"id", "name", "url", "status", "session_title"}]}`, with `url` the demo's own origin (`https://<id>.demo.<domain>/`, or `https://<environment>.demo.<domain>/` for a static environment; `""` when the gateway's link is not of the expected shape) and `session_title` only while aoe has the session that published the site; `503 {"state": "offline"}` while the demo gateway is not running |
 | `DELETE /desk-api/demos/{id}` | unpublishes a demo, whichever session published it; the app keeps running. Needs `X-Desk-Request: 1` and the site's own `Origin`, otherwise `403`; `204` when done |
+| `/desk-api/transfers…` | File Transfers: list, create, upload, download, ZIP, complete, mount, unmount and delete, proxied to the file gateway (see [its API](docs/file-transfers.md#api)); `503` while the gateway is not running |
 
 The code view calls are read-only (GET only). A root that is gone answers `410` with
 `"state": "gone"`, one whose directory was replaced `410` with `"state": "replaced"`.
@@ -398,8 +421,11 @@ any other frame on this site it opens the desktop in a new tab.
 ### The `code_view_link` MCP tool
 
 `desktop-server mcp https://remotedev.ws` is an MCP server on stdio, registered with AoE as
-`desktop-code-view`. It serves `code_view_link` and the Published Sites tools (`demo_publish`,
-`demo_list`, `demo_unpublish`; see [From an agent](#from-an-agent)).
+`desktop-code-view`. It serves `code_view_link`, the Published Sites tools (`demo_publish`,
+`demo_list`, `demo_unpublish`; see [From an agent](#from-an-agent)) and the file tools
+(`file_request_upload`, `file_request_download`, `file_mount`, `file_unmount`, `file_list`,
+`file_request_status`, `file_request_cancel`, `file_link`; see
+[docs/file-transfers.md](docs/file-transfers.md#from-an-agent)).
 `code_view_link(root, file?, line?)` returns a complete link such as
 `https://remotedev.ws/code-view/k3jx…?file=src/main.go&line=42` that an agent can post in its
 session.
@@ -759,6 +785,20 @@ at `$XDG_RUNTIME_DIR/remote-dev-desktop/demo.sock`. `make install` never restart
 deploying the desktop leaves published demos alone; reinstalling the gateway unpublishes them.
 Its HAProxy routing, DNS and certificate are in [haproxy/demo-setup.md](haproxy/demo-setup.md).
 
+On a host that serves [File Transfers](docs/file-transfers.md), install the file gateway once,
+and schedule its cleanup once a day (see
+[Expiry, revocation and cleanup](docs/file-transfers.md#expiry-revocation-and-cleanup)):
+
+```sh
+make install-file-gateway                     # file-gateway as a systemd user service on its private socket
+~/.local/bin/file-gateway cleanup --dry-run   # counts what cleanup would remove; removes nothing
+```
+
+It is a user service of its own, with no network listener, only
+`$XDG_RUNTIME_DIR/remote-dev-desktop/files.sock` (mode 0600). It keeps transfers in
+`~/.local/share/remote-dev-desktop/transfers`, so a restart keeps them but cuts off transfers
+in progress. `make install` never restarts it. It needs no HAProxy change.
+
 ### Agent registration and VM startup
 
 After installing the feature binary, register its MCP tools from the same checkout:
@@ -770,23 +810,25 @@ scripts/register-code-view-mcp.py --check codex
 scripts/check-boot.sh
 ```
 
-The registration script verifies the installed binary advertises `code_view_link`,
-`demo_publish`, `demo_list` and `demo_unpublish`, and can be run again. A binary built before
-Published Sites fails the check: run `make install` first.
+The registration script verifies the installed binary advertises `code_view_link`, the demo
+tools and the eight file tools, and can be run again. A binary built before File Transfers
+fails the check: run `make install` first.
 It defaults to the installed `desktop-server` and `https://remotedev.ws`; see `--help` for overrides.
 AoE forwards the global stdio registration to supported structured-view agents at session startup.
 For terminal sessions, configure the agent's native MCP client with the same executable and
 the two arguments `mcp` and `https://remotedev.ws`. The agent process needs access to the binary,
-the worktree, the same per-user registry as the desktop service and, for the demo tools, the
-gateway's control socket.
+the worktree, the same per-user registry as the desktop service and, for the demo and file
+tools, the gateways' sockets.
 
 On the remotedev.ws VM, HAProxy runs as a system service. AoE and desktop-server run as
 enabled systemd user services with lingering enabled, and so does the demo gateway where it is
 installed. The web viewer is embedded in desktop-server. Each agent launches the stdio MCP
 server on demand and its registration persists across boots. The token-sync path unit and
 certificate-renewal timer are also enabled. Run the boot check as the workstation user to
-verify lingering and those five units; where the demo gateway is installed it also checks that
-unit and its `/healthz`, and elsewhere it says the gateway is not installed and still passes.
+verify lingering and those five units. Where the demo or file gateway is installed, it also
+checks that unit and its `/healthz` (the file gateway's over its socket, with `curl`).
+Elsewhere it says the gateway is not installed and still passes. The file gateway's daily
+cleanup schedule is not checked.
 It does not check the optional AoE Channels plugin or Slack. Those checks are in
 [docs/aoe-channels.md](docs/aoe-channels.md#verify), and
 [docs/architecture.md](docs/architecture.md#boot-and-lifecycles) lists every unit and what
@@ -870,6 +912,13 @@ session; it still proxies to the real aoe and desktop-server.
   gateway and logs only the demo's id. The menu shows the demos' names and links as text and
   opens them with `noopener noreferrer`. The MCP tools never connect to the app; the gateway
   checks its listener.
+- File Transfers keeps its files in `~/.local/share/remote-dev-desktop/transfers` (directories
+  0700, files 0600). The file gateway listens only on a 0600 socket and accepts this user's
+  connections only. desktop-server passes on only the browser API's routes, with no cookies or
+  session header, and every change needs `X-Desk-Request` and the site's exact `Origin`. Files
+  download as attachments, never as previews. The agent API's session scoping prevents
+  mistakes between sessions. It is not a boundary against a process of the same user (see
+  [Trust boundary](docs/file-transfers.md#trust-boundary)).
 
 ## License
 

@@ -1,0 +1,140 @@
+/* Files (desktop-transfers.js): on wide screens one Files dropdown opens File Workspaces or File
+   Transfers and lists the requests waiting; on phones the Menu holds both buttons directly. */
+#codeBtn,#xferBtn{display:none}
+.fbadge{display:inline-flex;align-items:center;justify-content:center;min-width:17px;height:17px;padding:0 5px;border-radius:999px;background:var(--orange);color:#0b0d12;font-size:11px;font-weight:700;font-variant-numeric:tabular-nums;line-height:1}
+.fbadge[hidden]{display:none}
+#filesmenu{position:fixed;z-index:3;top:calc(50px + env(safe-area-inset-top));left:max(8px,env(safe-area-inset-left));width:min(420px,calc(100vw - 16px));max-height:calc(100dvh - 64px - env(safe-area-inset-top));overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;background:var(--panel);border:1px solid #262c37;border-radius:12px;box-shadow:0 24px 60px rgba(0,0,0,.5);padding:6px;display:none}
+#filesmenu.open{display:block}
+#filesmenu:focus{outline:none}
+#filesmenu .fmtitle{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);margin:0}
+.fmitem,.fmreq{display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;padding:9px 12px;border:0;border-radius:8px;background:none;color:var(--text);font:inherit;text-align:left;cursor:pointer}
+.fmitem:hover,.fmreq:hover{background:#171b24}
+.fmitem:focus-visible,.fmreq:focus-visible{outline:2px solid var(--accent);outline-offset:-2px;background:#171b24}
+.fmitem b,.fmreq b{display:inline-flex;align-items:center;gap:8px;font-weight:600;overflow-wrap:anywhere}
+.fmitem small,.fmreq small{color:var(--muted);font-size:12px;overflow-wrap:anywhere}
+.fmpend{margin-top:4px;padding-top:6px;border-top:1px solid #1b2029}
+.fmpend h3{margin:0;padding:2px 12px 4px;font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--orange)}
+.fmreq{border-left:3px solid var(--orange);border-radius:0 8px 8px 0}
+.fmmore{margin:4px 12px;color:var(--muted);font-size:12px}
+/* File Transfers: centered under the top bar like System, up to 1040 px; the whole width on phones */
+#xferpanel{position:fixed;z-index:3;top:calc(50px + env(safe-area-inset-top));left:max(8px,env(safe-area-inset-left));right:max(8px,env(safe-area-inset-right));margin:0 auto;max-width:1040px;max-height:calc(100vh - 58px - env(safe-area-inset-top) - env(safe-area-inset-bottom));max-height:calc(100dvh - 58px - env(safe-area-inset-top) - env(safe-area-inset-bottom));overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;background:var(--panel);border:1px solid #262c37;border-radius:12px;box-shadow:0 24px 60px rgba(0,0,0,.5);display:none}
+#xferpanel.open{display:block}
+#xferpanel:focus{outline:none}
+#xferpanel [hidden]{display:none!important}
+.xhdr{position:sticky;top:0;z-index:1;display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;padding:10px 14px;border-bottom:1px solid #1b2029;background:var(--panel)}
+.xhdr h2{margin:0;font-size:14px;font-weight:650}
+.xhbtns{display:flex;gap:6px;margin-left:auto}
+.xhdr .btn{height:26px}
+.xstatus{order:3;flex-basis:100%;color:var(--muted);font-size:12px;overflow-wrap:anywhere}
+.xstatus:empty{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.btn.prime{border-color:rgba(227,164,71,.55);background:rgba(227,164,71,.12);color:var(--accent);font-weight:600}
+.btn.prime:hover{border-color:rgba(227,164,71,.8);background:rgba(227,164,71,.18)}
+#xferpanel .btn:disabled{opacity:.5;cursor:default}
+#xferpanel .btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.xstate{padding:18px 16px}
+.xmsg{margin:0;font-weight:600}
+.xstate.bad .xmsg{color:var(--bad)}
+.xsub{margin:4px 0 0;color:var(--muted);font-size:12px}
+.xstate .btn{margin-top:10px}
+.xlist{padding:4px 0 10px}
+.xsec{padding:8px 14px 4px}
+.xsec h3{margin:0 0 6px;font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);overflow-wrap:anywhere}
+.xpend h3{color:var(--orange)}
+.xempty{margin:4px 0;color:var(--muted);font-size:12.5px}
+.xcard{display:flex;flex-direction:column;align-items:stretch;gap:3px;width:100%;margin:0 0 6px;padding:9px 12px;border:1px solid #1f2530;border-radius:10px;background:#0e1118;color:var(--text);font:inherit;text-align:left;cursor:pointer}
+.xcard:hover{border-color:#2f3643;background:#121620}
+.xcard:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.xcard.pending{border-color:rgba(255,138,61,.45);box-shadow:inset 3px 0 0 var(--orange)}
+.xcard.done{opacity:.72}
+.xctop{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;min-width:0}
+.xctitle{font-weight:600;overflow-wrap:anywhere}
+.xcmeta{color:var(--muted);font-size:12px;overflow-wrap:anywhere}
+.xcmsg{color:#c9cdd6;font-size:12.5px;overflow-wrap:anywhere;white-space:pre-wrap}
+.xbadge{display:inline-flex;align-items:center;height:18px;padding:0 7px;border-radius:999px;border:1px solid var(--line);background:#121620;color:#c9cdd6;font-size:11px;white-space:nowrap}
+.xbadge.sens{border-color:rgba(240,122,128,.45);color:#ffb1b5}
+.xbadge.k-upload,.xbadge.k-download{border-color:rgba(255,138,61,.4);color:#ffc29b}
+.xbadge.st-completed{border-color:rgba(63,191,169,.45);color:var(--ok)}
+/* New transfer */
+.xform{margin:10px 14px;padding:12px 14px;border:1px solid #1f2530;border-radius:10px;background:#0e1118;display:flex;flex-direction:column;gap:10px}
+.xform h3{margin:0;font-size:13px;font-weight:650}
+.xfield{display:flex;flex-direction:column;gap:4px;min-width:0;margin:0;padding:0;border:0;font-size:12.5px;color:#c9cdd6}
+.xfield legend{padding:0;margin-bottom:4px}
+.xrow{display:flex;flex-wrap:wrap;gap:10px}.xrow .xfield{flex:1 1 200px}
+.xinput{height:32px;padding:0 10px;border-radius:7px;border:1px solid var(--line);background:#0b0d12;color:var(--text);font:inherit;font-size:13px;min-width:0;width:100%}
+.xinput:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.xkinds{display:flex;flex-direction:column;gap:6px}
+.xradio,.xcheck{display:flex;align-items:flex-start;gap:8px;font-size:12.5px;color:var(--text);cursor:pointer}
+.xradio input,.xcheck input{margin:2px 0 0;accent-color:var(--accent);width:16px;height:16px;flex:none}
+.xradio span,.xcheck span{display:flex;flex-direction:column;gap:1px;min-width:0}
+.xradio small,.xcheck small{color:var(--muted);font-size:12px}
+.xconfirm{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:8px 0 0;padding-top:8px;border-top:1px dashed #232934}
+.xq{flex:1 1 240px;margin:0;font-size:12px;color:#c9cdd6}
+.xqbtns{display:flex;gap:6px}
+.xerr{margin:6px 0 0;font-size:12px;color:var(--bad);overflow-wrap:anywhere}
+.xgone{margin:8px 14px 0}
+/* one transfer */
+.xdetail{padding:10px 14px 14px}
+.xdhead{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin-top:10px}
+.xdtitle{margin:0;font-size:15px;font-weight:650;overflow-wrap:anywhere}
+.xdtitle:focus{outline:none}
+.xbadges{display:flex;flex-wrap:wrap;gap:4px}
+.xdmeta{margin:4px 0 0;color:var(--muted);font-size:12px;overflow-wrap:anywhere}
+.xdmsg{margin:8px 0 0;padding:8px 10px;border-radius:8px;background:#0e1118;border:1px solid #1f2530;font-size:12.5px;white-space:pre-wrap;overflow-wrap:anywhere}
+.xrules{margin:8px 0 0;font-size:12.5px;color:#c9cdd6}
+/* a Personal Inbox transfer's folder on this machine, and the copy-by-hand fallback */
+.xwhere,.xmanual{margin:8px 0 0;font-size:12px;color:var(--muted)}
+.xwnote{margin:0 0 4px;overflow-wrap:anywhere}
+.xwrow{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;min-width:0}
+.xpath{flex:1 1 260px;min-width:0;font:12px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:#c9cdd6;overflow-wrap:anywhere;word-break:break-all;user-select:all;-webkit-user-select:all}
+.xwhere .btn,.xmanual .btn{height:26px}
+.xmlabel{display:block;margin-bottom:4px;color:var(--warn);overflow-wrap:anywhere}
+.xmtext{flex:1 1 260px;width:auto;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px}
+.xacts{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;margin-top:10px}
+.xwhy{color:var(--muted);font-size:12px;overflow-wrap:anywhere}
+.xdrop{margin-top:12px;padding:16px;border:1.5px dashed #2f3643;border-radius:10px;background:#0e1118;text-align:center}
+.xdrop.over{border-color:var(--accent);background:rgba(227,164,71,.06)}
+.xpick{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden;pointer-events:none}
+.xdroprow{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:8px 10px}
+.xdroptext{color:var(--muted);font-size:12.5px}
+.xdrophint{margin:8px 0 0;color:var(--muted);font-size:12px}
+.xrefused{margin-top:8px;padding:8px 10px;border-radius:8px;border:1px solid rgba(240,122,128,.35);background:rgba(240,122,128,.06);font-size:12px;color:#ffb1b5}
+.xrefused p{margin:2px 0;overflow-wrap:anywhere}
+.xqueue{margin-top:10px}
+.xqbar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;font-size:12px;color:#c9cdd6}
+.xqlist,.xflist{list-style:none;margin:6px 0 0;padding:0}
+.xqitem{display:grid;grid-template-columns:minmax(0,1fr) minmax(80px,180px) auto auto;align-items:center;gap:4px 10px;padding:6px 0;border-bottom:1px solid #161a22;font-size:12.5px}
+.xqname{display:flex;flex-direction:column;min-width:0}
+.xqname b{font-weight:600;overflow-wrap:anywhere}
+.xqname small{color:var(--muted);font-size:11px}
+.xprog{width:100%;height:6px;accent-color:var(--accent)}
+.xqst{color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.xqitem[data-status="failed"] .xqst{color:var(--bad)}
+.xqitem[data-status="done"] .xqst{color:var(--ok)}
+.xqacts,.xfacts,.xdl{display:flex;gap:6px}
+.xfiles{margin-top:14px}
+.xtools{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px}
+.xsearch{flex:1 1 220px;width:auto}
+.xall{align-items:center}
+.xdl{margin-left:auto;flex-wrap:wrap}
+.xplan,.xnote{margin:8px 0 0;font-size:12px;color:var(--warn)}
+.xnote{color:var(--muted)}
+.xfile{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:4px 10px;padding:6px 0;border-bottom:1px solid #161a22}
+.xfile:last-child{border-bottom:0}
+.xfname{display:flex;align-items:flex-start;gap:8px;min-width:0;cursor:pointer}
+.xfname input{margin:2px 0 0;accent-color:var(--accent);width:16px;height:16px;flex:none}
+.xfn{font:12.5px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;overflow-wrap:anywhere;min-width:0}
+.xfsize{color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.xfile .xconfirm,.xfile .xerr{grid-column:1/-1}
+.xfile .btn,.xqitem .btn{height:26px}
+@media (max-width:700px){
+ #filesBtn{display:none}
+ #codeBtn,#xferBtn{display:inline-flex}
+ #xferpanel{left:max(6px,env(safe-area-inset-left));right:max(6px,env(safe-area-inset-right));border-radius:10px}
+ .xhdr .btn,.xacts .btn,.xwhere .btn,.xmanual .btn,.xform .btn,.xdl .btn,.xdrop .btn,.xfile .btn,.xqitem .btn,.xconfirm .btn{height:40px}
+ .xinput{height:40px;font-size:16px}
+ .xqitem{grid-template-columns:minmax(0,1fr) auto;}
+ .xqitem .xprog{grid-column:1/-1;grid-row:2}
+ .xfile{grid-template-columns:minmax(0,1fr) auto}
+ .xfacts{grid-column:1/-1;justify-content:flex-end}
+ .xdl{margin-left:0;width:100%}.xdl .btn{flex:1 1 auto;justify-content:center}
+}

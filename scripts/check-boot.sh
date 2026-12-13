@@ -41,3 +41,25 @@ if systemctl --user cat demo-gateway.service >/dev/null 2>&1; then
 else
     echo 'demo-gateway.service: not installed (demo gateway is opt-in)'
 fi
+
+# The file gateway is opt-in too (make install-file-gateway). It listens only on its private
+# socket, so its /healthz is checked over that socket.
+if systemctl --user cat file-gateway.service >/dev/null 2>&1; then
+    check_unit file-gateway.service --user
+    runtime=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}
+    sock=$runtime/remote-dev-desktop/files.sock
+    if [ ! -S "$sock" ]; then
+        echo "file-gateway.service is active but its socket $sock is missing" >&2
+        exit 1
+    fi
+    if command -v curl >/dev/null 2>&1; then
+        if curl -fsS -o /dev/null --max-time 5 --unix-socket "$sock" http://file-gateway/healthz; then
+            echo 'file-gateway.service: /healthz ok'
+        else
+            echo "file-gateway.service is active but /healthz on $sock did not answer" >&2
+            exit 1
+        fi
+    fi
+else
+    echo 'file-gateway.service: not installed (file gateway is opt-in)'
+fi

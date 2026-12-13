@@ -363,6 +363,7 @@ a.sname:hover{color:var(--accent)}
    keyboard and the composer above it; the keyboard covers the home indicator. */
 html.desk-kb body{position:fixed;left:0;right:0;top:var(--desk-kb-top,0px);height:var(--desk-kb-h,100dvh)}
 html.desk-kb .sendbar{padding-bottom:6px}
+/*desktop-transfers.css*/
 </style>
 </head>
 <body>
@@ -376,7 +377,9 @@ html.desk-kb .sendbar{padding-bottom:6px}
   <button id="menuToggle" class="btn" type="button" aria-controls="features" aria-expanded="false">Menu ▾</button>
   <nav id="features" aria-label="Desktop tools">
     <button class="usage" id="usage" type="button" title="Agent usage" aria-expanded="false" aria-controls="panel"><span class="pill all"><span class="lbl">Usage</span></span></button>
+    <button class="btn dropdown" id="filesBtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="filesmenu" aria-label="Files" title="File Workspaces and File Transfers">Files<span class="fbadge" hidden aria-hidden="true"></span><svg class="chev" width="10" height="10" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
     <button class="btn dropdown" id="codeBtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="codepanel">File Workspaces<svg class="chev" width="10" height="10" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    <button class="btn dropdown" id="xferBtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="xferpanel" aria-label="File Transfers" title="Upload and download files">File Transfers<span class="fbadge" hidden aria-hidden="true"></span><svg class="chev" width="10" height="10" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
     <button class="btn dropdown" id="sysBtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="syspanel" title="This machine's CPU, memory, disks and network">System<svg class="chev" width="10" height="10" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
     <button class="btn dropdown" id="demoBtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="demopanel" title="Web apps the agents published, each at a link of its own"><span class="label-wide">Published Sites</span><span class="label-short">Sites</span><svg class="chev" width="10" height="10" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
   </nav>
@@ -435,6 +438,8 @@ html.desk-kb .sendbar{padding-bottom:6px}
 <div id="codepanel" role="dialog" aria-label="File Workspaces" tabindex="-1"></div>
 <div id="syspanel" role="dialog" aria-labelledby="sysTitle" tabindex="-1"></div>
 <div id="demopanel" role="dialog" aria-labelledby="demoTitle" tabindex="-1"></div>
+<div id="filesmenu" role="dialog" aria-labelledby="filesTitle" tabindex="-1"></div>
+<div id="xferpanel" role="dialog" aria-labelledby="xferTitle" tabindex="-1"></div>
 <div id="safeArea" aria-hidden="true"></div>
 <div id="stage">
   <iframe id="app" title="Agent of Empires dashboard" allow="clipboard-read; clipboard-write; fullscreen; microphone"></iframe>
@@ -462,10 +467,11 @@ html.desk-kb .sendbar{padding-bottom:6px}
 <script>/*desktop-demos.js*/</script>
 <script>/*desktop-sendbar.js*/</script>
 <script>/*desktop-channels.js*/</script>
+<script>/*desktop-transfers.js*/</script>
 <script>
 (function () {
   var frame = document.getElementById("app"), unframe = document.getElementById("unframe");
-  var W = window.DeskWorkspaces;
+  var W = window.DeskWorkspaces, T = window.DeskTransfers;
   var base = document.title; // the page's own title, with its owner's name
   document.getElementById("hostname").textContent = location.host;
 
@@ -483,10 +489,14 @@ html.desk-kb .sendbar{padding-bottom:6px}
     return location.origin + "/";
   }
   var start = safe(dec(location.hash.slice(1)));
+  // A transfer link (/desktop?transfer=<id>) opens File Transfers at that transfer. The query
+  // is the desktop's own: it leaves the address bar at once and never reaches the dashboard.
+  var wantTransfer = T.linkTarget(location.href, location.origin);
+  if (location.search) history.replaceState(history.state, "", location.pathname + location.hash);
   // HAProxy sends a browser that opens the site's root to this page. The installed app (home
   // screen) keeps the plain dashboard: remember that in a cookie HAProxy reads, then go there.
   // If the cookie does not stick, stay here rather than bounce between the two pages.
-  if (location.hash === "#/" && (navigator.standalone === true || matchMedia("(display-mode: standalone)").matches)) {
+  if (!wantTransfer && location.hash === "#/" && (navigator.standalone === true || matchMedia("(display-mode: standalone)").matches)) {
     document.cookie = "desk_plain=1; Path=/; Max-Age=31536000; Secure; SameSite=Lax";
     if (/(^|;\s*)desk_plain=1(;|$)/.test(document.cookie)) { location.replace(start); return; }
   }
@@ -829,7 +839,7 @@ html.desk-kb .sendbar{padding-bottom:6px}
   usageBtn.addEventListener("click", function (e) {
     e.stopPropagation();
     var open = !panel.classList.contains("open");
-    closeMenu(); closeCode(); closeSystem(); closeDemos(); closeConn(); closeProfile();
+    closeMenu(); closeCode(); closeSystem(); closeDemos(); closeConn(); closeProfile(); closeFiles(); closeTransfers();
     panel.classList.toggle("open", open);
     usageBtn.setAttribute("aria-expanded", String(open));
     if (open) { renderPanel(); if (Date.now() - loadedAt > 30000) load(); }
@@ -841,7 +851,7 @@ html.desk-kb .sendbar{padding-bottom:6px}
   }
   menuToggle.addEventListener("click", function (e) {
     e.stopPropagation();
-    closePanel(); closeCode(); closeSystem(); closeDemos(); closeConn(); closeProfile();
+    closePanel(); closeCode(); closeSystem(); closeDemos(); closeConn(); closeProfile(); closeFiles(); closeTransfers();
     menuToggle.setAttribute("aria-expanded", String(features.classList.toggle("open")));
   });
   function closePanel() { panel.classList.remove("open"); usageBtn.setAttribute("aria-expanded", "false"); }
@@ -851,6 +861,9 @@ html.desk-kb .sendbar{padding-bottom:6px}
     if (!codePanel.contains(e.target)) closeCode();
     if (!sysPanel.contains(e.target)) closeSystem();
     if (!demoPanel.contains(e.target)) closeDemos();
+    if (!filesMenu.contains(e.target)) closeFiles();
+    // A control the panel just re-rendered has left the page; its click was inside the panel.
+    if (!xferPanel.contains(e.target) && e.target.isConnected !== false) closeTransfers();
     if (!connPanel.contains(e.target) && !connBtn.contains(e.target)) closeConn();
     if (!profilePanel.contains(e.target) && !profileBtn.contains(e.target)) closeProfile();
   });
@@ -859,9 +872,10 @@ html.desk-kb .sendbar{padding-bottom:6px}
     if (e.key !== "Escape") return;
     var any = panel.classList.contains("open") || codePanel.classList.contains("open") || features.classList.contains("open") ||
       sysPanel.classList.contains("open") || demoPanel.classList.contains("open") ||
+      filesMenu.classList.contains("open") || xferPanel.classList.contains("open") ||
       connPanel.classList.contains("open") || profilePanel.classList.contains("open");
     closeConn(true); closeProfile(true);
-    closePanel(); closeCode(true); closeMenu(); closeSystem(true); closeDemos(true);
+    closePanel(); closeCode(true); closeMenu(); closeSystem(true); closeDemos(true); closeFiles(true); closeTransfers(true);
     if (any) e.preventDefault();
   });
   // ---- connection light and profile dropdown -----------------------------------------
@@ -923,7 +937,7 @@ html.desk-kb .sendbar{padding-bottom:6px}
   }
   function togglePop(btn, pop, e, focusIn) {
     var open = !pop.classList.contains("open");
-    closeMenu(); closePanel(); closeCode(); closeSystem(); closeDemos();
+    closeMenu(); closePanel(); closeCode(); closeSystem(); closeDemos(); closeFiles(); closeTransfers();
     if (pop === connPanel) closeProfile(); else closeConn();
     if (!open) { closePop(btn, pop, false); return false; }
     placePop(btn, pop);
@@ -995,12 +1009,14 @@ html.desk-kb .sendbar{padding-bottom:6px}
 
   // Clicks inside the dashboard do not reach this document; close the panels on focus loss too.
   window.addEventListener("blur", function () {
-    closePanel(); closeCode(); closeMenu(); closeConn(); closeProfile();
+    closePanel(); closeCode(); closeMenu(); closeConn(); closeProfile(); closeFiles();
     // System stays open when the window loses the focus to another app or tab (it pauses while
     // the page is hidden); a click in the dashboard, which moves the focus into it, closes it.
     setTimeout(function () { if (document.activeElement === frame) closeSystem(); }, 0);
     // So does Published Sites, whose links open in a new tab.
     setTimeout(function () { if (document.activeElement === frame) closeDemos(); }, 0);
+    // File Transfers too: a file picker takes the focus from the window while it is open.
+    setTimeout(function () { if (document.activeElement === frame) closeTransfers(); }, 0);
   });
 
   // ---- code view (desktop platform: GET /desk-api/code-view/sessions/{id}) -------------
@@ -1020,13 +1036,15 @@ html.desk-kb .sendbar{padding-bottom:6px}
     link: document.getElementById("viewerOpen"), closeBtn: document.getElementById("viewerClose")
   });
   function showCode(href, from) {
-    closePanel(); closeCode(); closeMenu(); closeSystem(); closeDemos();
+    closePanel(); closeCode(); closeMenu(); closeSystem(); closeDemos(); closeFiles(); closeTransfers();
     viewer.open(href, from);
     sendBar.sync();
   }
   // Code view links in the dashboard (an agent's link in a conversation) open in the panel too.
   function watchFrameLinks() {
     try { W.interceptCodeLinks(frame.contentDocument, location.origin, showCode); } catch (e) {}
+    // Transfer links of this site (/desktop?transfer=<id>) open File Transfers over the dashboard.
+    try { T.interceptTransferLinks(frame.contentDocument, location.origin, function (id) { openTransfers(id); }); } catch (e) {}
   }
   frame.addEventListener("load", watchFrameLinks);
 
@@ -1091,7 +1109,8 @@ html.desk-kb .sendbar{padding-bottom:6px}
   // File Workspaces opens under the control that opened it: the button, or on phones, where
   // the button is in the Menu dropdown that closes as the menu opens, the Menu button. It
   // follows that control as the window is resized or turned and as the top bar changes.
-  function menuAnchor() { return shown(codeBtn) ? codeBtn : menuToggle; }
+  // On wide screens the Files button opens it, so it opens under that.
+  function menuAnchor() { return shown(codeBtn) ? codeBtn : shown(filesBtn) ? filesBtn : menuToggle; }
   function insets() {
     var s = getComputedStyle(safeArea);
     return { top: parseFloat(s.paddingTop) || 0, right: parseFloat(s.paddingRight) || 0,
@@ -1113,7 +1132,7 @@ html.desk-kb .sendbar{padding-bottom:6px}
     box.style.maxHeight = p.maxHeight + "px";
   }
   var placing = 0;
-  function placeSoon() { if (!placing) placing = requestAnimationFrame(function () { placing = 0; placeCode(); placeDemos(); }); }
+  function placeSoon() { if (!placing) placing = requestAnimationFrame(function () { placing = 0; placeCode(); placeDemos(); placeFiles(); }); }
   addEventListener("resize", placeSoon);
   addEventListener("orientationchange", placeSoon);
   if (window.visualViewport) visualViewport.addEventListener("resize", placeSoon);
@@ -1122,10 +1141,11 @@ html.desk-kb .sendbar{padding-bottom:6px}
     Array.prototype.forEach.call(document.querySelector("header").children, function (c) { bar.observe(c); });
   }
 
-  codeBtn.addEventListener("click", function (e) {
-    e.stopPropagation();
+  codeBtn.addEventListener("click", function (e) { e.stopPropagation(); toggleCode(e); });
+  // Opens or closes File Workspaces, from its button (in Menu on phones) or the Files menu.
+  function toggleCode(e) {
     var open = !codePanel.classList.contains("open");
-    closeMenu(); closePanel(); closeSystem(); closeDemos(); closeConn(); closeProfile();
+    closeMenu(); closePanel(); closeSystem(); closeDemos(); closeConn(); closeProfile(); closeFiles(); closeTransfers();
     codePanel.classList.toggle("open", open);
     codeBtn.setAttribute("aria-expanded", String(open));
     if (open) {
@@ -1135,7 +1155,7 @@ html.desk-kb .sendbar{padding-bottom:6px}
       // dropdown, the focus goes into the menu.
       if (e.detail === 0 || !shown(codeBtn)) codePanel.focus({ preventScroll: true });
     } else workspaces.close();
-  });
+  }
   // Closes File Workspaces; with back, the focus goes back to its control when it was inside.
   function closeCode(back) {
     var open = codePanel.classList.contains("open"), inside = codePanel.contains(document.activeElement);
@@ -1162,7 +1182,7 @@ html.desk-kb .sendbar{padding-bottom:6px}
   sysBtn.addEventListener("click", function (e) {
     e.stopPropagation();
     var open = !sysPanel.classList.contains("open");
-    closeMenu(); closePanel(); closeCode(); closeDemos(); closeConn(); closeProfile();
+    closeMenu(); closePanel(); closeCode(); closeDemos(); closeConn(); closeProfile(); closeFiles(); closeTransfers();
     if (!open) { closeSystem(); return; }
     sysPanel.classList.add("open");
     sysBtn.setAttribute("aria-expanded", "true");
@@ -1198,7 +1218,7 @@ html.desk-kb .sendbar{padding-bottom:6px}
   demoBtn.addEventListener("click", function (e) {
     e.stopPropagation();
     var open = !demoPanel.classList.contains("open");
-    closeMenu(); closePanel(); closeCode(); closeSystem(); closeConn(); closeProfile();
+    closeMenu(); closePanel(); closeCode(); closeSystem(); closeConn(); closeProfile(); closeFiles(); closeTransfers();
     if (!open) { closeDemos(); return; }
     demoPanel.classList.add("open");
     demoBtn.setAttribute("aria-expanded", "true");
@@ -1214,6 +1234,112 @@ html.desk-kb .sendbar{padding-bottom:6px}
     demoPanel.classList.remove("open"); demoBtn.setAttribute("aria-expanded", "false");
     if (open && back && inside) demoAnchor().focus();
   }
+
+  // ---- Files and File Transfers (desktop-transfers.js; /desk-api/transfers) -------------
+  // On wide screens the Files button opens a small menu: File Workspaces, File Transfers with
+  // its counts, and the agents' requests waiting. On phones the Menu holds File Workspaces and
+  // File Transfers directly. File Transfers opens centered under the top bar, adds one history
+  // entry so Back closes it, and keeps its uploads going while it is closed.
+  var filesBtn = document.getElementById("filesBtn"), filesMenu = document.getElementById("filesmenu"),
+    xferBtn = document.getElementById("xferBtn"), xferPanel = document.getElementById("xferpanel");
+  var xferSummary = null, xferToken = "";
+  var transfers = T.createTransferPanel({
+    doc: document, container: xferPanel, fetch: function (url, init) { return fetch(url, init); },
+    xhr: function () { return new XMLHttpRequest(); }, now: function () { return Date.now(); },
+    signedOut: signedOut, onClose: function () { closeTransfers(true); }, onSummary: showTransferCounts
+  });
+  // The requests waiting show as a count on Files and File Transfers.
+  function showTransferCounts(s) {
+    xferSummary = s;
+    var n = s.pending.length, waiting = n ? ", " + n + (n === 1 ? " request" : " requests") + " waiting" : "";
+    [filesBtn, xferBtn].forEach(function (b) {
+      var badge = b.querySelector(".fbadge");
+      badge.hidden = !n;
+      badge.textContent = n ? String(n) : "";
+    });
+    filesBtn.setAttribute("aria-label", "Files" + waiting);
+    xferBtn.setAttribute("aria-label", "File Transfers" + waiting);
+    if (filesMenu.classList.contains("open")) renderFilesMenu();
+  }
+  function renderFilesMenu() {
+    var focused = filesMenu.contains(document.activeElement) ? document.activeElement.getAttribute("data-open") || document.activeElement.getAttribute("data-transfer") : null;
+    T.renderFilesMenu(document, filesMenu, xferSummary, {
+      workspaces: function (e) { closeFiles(); toggleCode(e); },
+      transfers: function (id, e) { openTransfers(id, e); }
+    });
+    if (focused) {
+      var again = filesMenu.querySelector('[data-open="' + focused + '"]') || filesMenu.querySelector('[data-transfer="' + focused + '"]');
+      if (again) again.focus();
+    }
+  }
+  function placeFiles() { if (filesMenu.classList.contains("open")) placeUnder(filesMenu, filesBtn, 420); }
+  filesBtn.addEventListener("click", function (e) {
+    e.stopPropagation();
+    var open = !filesMenu.classList.contains("open");
+    closeMenu(); closePanel(); closeCode(); closeSystem(); closeDemos(); closeConn(); closeProfile(); closeTransfers();
+    if (!open) { closeFiles(); return; }
+    renderFilesMenu();
+    filesMenu.classList.add("open");
+    filesBtn.setAttribute("aria-expanded", "true");
+    placeFiles();
+    transfers.refresh(); // the counts are read again on every open
+    if (e.detail === 0 || matchMedia("(pointer: coarse)").matches) (filesMenu.querySelector("button") || filesMenu).focus({ preventScroll: true });
+  });
+  function closeFiles(back) {
+    if (!filesMenu.classList.contains("open")) return;
+    var inside = filesMenu.contains(document.activeElement);
+    filesMenu.classList.remove("open"); filesBtn.setAttribute("aria-expanded", "false");
+    if (back && inside) filesBtn.focus();
+  }
+  function xferAnchor() { return shown(xferBtn) ? xferBtn : shown(filesBtn) ? filesBtn : menuToggle; }
+  xferBtn.addEventListener("click", function (e) {
+    e.stopPropagation();
+    if (xferPanel.classList.contains("open")) closeTransfers(true); else openTransfers("", e);
+  });
+  // Opens File Transfers, at one transfer when id names it. The code panel closes first, with
+  // its history entry, so the panel's entry follows the page's.
+  function openTransfers(id) {
+    closeMenu(); closePanel(); closeCode(); closeSystem(); closeDemos(); closeConn(); closeProfile(); closeFiles();
+    function show() {
+      if (!xferPanel.classList.contains("open")) {
+        xferPanel.classList.add("open");
+        xferToken = Math.random().toString(36).slice(2) + Date.now().toString(36);
+        try { history.pushState({ deskTransfers: xferToken }, "", location.pathname + location.hash); } catch (e) { xferToken = ""; }
+      }
+      xferBtn.setAttribute("aria-expanded", "true");
+      transfers.open(id);
+      xferPanel.focus({ preventScroll: true });
+      sendBar.sync();
+    }
+    if (viewer.isOpen()) viewer.close().then(show); else show();
+  }
+  // Closes File Transfers. With back (Close, Escape, its button) Back's entry goes too and the
+  // focus returns to its control; closed by another panel, the entry is only unmarked, so no
+  // history move races that panel's own; popped, Back already took the entry.
+  function closeTransfers(back, popped) {
+    if (!xferPanel.classList.contains("open")) return;
+    var inside = xferPanel.contains(document.activeElement), ours = !!xferToken && !!history.state && history.state.deskTransfers === xferToken;
+    transfers.close();
+    xferPanel.classList.remove("open"); xferBtn.setAttribute("aria-expanded", "false");
+    xferToken = "";
+    if (ours && !popped) {
+      if (back) history.back();
+      else try { history.replaceState(null, "", location.pathname + location.hash); } catch (e) {}
+    }
+    if ((back || popped) && inside) xferAnchor().focus();
+  }
+  addEventListener("popstate", function (e) {
+    if (xferPanel.classList.contains("open") && !(e.state && e.state.deskTransfers && e.state.deskTransfers === xferToken)) closeTransfers(false, true);
+  });
+  // Leaving the page with uploads still going asks first; the browser says it.
+  addEventListener("beforeunload", function (e) { if (transfers.uploading()) { e.preventDefault(); e.returnValue = ""; } });
+  // Open, the panel reads again every 15 seconds; closed, the counts every minute.
+  var xferTicks = 0;
+  setInterval(function () {
+    xferTicks++;
+    if (document.visibilityState === "hidden") return;
+    if (xferPanel.classList.contains("open") || xferTicks % 4 === 0) transfers.refresh();
+  }, 15000);
 
   // ---- the phone Send message bar (desktop-sendbar.js) -------------------------------
   // On phones, a large button under the dashboard presses its composer's own Send message (or,
@@ -1280,6 +1406,7 @@ html.desk-kb .sendbar{padding-bottom:6px}
 
   load();
   followSession(sessionOf(last));
+  if (wantTransfer) openTransfers(wantTransfer); else transfers.refresh();
   setInterval(renderUpdated, 30000);
   // The usage call doubles as the login check: a 401 means the login expired.
   setInterval(load, 60000);

@@ -2,9 +2,13 @@ GO     ?= $(shell command -v go 2>/dev/null || echo /usr/local/go/bin/go)
 GOFMT  ?= $(shell $(GO) env GOROOT)/bin/gofmt
 BIN    := bin/desktop-server
 DEMOBIN := bin/demo-gateway
+FILEBIN := bin/file-gateway
 PREFIX ?= $(HOME)/.local
 UNIT   := $(HOME)/.config/systemd/user/desktop-server.service
 DEMOUNIT := $(HOME)/.config/systemd/user/demo-gateway.service
+FILEUNIT := $(HOME)/.config/systemd/user/file-gateway.service
+# The file gateway's transfers: its only storage directory.
+TRANSFERS := $(HOME)/.local/share/remote-dev-desktop/transfers
 SLICE  := $(HOME)/.config/systemd/user/rddtests.slice
 # Go commands run through scripts/bounded: memory-bounded on a host with the test slice or
 # desktop-server's unit installed, plain elsewhere (CI).
@@ -18,7 +22,7 @@ LOGIN  := build/login.html
 OWNER  ?=
 export OWNER
 
-.PHONY: all build build-demo-gateway test lint install install-demo-gateway install-web install-test-slice check-owner clean
+.PHONY: all build build-demo-gateway build-file-gateway test lint install install-demo-gateway install-file-gateway install-web install-test-slice check-owner clean
 
 all: lint test build
 
@@ -29,6 +33,10 @@ build:
 # a checkout without it still builds, lints and tests. install-demo-gateway builds it on demand.
 build-demo-gateway:
 	$(RUN) $(GO) build -trimpath -o $(DEMOBIN) ./cmd/demo-gateway
+
+# The file gateway (cmd/file-gateway) is a separate service too, built and installed on demand.
+build-file-gateway:
+	$(RUN) $(GO) build -trimpath -o $(FILEBIN) ./cmd/file-gateway
 
 test:
 	$(RUN) $(GO) test -race -count=1 ./...
@@ -66,6 +74,22 @@ install-demo-gateway: build-demo-gateway
 	systemctl --user enable demo-gateway.service
 	systemctl --user restart demo-gateway.service
 
+# Install the file gateway as its own enabled user service on its private socket
+# ($XDG_RUNTIME_DIR/remote-dev-desktop/files.sock), and (re)start it. Separate from `make install`:
+# deploying the desktop never restarts it, and a restart cuts off transfers in progress, never
+# the transfers kept in $(TRANSFERS). Touches neither HAProxy nor the demo gateway.
+install-file-gateway: build-file-gateway
+	install -D -m 755 $(FILEBIN) $(PREFIX)/bin/file-gateway
+	mkdir -p -m 700 $(TRANSFERS)
+	mkdir -p $(dir $(FILEUNIT))
+	sed -e 's|%h/.local/bin/file-gateway|$(PREFIX)/bin/file-gateway|' deploy/file-gateway.service > $(FILEUNIT)
+	chmod 644 $(FILEUNIT)
+	@loginctl show-user "$$(id -un)" -p Linger 2>/dev/null | grep -q yes || \
+		echo "note: lingering is off, so the service starts at login, not at boot: loginctl enable-linger $$(id -un)"
+	systemctl --user daemon-reload
+	systemctl --user enable file-gateway.service
+	systemctl --user restart file-gateway.service
+
 # Install the login page that HAProxy serves, titled for OWNER, then reload HAProxy (needs
 # sudo). The desktop page is embedded in desktop-server, so `make install` ships it.
 install-web: check-owner build
@@ -87,4 +111,4 @@ check-owner:
 	@case "$$OWNER" in *[\"\\%\$$\|\&]*) echo 'OWNER may not contain " \ % $$ | or &' >&2; exit 1;; esac
 
 clean:
-	rm -f $(BIN) $(DEMOBIN) $(LOGIN) haproxy/build/haproxy.cfg.candidate haproxy/build/haproxy.cfg.test
+	rm -f $(BIN) $(DEMOBIN) $(FILEBIN) $(LOGIN) haproxy/build/haproxy.cfg.candidate haproxy/build/haproxy.cfg.test

@@ -61,6 +61,26 @@ var ChannelsScript []byte
 // channelsMark is where the desktop page takes ChannelsScript.
 const channelsMark = "/*desktop-channels.js*/"
 
+// TransfersScript is the desktop page's Files menu and File Transfers panel: the Personal
+// Inbox, the agents' upload and download requests, managed folders, uploads with progress and
+// downloads of single files or one streamed ZIP. The page carries it inline too;
+// testdata/desktop-transfers.test.js has its tests.
+//
+//go:embed desktop-transfers.js
+var TransfersScript []byte
+
+// transfersMark is where the desktop page takes TransfersScript.
+const transfersMark = "/*desktop-transfers.js*/"
+
+// TransfersCSS is the style of the Files menu and the File Transfers panel, inlined in the
+// desktop page's style sheet.
+//
+//go:embed desktop-transfers.css
+var TransfersCSS []byte
+
+// transfersCSSMark is where the desktop page's style sheet takes TransfersCSS.
+const transfersCSSMark = "/*desktop-transfers.css*/"
+
 // Desktop is the desktop frame page with its menu and phone controls.
 var Desktop = []byte(strings.NewReplacer(
 	scriptMark, string(DesktopScript),
@@ -68,6 +88,8 @@ var Desktop = []byte(strings.NewReplacer(
 	sendBarMark, string(SendBarScript),
 	demosMark, string(DemosScript),
 	channelsMark, string(ChannelsScript),
+	transfersMark, string(TransfersScript),
+	transfersCSSMark, string(TransfersCSS),
 ).Replace(string(desktopPage)))
 
 // Login is the sign-in page HAProxy serves.

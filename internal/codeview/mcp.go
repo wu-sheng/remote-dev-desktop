@@ -44,6 +44,9 @@ type MCPTool struct {
 	InputSchema map[string]any
 	Annotations map[string]any
 	Call        func(ctx context.Context, c *MCPCaller, args json.RawMessage) (string, error)
+	// Timeout bounds one call; 0 is mcpCallTimeout. A tool that copies files, such as
+	// file_request_download, needs longer.
+	Timeout time.Duration
 }
 
 // mcpCallTimeout bounds one call of a tool other than code_view_link.
@@ -73,6 +76,50 @@ func (c *MCPCaller) Checkout(sess Session, root string) (Checkout, error) {
 	}
 	return c.s.svc.sessionCheckout(s, root, c.s.cwd)
 }
+
+// FileCheckout resolves dir as Checkout does, for the file transfer tools. A session launched
+// in the home directory has no checkout of its own there (the home directory is never a
+// root), so for it a project directory under the home directory is accepted as well, when it
+// is allowed as a root (not the home directory itself, configuration and credential
+// directories, desktop-server's state or Git's own data): the Git working tree holding it, or
+// the directory itself without Git.
+func (c *MCPCaller) FileCheckout(sess Session, dir string) (Checkout, error) {
+	co, err := c.Checkout(sess, dir)
+	if err == nil {
+		return co, nil
+	}
+	s, ok := c.s.svc.aoe.find(sess.ID)
+	if !ok || s.ID != c.s.session || s.Archived {
+		return Checkout{}, err
+	}
+	home := c.s.svc.pol.home
+	launch, lerr := canonical(s.Path, "")
+	if home == "" || lerr != nil || launch != home {
+		return Checkout{}, err
+	}
+	d, derr := canonical(strings.TrimSpace(dir), c.s.cwd)
+	if derr != nil || d == home || !within(d, home) || hasGitElement(d) {
+		return Checkout{}, err
+	}
+	if fi, serr := os.Stat(d); serr != nil || !fi.IsDir() {
+		return Checkout{}, err
+	}
+	top := d
+	if g, isGit := c.s.svc.checkoutOf(d); isGit {
+		top = g.top
+	}
+	if c.s.svc.pol.allow(d) != nil || c.s.svc.pol.allow(top) != nil || !within(top, home) {
+		return Checkout{}, err
+	}
+	out, found := c.s.svc.describe(top)
+	if !found {
+		return Checkout{}, err
+	}
+	return out, nil
+}
+
+// Cwd is the agent's working directory, which relative paths are relative to.
+func (c *MCPCaller) Cwd() string { return c.s.cwd }
 
 // PublicURL is the site's address links start with, e.g. https://remotedev.ws.
 func (c *MCPCaller) PublicURL() string { return c.s.public }
@@ -338,7 +385,11 @@ func (s *mcpServer) callTool(t *MCPTool, args json.RawMessage) map[string]any {
 	if base == nil {
 		base = context.Background()
 	}
-	ctx, cancel := context.WithTimeout(base, mcpCallTimeout)
+	timeout := mcpCallTimeout
+	if t.Timeout > 0 {
+		timeout = t.Timeout
+	}
+	ctx, cancel := context.WithTimeout(base, timeout)
 	defer cancel()
 	text, err := t.Call(ctx, &MCPCaller{s: s}, args)
 	if err != nil {
