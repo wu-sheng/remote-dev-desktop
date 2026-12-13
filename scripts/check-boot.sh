@@ -63,3 +63,13 @@ if systemctl --user cat file-gateway.service >/dev/null 2>&1; then
 else
     echo 'file-gateway.service: not installed (file gateway is opt-in)'
 fi
+
+# Resource protection is opt-in (make install-resources). Audit it only where one of its
+# persistent units is installed. The audit reads files and needs no sudo.
+user_slice=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/rddfront.slice
+if [ -e /etc/systemd/system/rddwork.slice ] || [ -e "$user_slice" ]; then
+    here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+    python3 "$here/desktop-resources" check
+else
+    echo 'resource protection: not installed (opt-in)'
+fi

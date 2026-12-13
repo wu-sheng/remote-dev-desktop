@@ -1,0 +1,549 @@
+#!/usr/bin/env python3
+"""Install and audit the workstation's resource protection (systemd, cgroup v2).
+
+    scripts/desktop-resources plan|install|check|remove [--session-slice S] [--no-docker]
+
+plan     shows the managed files, their settings and state, and the preflight checks
+install  writes the files, reloads the system and user managers, starts rddwork.slice
+check    compares the files and the kernel's cgroup files with the plan; exits 1 on drift
+remove   deletes the managed files (never foreign ones) and reloads both managers
+
+Run it as the workstation user. System files are written with sudo -n and user files stay the
+user's. Nothing is restarted: the front services move into rddfront.slice when the operator
+restarts them. Every file carries MARK on its first line; a file without it is never touched.
+
+Workloads (rddwork.slice, background.slice, app.slice, rddtests.slice) may use at most 56G
+together and CPUs 0-6,8-14, so the pair 7,15 stays free for the front services, HAProxy and
+ssh, which also get memory protection (MemoryMin) along their whole cgroup path.
+"""
+
+import argparse
+import dataclasses
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+DROPIN = "80-rdd-resources.conf"
+MARK = "# Managed by remote-dev-desktop scripts/desktop-resources; edits are overwritten."
+CPUS = "0-6,8-14"
+CONTROLLERS = ("cpu", "cpuset", "io", "memory", "pids")
+FRONT = ("aoe-dashboard", "desktop-server", "demo-gateway", "file-gateway")
+OPTIONAL = {"demo-gateway", "file-gateway"}
+NEW_UNITS = {
+    "rddwork.slice": "remote-dev-desktop workloads (Docker, opt-in application services)",
+    "rddfront.slice": "remote-dev-desktop front services (AoE dashboard, desktop, gateways)",
+}
+KERNEL = (("MemoryMin", "memory.min"), ("MemoryHigh", "memory.high"), ("MemoryMax", "memory.max"))
+SUFFIX = {"K": 1 << 10, "M": 1 << 20, "G": 1 << 30, "T": 1 << 40}
+GIB = 1 << 30
+# The user manager is re-executed, not reloaded: only a fresh manager takes up newly delegated
+# controllers (cpuset, io) for its slices.
+RELOAD = (["sudo", "-n", "systemctl", "daemon-reload"], ["systemctl", "--user", "daemon-reexec"])
+START = ["sudo", "-n", "systemctl", "start", "rddwork.slice"]
+
+
+@dataclasses.dataclass
+class Item:
+    manager: str            # "system" or "user"
+    unit: str
+    settings: dict
+    cgroup: str = ""        # below /sys/fs/cgroup; "" when not audited by itself
+    required: bool = False  # must be active; otherwise an idle unit passes
+
+    @property
+    def new(self):
+        return self.unit in NEW_UNITS
+
+    @property
+    def limited(self):
+        return "MemoryMax" in self.settings
+
+
+def items(uid):
+    user = f"user.slice/user-{uid}.slice"
+    mgr = f"{user}/user@{uid}.service"
+    guard = {"MemoryMin": "3584M", "CPUWeight": 500, "IOWeight": 500}
+
+    def work(high, top):
+        return {"MemoryHigh": high, "MemoryMax": top, "AllowedCPUs": CPUS,
+                "CPUWeight": 50, "IOWeight": 50}
+
+    return [
+        Item("system", "user.slice", guard, "user.slice", True),
+        Item("system", f"user-{uid}.slice", guard, user, True),
+        Item("system", f"user@{uid}.service", {**guard, "Delegate": " ".join(CONTROLLERS)},
+             mgr, True),
+        Item("system", "system.slice", {"MemoryMin": "2560M"}, "system.slice", True),
+        Item("system", "haproxy.service", {"MemoryMin": "512M", "CPUWeight": 1000,
+                                           "IOWeight": 1000}, "system.slice/haproxy.service", True),
+        Item("system", "ssh.service", {"MemoryMin": "128M", "CPUWeight": 500, "IOWeight": 500},
+             "system.slice/ssh.service"),
+        Item("system", "rddwork.slice", work("8G", "10G"), "rddwork.slice"),
+        Item("user", "rddfront.slice", {"MemoryMin": "3584M", "CPUWeight": 1000, "IOWeight": 1000},
+             f"{mgr}/rddfront.slice"),
+        *(Item("user", f"{name}.service", {"Slice": "rddfront.slice"}) for name in FRONT),
+        Item("user", "background.slice", work("32G", "36G"), f"{mgr}/background.slice"),
+        Item("user", "app.slice", work("3G", "4G"), f"{mgr}/app.slice"),
+        Item("user", "rddtests.slice", work("5G", "6G"), f"{mgr}/rddtests.slice"),
+    ]
+
+
+class Host:
+    """Where the script reads, writes and runs commands; tests point it at temporary trees."""
+
+    def __init__(self, uid=None, system_dir="/etc/systemd/system", user_dir=None,
+                 cgroup="/sys/fs/cgroup", proc="/proc", run=None, sys=None):
+        self.uid = os.getuid() if uid is None else uid
+        config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+        self.dirs = {"system": Path(system_dir), "user": Path(user_dir or config / "systemd/user")}
+        self.cgroup, self.proc = Path(cgroup), Path(proc)
+        # /sys/fs/cgroup's grandparent is /sys; tests pass their own tree.
+        self.sys = Path(sys) if sys is not None else self.cgroup.parent.parent
+        self.run = run or (lambda argv: subprocess.run(argv, check=True, timeout=120))
+        self.mgr = f"user.slice/user-{self.uid}.slice/user@{self.uid}.service"
+        self.items = items(self.uid)
+
+    def path(self, item):
+        base = self.dirs[item.manager]
+        return base / item.unit if item.new else base / f"{item.unit}.d" / DROPIN
+
+
+def section(item):
+    return "Slice" if item.unit.endswith(".slice") else "Service"
+
+
+def settings_text(item):
+    return f"[{section(item)}] " + " ".join(f"{k}={v}" for k, v in item.settings.items())
+
+
+def render(item):
+    head = [MARK] + (["[Unit]", f"Description={NEW_UNITS[item.unit]}", ""] if item.new else [])
+    body = [f"[{section(item)}]"] + [f"{k}={v}" for k, v in item.settings.items()]
+    return "\n".join(head + body) + "\n"
+
+
+def state(path, text):
+    """new, current, changed (ours, out of date) or foreign (not ours: never touched)."""
+    if path.is_symlink():
+        return "foreign"
+    try:
+        current = path.read_text()
+    except FileNotFoundError:
+        return "new"
+    except OSError:
+        return "foreign"
+    if not current.startswith(MARK + "\n"):
+        return "foreign"
+    return "current" if current == text else "changed"
+
+
+def read(path):
+    try:
+        return path.read_text().strip()
+    except OSError:
+        return None
+
+
+def number(text):
+    try:
+        return float("inf") if text == "max" else int(text)
+    except (TypeError, ValueError):
+        return None
+
+
+def size(text):
+    text = str(text)
+    return int(text[:-1]) * SUFFIX[text[-1]] if text[-1] in SUFFIX else int(text)
+
+
+def cpulist(text):
+    cpus = set()
+    for part in filter(None, (text or "").split(",")):
+        low, _, high = part.partition("-")
+        cpus.update(range(int(low), int(high or low) + 1))
+    return cpus
+
+
+def gib(n):
+    return f"{n / GIB:.1f} GiB"
+
+
+def memtotal(host):
+    for line in (read(host.proc / "meminfo") or "").splitlines():
+        if line.startswith("MemTotal:"):
+            return int(line.split()[1]) * 1024
+    return 0
+
+
+def report(title, results):
+    print(title + ":")
+    for ok, message in results:
+        print(("  ok    " if ok else "  FAIL  ") + message)
+    return all(ok for ok, _ in results)
+
+
+def host_checks(host):
+    """The host the plan was made for: cgroup v2 controllers, exactly CPUs 0-15, total memory."""
+    have = set((read(host.cgroup / "cgroup.controllers") or "").split())
+    missing = [c for c in CONTROLLERS if c not in have]
+    out = [(not missing, "cgroup v2 controllers: " +
+            ("missing " + " ".join(missing) if missing else " ".join(CONTROLLERS)))]
+    online, work = cpulist(read(host.cgroup / "cpuset.cpus.effective")), cpulist(CPUS)
+    out.append((online == set(range(16)), f"CPUs online {len(online)} (want exactly 0-15): "
+                                          f"workloads get {CPUS}, "
+                                          f"{len(online - work)} stay for the front"))
+    total = memtotal(host)
+    need = (sum(size(i.settings["MemoryMax"]) for i in host.items if i.limited) +
+            sum(size(i.settings["MemoryMin"]) for i in host.items
+                if i.unit in ("user.slice", "system.slice")))
+    out.append((total >= need, f"memory {gib(total)}, needs {gib(need)} "
+                               "(workload maximums plus top-level protection)"))
+    siblings = read(host.sys / "devices/system/cpu/cpu7/topology/thread_siblings_list")
+    try:
+        pair = cpulist(siblings) if siblings else None
+    except ValueError:
+        pair = None
+    out.append((pair == {7, 15}, f"cpu7 thread siblings {siblings or 'missing'} (want 7,15)"))
+    options = mount_options(host, "/sys/fs/cgroup")
+    out.append((options is not None and "memory_recursiveprot" in options,
+                "/sys/fs/cgroup mount option memory_recursiveprot: " +
+                ("mount missing" if options is None else
+                 "present" if "memory_recursiveprot" in options else "missing")))
+    return out
+
+
+def mount_options(host, target):
+    """The super options of the last cgroup2 mount at target in /proc/self/mountinfo, or None."""
+    found = None
+    for line in (read(host.proc / "self/mountinfo") or "").splitlines():
+        left, sep, right = line.partition(" - ")
+        fields, tail = left.split(), right.split()
+        if sep and len(fields) >= 6 and len(tail) >= 3 and fields[4] == target \
+                and tail[0] == "cgroup2":
+            found = set(tail[2].split(",")) | set(fields[5].split(","))
+    return found
+
+
+def preflight(host):
+    """Whether installing is safe: the host checks plus current usage below each MemoryHigh."""
+    out = host_checks(host)
+    for i in host.items:
+        current = number(read(host.cgroup / i.cgroup / "memory.current")) if i.limited else None
+        if current is not None:
+            high = size(i.settings["MemoryHigh"])
+            out.append((current < high, f"{i.unit} memory.current {gib(current)}, "
+                                        f"MemoryHigh={i.settings['MemoryHigh']}"))
+    return out
+
+
+def audit(host, item):
+    """One unit's cgroup as the kernel reports it, against its settings."""
+    where, name, s = host.cgroup / item.cgroup, item.cgroup.rsplit("/", 1)[-1], item.settings
+    if not where.is_dir():
+        return [(not item.required, f"{name}: not active" +
+                 ("" if item.required else ", idle; its settings apply when it starts"))]
+    bad = []
+    for key, file in KERNEL:
+        if key in s and number(read(where / file)) != size(s[key]):
+            bad.append(f"{file} is {read(where / file) or 'missing'}, want {size(s[key])} ({s[key]})")
+    if "CPUWeight" in s and read(where / "cpu.weight") != str(s["CPUWeight"]):
+        bad.append(f"cpu.weight is {read(where / 'cpu.weight') or 'missing'}, want {s['CPUWeight']}")
+    if "IOWeight" in s:
+        got = (read(where / "io.weight") or "missing").splitlines()[0]
+        if got != f"default {s['IOWeight']}":
+            bad.append(f"io.weight is {got}, want default {s['IOWeight']}")
+    if "AllowedCPUs" in s:
+        got = read(where / "cpuset.cpus.effective")
+        if got is None or cpulist(got) != cpulist(s["AllowedCPUs"]):
+            bad.append(f"cpuset.cpus.effective is {got or 'missing'}, want {s['AllowedCPUs']}")
+    if "MemoryMin" in s:
+        parts = item.cgroup.split("/")
+        for n in range(len(parts) - 1, 0, -1):
+            parent = "/".join(parts[:n])
+            got = number(read(host.cgroup / parent / "memory.min"))
+            if got is None or got < size(s["MemoryMin"]):
+                bad.append(f"ancestor {parent} memory.min {got}, below {s['MemoryMin']}")
+    if "Delegate" in s:
+        have = set((read(where / "cgroup.controllers") or "").split())
+        missing = [c for c in s["Delegate"].split() if c not in have]
+        if missing:
+            bad.append("controllers not delegated: " + " ".join(missing))
+    if item.unit == "rddfront.slice":
+        bad += unbounded(host, where)
+        parts = item.cgroup.split("/")
+        for n in range(len(parts) - 1, 0, -1):
+            parent = "/".join(parts[:n])
+            bad += [f"ancestor {parent} {b}" for b in unbounded(host, host.cgroup / parent)]
+    if item.unit == "haproxy.service":
+        bad += unbounded(host, where)
+    if any("missing" in b or "delegated" in b for b in bad) and item.manager == "user":
+        bad.append("a controller the user manager lacks applies when user@.service next starts")
+    return [(False, f"{name}: {b}") for b in bad] or [(True, f"{name}: {settings_text(item)}")]
+
+
+def unbounded(host, where, want="max"):
+    """No memory maximum (or the unit's own designed one) and, where cpuset is exposed, every
+    online CPU. Files a tree does not expose are skipped."""
+    bad = []
+    got = read(where / "memory.max")
+    if got is not None and number(got) != number(want):
+        bad.append(f"memory.max is {got}, want {want}")
+    got, online = read(where / "cpuset.cpus.effective"), read(host.cgroup / "cpuset.cpus.effective")
+    if got is not None and online is not None and cpulist(got) != cpulist(online):
+        bad.append(f"cpuset.cpus.effective is {got}, want all online CPUs {online}")
+    return bad
+
+
+def front_cgroups(host, unit):
+    mgr = host.cgroup / host.mgr
+    return sorted(str(p.relative_to(mgr)) for p in mgr.rglob(unit) if p.is_dir()) \
+        if mgr.is_dir() else []
+
+
+def placement(host):
+    out = []
+    for name in FRONT:
+        unit = f"{name}.service"
+        found = front_cgroups(host, unit)
+        if found == [f"rddfront.slice/{unit}"]:
+            # file-gateway.service carries MemoryMax=512M by design (deploy/file-gateway.service).
+            want = str(512 << 20) if name == "file-gateway" else "max"
+            bad = unbounded(host, host.cgroup / host.mgr / found[0], want)
+            out += [(False, f"{unit}: {b}") for b in bad] or [(True, f"{unit}: in rddfront.slice")]
+        elif found:
+            out.append((False, f"{unit}: in {', '.join(found)}; to move it, restart it: "
+                               f"systemctl --user restart {unit}"))
+        else:
+            out.append((name in OPTIONAL, f"{unit}: not running" +
+                        (" (optional)" if name in OPTIONAL else "")))
+    return out
+
+
+def aoe_sessions(host, slice_name):
+    """AoE session scopes, at any depth under the user manager, must be in the session slice
+    (or rddtests.slice)."""
+    mgr = host.cgroup / host.mgr
+    scopes = sorted(str(p.relative_to(mgr)) for p in mgr.rglob("aoe-session-*.scope")
+                    if p.is_dir()) if mgr.is_dir() else []
+    allowed = (f"{slice_name}/", "rddtests.slice/")
+    if not scopes:
+        return [(True, "no live AoE session scopes")]
+    # Scope names carry session ids: report only where a scope is, never its name.
+    wrong = {}
+    for s in scopes:
+        if not s.startswith(allowed):
+            where = s.rsplit("/", 1)[0] if "/" in s else "the user manager's root"
+            wrong[where] = wrong.get(where, 0) + 1
+    good = len(scopes) - sum(wrong.values())
+    out = [(True, f"{good} of {len(scopes)} session scopes verified in {slice_name} "
+                  "or rddtests.slice")] if good else []
+    out += [(False, f"{n} session scope{'s' if n > 1 else ''} in {w} (want {slice_name})")
+            for w, n in sorted(wrong.items())]
+    return out
+
+
+def docker_list(host):
+    return sorted(str(p.relative_to(host.cgroup)) for p in host.cgroup.rglob("docker-*.scope")
+                  if p.is_dir())
+
+
+def runtime_split(host):
+    """The temporary Docker migration split, as the kernel shows it: 'legacy' when one container
+    still runs in system.slice at 2G max, 1536M high, weights 50 and the workload CPUs while
+    rddwork.slice runs at 8G max, 6656M high; 'restore' when rddwork.slice is still reduced but
+    no container is left in system.slice; otherwise None. Returns it with the rddwork.slice item
+    to check against (the persistent files are not changed)."""
+    work = next(i for i in host.items if i.unit == "rddwork.slice")
+    reduced = dataclasses.replace(work, settings={**work.settings, "MemoryHigh": "6656M",
+                                                  "MemoryMax": "8G"})
+    if not (host.cgroup / work.cgroup).is_dir() or not all(ok for ok, _ in audit(host, reduced)):
+        return None, work
+    old = [s for s in docker_list(host) if s.startswith("system.slice/")]
+    if not old:
+        return "restore", reduced
+    legacy = Item("system", old[0].rsplit("/", 1)[-1],
+                  {**work.settings, "MemoryHigh": "1536M", "MemoryMax": "2G"}, old[0])
+    if len(old) == 1 and all(ok for ok, _ in audit(host, legacy)):
+        return "legacy", reduced
+    return None, work
+
+
+def docker_scopes(host, legacy=False):
+    out = []
+    for s in docker_list(host):
+        if s.startswith("rddwork.slice/"):
+            out.append((True, s))
+        elif legacy and s.startswith("system.slice/"):
+            out.append((True, "warning: temporary split verified. An existing container uses "
+                              "2G of the 10G Docker pool. The remaining 8G is in rddwork.slice."))
+        else:
+            out.append((False, s + " (want it under rddwork.slice)"))
+    return out or [(True, "no Docker container scopes")]
+
+
+def files(host):
+    return [(i, host.path(i), render(i)) for i in host.items]
+
+
+def plan(host, opts):
+    ready = report("Preflight", preflight(host))
+    print("Files:")
+    states = []
+    for item, path, text in files(host):
+        states.append(state(path, text))
+        print(f"  {states[-1]:8} {path}\n           {settings_text(item)}")
+    print("Install then runs:")
+    for argv in (*reload_commands(host, states), START):
+        print("  " + " ".join(argv))
+    return 0 if ready and "foreign" not in states else 1
+
+
+def delegated(host):
+    """Whether the user manager's cgroup already has every controller its Delegate= names."""
+    for item in host.items:
+        if "Delegate" in item.settings and item.cgroup:
+            where = host.cgroup / item.cgroup
+            text = read(where / "cgroup.subtree_control")
+            if text is None:
+                text = read(where / "cgroup.controllers")
+            have = set((text or "").split())
+            if any(c not in have for c in item.settings["Delegate"].split()):
+                return False
+    return True
+
+
+def reload_commands(host, states):
+    """The manager reloads install runs for these file states; plan shows the same."""
+    reload = list(RELOAD)
+    if all(st == "current" for st in states) and delegated(host):
+        reload[1] = ["systemctl", "--user", "daemon-reload"]  # nothing new for the user manager
+    return reload
+
+
+def install(host, opts):
+    ready = report("Preflight", preflight(host))
+    todo = [(i, p, t, state(p, t)) for i, p, t in files(host)]
+    foreign = [str(p) for _, p, _, st in todo if st == "foreign"]
+    for path in foreign:
+        print(f"  FAIL  {path} exists and is not managed here; move it aside or merge it")
+    if not ready or foreign:
+        print("Nothing changed.")
+        return 1
+    host.run(["sudo", "-n", "true"])
+    for item, path, text, st in sorted(todo, key=lambda t: t[0].manager != "system"):
+        if st == "current":
+            continue
+        if item.manager == "user":
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile("w", dir=path.parent, prefix=".rdd-", delete=False) as f:
+                f.write(text)
+            os.chmod(f.name, 0o644)
+            os.replace(f.name, path)
+        else:
+            missing, d = [], path.parent
+            while not d.exists():
+                missing.append(d)
+                d = d.parent
+            for d in reversed(missing):  # only directories created here; existing ones untouched
+                host.run(["sudo", "-n", "install", "-d", "-m", "0755", "-o", "root", "-g", "root",
+                          str(d)])
+            with tempfile.NamedTemporaryFile("w", prefix="rdd-resources-") as f:
+                f.write(text)
+                f.flush()
+                host.run(["sudo", "-n", "install", "-D", "-m", "0644", "-o", "root", "-g", "root",
+                          f.name, str(path)])
+        print(f"wrote {path}")
+    for argv in (*reload_commands(host, [st for *_, st in todo]), START):
+        host.run(argv)
+    moves = [f"{n}.service" for n in FRONT
+             if front_cgroups(host, f"{n}.service") not in ([], [f"rddfront.slice/{n}.service"])]
+    moves.sort(key=lambda u: u == "aoe-dashboard.service")
+    print("Installed; system and user managers reloaded, rddwork.slice started.")
+    if moves:
+        print("Nothing was restarted. Move the front services into rddfront.slice by restarting\n"
+              "them one at a time, in this order, when convenient:")
+        for unit in moves:
+            print(f"  systemctl --user restart {unit}")
+        notes = {"file-gateway.service": "check no file transfer is in flight first",
+                 "demo-gateway.service": "it unpublishes every published demo; check them first"}
+        for unit in moves:
+            if unit in notes:
+                print(f"  {unit}: {notes[unit]}")
+    print("Then run: scripts/desktop-resources check")
+    return 0
+
+
+def remove(host, opts):
+    if "populated 1" in (read(host.cgroup / "rddwork.slice/cgroup.events") or ""):
+        print("rddwork.slice still has processes (Docker or application services); move them\n"
+              "out first. Nothing changed.")
+        return 1
+    host.run(["sudo", "-n", "true"])
+    for item, path, text in files(host):
+        st = state(path, text)
+        if st == "foreign":
+            print(f"left alone, not managed here: {path}")
+        elif st != "new":
+            if item.manager == "user":
+                path.unlink()
+                if not item.new and not any(path.parent.iterdir()):
+                    path.parent.rmdir()
+            else:
+                host.run(["sudo", "-n", "rm", "-f", "--", str(path)])
+                if not item.new:
+                    host.run(["sudo", "-n", "rmdir", "--ignore-fail-on-non-empty", "--",
+                              str(path.parent)])
+            print(f"removed {path}")
+    for argv in RELOAD:
+        host.run(argv)
+    print("Removed; both managers reloaded. Nothing was restarted: the front services leave\n"
+          "rddfront.slice when restarted, and an active rddwork.slice stays until reboot.")
+    return 0
+
+
+def check(host, opts):
+    ok = report("Host", host_checks(host))
+    ok &= report("Files", [(st == "current", f"{st:8} {p}")
+                          for p, st in ((p, state(p, t)) for _, p, t in files(host))])
+    split, work = runtime_split(host)
+    expected = [work if i.unit == "rddwork.slice" else i for i in host.items]
+    cgroups = [r for i in expected if i.cgroup for r in audit(host, i)]
+    if split == "restore":
+        cgroups.append((True, "rddwork.slice: info, still reduced to 8G max, 6656M high but the "
+                              "legacy container has exited; restore it: sudo systemctl "
+                              "set-property --runtime rddwork.slice MemoryHigh=8G MemoryMax=10G"))
+    ok &= report("Cgroups", cgroups)
+    ok &= report("Front services", placement(host))
+    ok &= report("AoE sessions", aoe_sessions(host, opts.session_slice))
+    if not opts.no_docker:
+        ok &= report("Docker", docker_scopes(host, legacy=split == "legacy"))
+    return 0 if ok else 1
+
+
+COMMANDS = {"plan": plan, "install": install, "check": check, "remove": remove}
+
+
+def main(argv=None, host=None):
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("command", choices=COMMANDS)
+    parser.add_argument("--session-slice", default="background.slice",
+                        help="user slice whose scopes AoE sessions must run in (check)")
+    parser.add_argument("--no-docker", action="store_true",
+                        help="leave Docker's container placement to its own audit (check)")
+    opts = parser.parse_args(argv)
+    if host is None:
+        if os.geteuid() == 0:
+            parser.error("run as the workstation user, not root")
+        host = Host()
+    try:
+        return COMMANDS[opts.command](host, opts)
+    except (subprocess.SubprocessError, OSError) as err:
+        print(f"desktop-resources: {err}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

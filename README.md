@@ -29,6 +29,7 @@ It works in a desktop browser, on a phone and as an installed home-screen app.
 | [haproxy/demo-setup.md](haproxy/demo-setup.md) | HAProxy routing, DNS and certificate for Published Sites |
 | [deploy/demo-renewal.md](deploy/demo-renewal.md) | renewing the wildcard demo certificate |
 | [docs/aoe-channels.md](docs/aoe-channels.md) | the optional AoE Channels plugin, for choosing a session and answering agent questions in Slack |
+| [docs/resource-protection.md](docs/resource-protection.md) | the opt-in CPU, memory and I/O protection for the front services, and the workload slices |
 | [.agents/skills/remote-dev-desktop/SKILL.md](.agents/skills/remote-dev-desktop/SKILL.md) | install, deploy and test steps for agents working on this repository |
 
 ## Overview
@@ -742,6 +743,7 @@ except in CI.
 make            # vet, gofmt check, tests with -race, build bin/desktop-server
 scripts/bounded node --test web/testdata/*.test.js       # the page scripts' tests alone
 scripts/bounded python3 -m unittest discover -s haproxy -p 'test_*.py'
+scripts/bounded python3 -m unittest discover -s scripts -p 'test_*.py'   # the resource scripts, also in make test
 ```
 
 On a shared host, `make install-test-slice` installs `rddtests.slice` (once; it restarts
@@ -800,6 +802,32 @@ It is a user service of its own, with no network listener, only
 `~/.local/share/remote-dev-desktop/transfers`, so a restart keeps them but cuts off transfers
 in progress. `make install` never restarts it. It needs no HAProxy change.
 
+### Resource protection
+
+On a 16-CPU VM with at least 62 GiB of memory, opt-in resource protection caps agents, tests
+and containers and protects the desktop, AoE, HAProxy and ssh. It reduces contention but does
+not guarantee uptime. The workloads share CPUs 0-6 and 8-14 and at most 56 GiB, split into
+fixed per-slice budgets. The front gets 4 GiB of protected memory (3.5 GiB for the desktop and
+AoE services, 512 MiB for HAProxy), and 2 GiB stays for the rest of the OS, ssh included. CPUs
+7 and 15 are kept free of workloads. The preflight checks the online CPUs, memory, cgroup
+controllers and each capped slice's current memory. All three resource checks verify
+that CPUs 7 and 15 are SMT siblings and that cgroup2 has `memory_recursiveprot`. Run the targets
+as the workstation user. The scripts call `sudo -n` themselves and restart nothing. Ordinary
+deployment (`make install`) does not rewrite the protection.
+
+```sh
+make plan-resources             # preflight checks and the files it would write
+make install-resources          # systemd slices and drop-ins, then restart the front services by hand
+make check-resources            # compares the files and the kernel's cgroups with the plan
+make plan-docker-resources      # Docker's cgroup-parent=rddwork.slice in /etc/docker/daemon.json
+make install-docker-resources   # writes the key, which takes effect after a Docker restart
+```
+
+To undo them, run `make remove-docker-resources` and restart dockerd first, move application
+services out of `rddwork.slice`, then run `make remove-resources`.
+[docs/resource-protection.md](docs/resource-protection.md) has the policy and each setting.
+`scripts/check-boot.sh` runs the resource check where the protection is installed.
+
 ### Agent registration and VM startup
 
 After installing the feature binary, register its MCP tools from the same checkout:
@@ -828,7 +856,9 @@ server on demand and its registration persists across boots. The token-sync path
 certificate-renewal timer are also enabled. Run the boot check as the workstation user to
 verify lingering and those five units. Where the demo or file gateway is installed, it also
 checks that unit and its `/healthz` (the file gateway's over its socket, with `curl`).
-Elsewhere it says the gateway is not installed and still passes. The file gateway's daily
+Elsewhere it says the gateway is not installed and still passes. Where
+[resource protection](#resource-protection) is installed, it also runs
+`scripts/desktop-resources check`. The file gateway's daily
 cleanup schedule is not checked.
 It does not check the optional AoE Channels plugin or Slack. Those checks are in
 [docs/aoe-channels.md](docs/aoe-channels.md#verify), and

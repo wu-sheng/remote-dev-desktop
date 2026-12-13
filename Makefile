@@ -22,7 +22,9 @@ LOGIN  := build/login.html
 OWNER  ?=
 export OWNER
 
-.PHONY: all build build-demo-gateway build-file-gateway test lint install install-demo-gateway install-file-gateway install-web install-test-slice check-owner clean
+.PHONY: all build build-demo-gateway build-file-gateway test lint install install-demo-gateway install-file-gateway install-web install-test-slice check-owner clean \
+	plan-resources install-resources check-resources remove-resources \
+	plan-docker-resources install-docker-resources check-docker-resources remove-docker-resources
 
 all: lint test build
 
@@ -40,6 +42,7 @@ build-file-gateway:
 
 test:
 	$(RUN) $(GO) test -race -count=1 ./...
+	$(RUN) python3 -m unittest discover -s scripts -p 'test_*.py'
 
 lint:
 	$(RUN) $(GO) vet ./...
@@ -105,6 +108,16 @@ install-test-slice:
 	install -D -m 644 deploy/rddtests.slice $(SLICE)
 	systemctl --user daemon-reload
 	$(RUN) cat /proc/self/cgroup
+
+# Opt-in resource protection for the 16-CPU workstation VM (docs/resource-protection.md).
+# Run as the workstation user. The scripts call sudo -n themselves and restart nothing.
+# `make install` never runs these.
+plan-resources install-resources check-resources remove-resources:
+	python3 scripts/desktop-resources $(@:-resources=)
+
+# Docker's default cgroup-parent (rddwork.slice), separate from the targets above.
+plan-docker-resources install-docker-resources check-docker-resources remove-docker-resources:
+	python3 scripts/docker-resources.py $(@:-docker-resources=)
 
 # OWNER goes into the systemd unit inside double quotes: keep out what systemd or sed reads.
 check-owner:
