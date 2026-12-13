@@ -124,13 +124,23 @@
 .xfname input{margin:2px 0 0;accent-color:var(--accent);width:16px;height:16px;flex:none}
 .xfn{font:12.5px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;overflow-wrap:anywhere;min-width:0}
 .xfsize{color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
-.xfile .xconfirm,.xfile .xerr{grid-column:1/-1}
+.xfile .xconfirm,.xfile .xerr,.xfile .xfpath{grid-column:1/-1}
+.xfpath{font:11.5px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--muted);overflow-wrap:anywhere;word-break:break-all;user-select:all;-webkit-user-select:all;padding-left:24px}
+/* Upload files: the list's shortcut to a new shared folder */
+.xquick{margin:0 0 8px}
+.xqrow{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px}
+.xquick .xup{height:32px;padding:0 16px}
+.xqsens{align-items:center}
+.xquick .xerr p{margin:2px 0}
 .xfile .btn,.xqitem .btn{height:26px}
 @media (max-width:700px){
  #filesBtn{display:none}
  #codeBtn,#xferBtn{display:inline-flex}
  #xferpanel{left:max(6px,env(safe-area-inset-left));right:max(6px,env(safe-area-inset-right));border-radius:10px}
  .xhdr .btn,.xacts .btn,.xwhere .btn,.xmanual .btn,.xform .btn,.xdl .btn,.xdrop .btn,.xfile .btn,.xqitem .btn,.xconfirm .btn{height:40px}
+ .xquick .xup{height:44px;flex:1 1 100%;justify-content:center;font-size:15px}
+ .xfpath{padding-left:0}
+ .xfacts{flex-wrap:wrap}
  .xinput{height:40px;font-size:16px}
  .xqitem{grid-template-columns:minmax(0,1fr) auto;}
  .xqitem .xprog{grid-column:1/-1;grid-row:2}

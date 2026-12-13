@@ -23,8 +23,8 @@ is not running and the agents' tools report that the service is not running.
 
 | Kind | Made by | What it is | Ends |
 | --- | --- | --- | --- |
-| `mount` | the browser (Personal Inbox) or an agent (`file_mount`) | a new, empty managed folder. `access` is `upload`, `download` or `both` and says what the browser may do | on Unmount, Delete or expiry |
-| `upload` | the browser (Personal Inbox) or an agent (`file_request_upload`) | files sent from the browser. An agent's request is upload-only. A Personal Inbox upload is `both` (the default; its files can be downloaded too) or `upload` | when the user presses **Complete** |
+| `mount` | the browser (Shared folders) or an agent (`file_mount`) | a new, empty managed folder. `access` is `upload`, `download` or `both` and says what the browser may do | on Unmount, Delete or expiry |
+| `upload` | an agent (`file_request_upload`), or the browser for legacy personal uploads | files sent from the browser. An agent's request is upload-only. A legacy personal upload is `both` or `upload` | when the user presses **Complete** |
 | `download` | an agent only (`file_request_download`) | a snapshot of files copied from the agent's checkout. The browser can only download from it | when the user presses **Done** |
 
 A transfer has a status: `active`, `completed` or `unmounted`. An agent's download is
@@ -33,36 +33,40 @@ browser or in notifications.
 
 ## On the desktop
 
-**File Transfers** lists, in this order:
+**File Transfers** lists two sections:
 
 1. **Waiting for you**: the agents' upload and download requests that are still active, oldest
-   first.
-2. **Personal Inbox**: the transfers made in the browser, newest first.
-3. One group per AoE session, by session title, with that session's other transfers, newest
-   first.
+   first, each labeled with its AoE session's title.
+2. **Shared folders**: the transfers made in the browser, newest first.
+
+An agent's other transfers (its shared folders, completed requests and the like) are not in
+the panel. They still open from their link and stay reachable through the agent's file tools.
 
 A link `/desktop?transfer=<id>` opens one transfer. The id is 32 random lowercase hex
 characters. The link has no `#` fragment, so it survives the sign-in page. **Copy link** on an
 active transfer copies it.
 
-**New transfer** makes a Personal Inbox transfer: a shared folder (`mount`) or an upload
-(**Upload to Inbox**). It takes an optional title (blank becomes "Shared folder" or "Inbox
-upload"), the access from the web, **Sensitive**, and **Expires in** (14 days by default, at
-most 24 hours when sensitive). A folder's access is `both` (the default), `upload` or
-`download`. An upload's access is `both` (the default) or `upload`. The browser never names a
-session or a path on the machine. The gateway makes a new directory for every transfer.
+**Upload files** picks files and puts them straight into a new shared folder (`mount`, access
+`both`, default title and expiry), one folder per batch. **New folder** makes an empty shared
+folder with options: an optional title (blank becomes "Shared folder"), the access from the web
+(`both`, the default, `upload` or `download`), **Sensitive**, and **Expires in** (14 days by
+default, at most 24 hours when sensitive). The browser never names a session or a path on the
+machine. The gateway makes a new directory for every transfer.
 
-Personal Inbox transfers belong to no session, and no agent is told about them. **Copy folder
-path** copies an active or completed one's folder,
-`~/.local/share/remote-dev-desktop/transfers/inbox/<id>`, to give to an agent by hand.
+Shared folders made in the browser belong to no session, live in
+`~/.local/share/remote-dev-desktop/transfers/inbox/<id>`, and are never delivered to an agent.
+To give one to an agent, **Copy folder path** copies the folder's absolute path and **Copy
+path** beside each file copies that file's; paste it into the agent's session. Both are offered
+while the folder is active or completed. Personal uploads made before (kind `upload`) are listed
+under Shared folders too and keep working as before, Complete included.
 
 - **Uploading.** Pick or drop files. A name that is already in the transfer is refused, and no
   file is ever overwritten. Up to 50 files go at a time. For more, put them in one `.zip`. The
   archive is stored as it is and never extracted.
 - **Completing an upload.** **Complete** checks the file count (`min_files` to `max_files`)
   and the extensions, then makes the files read-only (files `0400`, folder `0500`) and stops
-  uploads. For an agent's request, the agent then reads the files from disk. For a Personal
-  Inbox upload, no agent is notified. With access `both`, its files can be downloaded before
+  uploads. For an agent's request, the agent then reads the files from disk. For a legacy
+  personal upload, no agent is notified. With access `both`, its files can be downloaded before
   and after Complete. With `upload`, they cannot be downloaded from the web at all.
 - **Downloading.** Pick files and download them one at a time, or as one ZIP that the gateway
   streams while it builds it. A snapshot of more than 50 files downloads as a ZIP only. **Done**
@@ -134,7 +138,7 @@ The gateway keeps everything under one directory,
 file `0600`.
 
 ```
-inbox/<id>/              the Personal Inbox's transfers
+inbox/<id>/              the browser's shared folders (and legacy personal uploads)
 sessions/<session>/<id>/ an agent session's transfers
 partial/<random>.part    uploads still being received
 meta/<id>.json           each transfer's record, written atomically
@@ -210,7 +214,7 @@ itself.
 Each event has only `id`, `session_id`, `kind`, `status`, `created_at` and `sensitive`. It
 covers unexpired agent upload and download requests that are `active` or `completed`.
 Events never carry titles, messages, file names or paths, so the plugin cannot put any of them
-into Slack. Personal Inbox transfers, shared folders and staging snapshots produce no events.
+into Slack. Shared folders, legacy personal uploads and staging snapshots produce no events.
 Without the plugin, the agent learns of completion with `file_request_status`.
 
 ## Install
@@ -272,8 +276,12 @@ from another site, a demo's subdomain included, is refused.
 
 `{name}` is the file name with `encodeURIComponent`. A Create is `{"title", "kind",
 "access", "sensitive"?, "message"?, "min_files"?, "max_files"?, "extensions"?, "ttl_hours"?}`.
-The browser can create `mount` and `upload` only. `title` must not be blank; the panel fills in
-a default. An upload's `access` is `upload` or `both`.
+The browser can create `mount` and `upload` only; the panel makes only `mount`, and `upload`
+stays for legacy personal uploads. `title` must not be blank; the panel fills in a default. An
+upload's `access` is `upload` or `both`.
+
+A personal transfer (no `session_id`) that is `active` or `completed` also carries
+`shared_path`, the absolute path of its folder. No other transfer has it.
 
 A Transfer, in snake_case with times in Unix milliseconds:
 

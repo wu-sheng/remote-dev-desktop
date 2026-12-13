@@ -13,8 +13,9 @@ bar. A platform server, desktop-server, feeds the top bar's features.
 - **[Auto and Leaving](docs/aoe-channels.md#auto-and-leaving)** control Slack delivery across sessions. The profile shows the time left before automatic forwarding.
 - **Published Sites** gives web apps that agents run on the machine an https link each.
 - **[File Transfers](docs/file-transfers.md)** moves files between the browser and the
-  machine: the agents' waiting requests, a Personal Inbox that no agent is told about (copy a
-  transfer's folder path to share it), and each AoE session's transfers.
+  machine: the agents' waiting requests, labeled by session, and Shared folders for your own
+  uploads, which no agent is told about (copy a folder's or file's path to give it to an
+  agent).
 
 It works in a desktop browser, on a phone and as an installed home-screen app.
 

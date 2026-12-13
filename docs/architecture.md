@@ -237,7 +237,8 @@ The file gateway is an optional Go service, `file-gateway.service`, installed wi
 refuses connections from other users. desktop-server proxies the browser's
 `/desk-api/transfers` calls to it, and the agents' file tools reach its `/control/` API on the
 same socket. It keeps transfers and their records in
-`~/.local/share/remote-dev-desktop/transfers`. It adds no port and needs no HAProxy change,
+`~/.local/share/remote-dev-desktop/transfers`. The browser's own uploads go to sessionless
+shared folders under its `inbox/`, which no agent is told about. It adds no port and needs no HAProxy change,
 since `/desk-api/` already goes to desktop-server behind the sign-in.
 
 The gateway does not clean up on its own. A daily schedule outside the repository, such as a

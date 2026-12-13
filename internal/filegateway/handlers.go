@@ -13,11 +13,13 @@ import (
 	"strings"
 )
 
-// view is a Transfer as the API returns it; directory only on the agent routes.
+// view is a Transfer as the API returns it; directory only on the agent routes, shared_path
+// only on the browser routes for a personal transfer that is active or completed.
 type view struct {
 	*record
-	Files     []fileInfo `json:"files"`
-	Directory string     `json:"directory,omitempty"`
+	Files      []fileInfo `json:"files"`
+	Directory  string     `json:"directory,omitempty"`
+	SharedPath string     `json:"shared_path,omitempty"`
 }
 
 func (g *gateway) view(r *record, sc scope) (*view, error) {
@@ -29,6 +31,8 @@ func (g *gateway) view(r *record, sc scope) (*view, error) {
 	v := &view{record: &rc, Files: files}
 	if sc.agent {
 		v.Directory = g.dirPath(r)
+	} else if r.SessionID == "" && (r.Status == statusActive || r.Status == statusCompleted) {
+		v.SharedPath = g.dirPath(r)
 	}
 	return v, nil
 }

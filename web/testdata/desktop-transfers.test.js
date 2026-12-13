@@ -1,8 +1,10 @@
 // Tests of the desktop's Files menu and File Transfers panel (../desktop-transfers.js): transfer
 // ids and links, file names, the count and type rules of a request, the upload plan, Complete,
-// how a selection downloads, the list's groups and counts, the Files menu, and the panel: what
-// it reads and sends (every change with the desktop's CSRF header, never a session or a path),
-// its states, uploads one at a time, confirmations, and that a repeated press sends nothing more.
+// how a selection downloads, the list (the agents' requests waiting, labeled by session, and the
+// sessionless Shared folders; an agent's other transfers only by link) and its counts, the Files
+// menu, and the panel: what it reads and sends (every change with the desktop's CSRF header,
+// never a session or a path), its states, New folder, the Upload files shortcut, folder and file
+// paths to copy, uploads one at a time, confirmations, and that a repeated press sends nothing more.
 // Everything runs on fixtures and a fake DOM: nothing is fetched. Run: node --test web/testdata/*.test.js
 "use strict";
 const test = require("node:test");
@@ -16,7 +18,11 @@ const ORIGIN = "https://desk.example";
 const NOW = Date.UTC(2026, 11, 13, 3, 0, 0);
 const HOUR = 3600000;
 const ID = { inbox: "a".repeat(32), folder: "b".repeat(32), req: "c".repeat(32), dl: "d".repeat(32), old: "e".repeat(32), stage: "f".repeat(32),
-  req2: "1".repeat(32), moved: "2".repeat(32) };
+  req2: "1".repeat(32), moved: "2".repeat(32), amount: "3".repeat(32), adone: "4".repeat(32), made: "5".repeat(32), made2: "6".repeat(32) };
+// Where the gateway says a browser-made folder is on this machine (shared_path), and the
+// fallback the page builds from the id when an older gateway sends none.
+const SHARED = "/home/u/.local/share/remote-dev-desktop/transfers/inbox/";
+const INBOX = "~/.local/share/remote-dev-desktop/transfers/inbox/";
 
 // Elements are compared by identity (see fakedom.js).
 function is(actual, expected, msg) { assert.ok(actual === expected, msg || "not the expected element"); }
@@ -26,16 +32,28 @@ function xfer(o) {
   return Object.assign({ id: ID.inbox, title: "Tax documents", kind: "upload", access: "upload", sensitive: false, status: "active",
     created_at: NOW - HOUR, expires_at: NOW + 72 * HOUR, files: [] }, o);
 }
+// The list: a legacy personal upload (no shared_path, as an older gateway sends it), a shared
+// folder made in the browser, an agent's two requests waiting, and a staging snapshot.
 function fixture() {
   return [
     xfer({}),
-    xfer({ id: ID.folder, title: "Scratch", kind: "mount", access: "both", created_at: NOW - 2 * HOUR,
+    xfer({ id: ID.folder, title: "Scratch", kind: "mount", access: "both", created_at: NOW - 2 * HOUR, shared_path: SHARED + ID.folder,
       files: [{ name: "a.txt", size: 10 }, { name: "b.txt", size: 2048 }] }),
     xfer({ id: ID.req, title: "Q3 sales exports", session_id: "cd7e1d58e4ae4170", session_title: "billing", message: "The two CSV exports.",
       min_files: 2, max_files: 2, extensions: [".csv"], created_at: NOW - 3 * HOUR }),
     xfer({ id: ID.dl, title: "Build report", kind: "download", access: "download", session_id: "cd7e1d58e4ae4170", session_title: "billing",
       created_at: NOW - 4 * HOUR, files: [{ name: "report.html", size: 5000 }, { name: "summary.txt", size: 12 }] }),
     xfer({ id: ID.stage, title: "Staging", kind: "download", access: "download", status: "staging", session_id: "cd7e1d58e4ae4170" }),
+  ];
+}
+// An agent's transfers that wait for nothing: its active shared folder and a completed request.
+// The panel does not list them; their links still open them.
+function agentOthers() {
+  return [
+    xfer({ id: ID.amount, title: "Agent scratch", kind: "mount", access: "both", session_id: "cd7e1d58e4ae4170", session_title: "billing",
+      created_at: NOW - 30 * 60000, files: [{ name: "out.log", size: 40 }] }),
+    xfer({ id: ID.adone, title: "Old exports", status: "completed", session_id: "0000aaaa0000aaaa", session_title: "api",
+      created_at: NOW - 6 * HOUR, files: [{ name: "x.csv", size: 4 }] }),
   ];
 }
 
@@ -74,12 +92,21 @@ test("file and ZIP URLs name files with encodeURIComponent under the browser API
   assert.equal(T.zipURL(ID.dl, ["a.txt", "b&c.txt"]), "/desk-api/transfers/" + ID.dl + "/zip?name=a.txt&name=b%26c.txt");
 });
 
-test("a folder path is shown for the Personal Inbox only, from a valid id", () => {
+test("a folder path is shown for a sessionless transfer only: the gateway's shared_path, or the inbox path from a valid id", () => {
+  // A folder made in the browser: the absolute path the gateway gives.
+  const mount = xfer({ id: ID.folder, kind: "mount", access: "both", shared_path: SHARED + ID.folder });
+  assert.equal(T.inboxPath(mount), SHARED + ID.folder);
+  assert.equal(T.inboxPath(Object.assign({}, mount, { status: "completed" })), SHARED + ID.folder);
+  assert.equal(T.inboxPath(Object.assign({}, mount, { status: "unmounted" })), "", "an unmounted folder has no path");
+  // A legacy upload, or a gateway that sends no shared_path: the inbox path from the id.
   const p = T.inboxPath(xfer({}));
-  assert.equal(p, "~/.local/share/remote-dev-desktop/transfers/inbox/" + ID.inbox);
+  assert.equal(p, INBOX + ID.inbox);
   assert.equal(T.inboxPath(xfer({ status: "completed" })), p);
   assert.equal(T.inboxPath(xfer({ status: "unmounted" })), "");
+  assert.equal(T.inboxPath(xfer({ kind: "mount", access: "both", shared_path: "" })), INBOX + ID.inbox, "an empty shared_path falls back");
+  // Never for an agent's transfer, even if a path came with it.
   assert.equal(T.inboxPath(xfer({ session_id: "cd7e1d58e4ae4170" })), "", "an agent's transfer has no path in the browser");
+  assert.equal(T.inboxPath(xfer({ session_id: "cd7e1d58e4ae4170", kind: "mount", access: "both", shared_path: "/srv/agent" })), "");
   assert.equal(T.inboxPath(xfer({ id: "../../etc" })), "");
   assert.equal(T.inboxPath(null), "");
 });
@@ -209,30 +236,30 @@ test("a selection downloads one by one up to 50 files, as one ZIP above", () => 
 
 // ---- the list ------------------------------------------------------------------------------
 
-test("staging snapshots and malformed entries are never listed", () => {
-  const list = fixture().concat([{ id: "nope", kind: "upload" }, null]);
+test("staging snapshots, malformed entries and an agent's transfers that wait for nothing are never counted", () => {
+  const list = fixture().concat(agentOthers(), [{ id: "nope", kind: "upload" }, null]);
   const s = T.summarize(list);
-  assert.equal(s.total, 4);
-  assert.equal(s.active, 4);
+  assert.equal(s.total, 4, "the requests waiting and the Shared folders");
+  assert.equal(s.active, 4, "an agent's active shared folder is not counted");
+  assert.equal(s.folders, 2, "the active Shared folders");
   assert.deepEqual(s.pending.map((t) => t.id), [ID.dl, ID.req], "an agent's open requests, oldest first");
-  assert.equal(T.isPending(xfer({})), false, "the Personal Inbox asks for nothing");
+  assert.equal(T.isPending(xfer({})), false, "a personal upload asks for nothing");
   assert.equal(T.isPending(xfer({ session_id: "x", kind: "mount", access: "both" })), false, "a shared folder is not a request");
   assert.equal(T.isPending(xfer({ session_id: "x", status: "completed" })), false);
 });
 
-test("groups: the Personal Inbox first, then each AoE session by title, newest first", () => {
-  const list = fixture().concat([
+test("groups: Shared folders only, newest first, with the browser's legacy uploads; no session groups", () => {
+  const list = fixture().concat(agentOthers(), [
     xfer({ id: ID.old, title: "Old", session_id: "0000aaaa0000aaaa", session_title: "api", created_at: NOW - 9 * HOUR }),
-    xfer({ id: ID.req2, title: "Logs", session_id: "0000aaaa0000aaaa", session_title: "api", created_at: NOW - 5 * HOUR }),
-    xfer({ id: ID.moved, title: "Untitled", session_id: "9999bbbb9999bbbb", created_at: NOW }),
+    xfer({ id: ID.req2, title: "Older upload", created_at: NOW - 5 * HOUR }),
+    xfer({ id: ID.moved, title: "Untitled", kind: "mount", access: "both", created_at: NOW }),
   ]);
   const g = T.groups(list);
-  assert.deepEqual(g.map((x) => x.title), ["Personal Inbox", "AoE session 9999bbbb", "api", "billing"]);
-  assert.deepEqual(g[0].items.map((t) => t.id), [ID.inbox, ID.folder], "newest first");
-  assert.deepEqual(g[2].items.map((t) => t.id), [ID.req2, ID.old]);
-  assert.equal(g.some((x) => x.items.some((t) => t.id === ID.stage)), false);
+  assert.deepEqual(g.map((x) => x.title), ["Shared folders"]);
+  assert.deepEqual(g[0].items.map((t) => t.id), [ID.moved, ID.inbox, ID.folder, ID.req2], "newest first, legacy uploads included");
+  assert.ok(g[0].items.every((t) => !t.session_id), "no agent's transfer");
   const empty = T.groups([]);
-  assert.deepEqual(empty.map((x) => [x.title, x.items.length]), [["Personal Inbox", 0]], "the Inbox is always there");
+  assert.deepEqual(empty.map((x) => [x.title, x.items.length]), [["Shared folders", 0]], "Shared folders is always there");
 });
 
 test("sizes, lifetimes and expiry choices", () => {
@@ -302,7 +329,7 @@ test("the Files menu opens File Workspaces, File Transfers and the requests wait
   // Five requests waiting: the oldest four, then a count of the rest. Titles stay text.
   const pending = [1, 2, 3, 4, 5].map((n) => xfer({ id: String(n).repeat(32), title: "<img src=x onerror=alert(" + n + ")>",
     session_id: "s" + n, session_title: "sess " + n }));
-  T.renderFilesMenu(doc, box, { total: 7, active: 6, pending }, h);
+  T.renderFilesMenu(doc, box, { total: 7, active: 6, folders: 2, pending }, h);
   assert.equal(box.querySelectorAll("img").length, 0, "no markup from the server");
   const reqs = box.querySelectorAll(".fmreq");
   assert.deepEqual(reqs.map((b) => b.getAttribute("data-transfer")), ["1", "2", "3", "4"].map((n) => n.repeat(32)));
@@ -312,7 +339,7 @@ test("the Files menu opens File Workspaces, File Transfers and the requests wait
   const badge = box.querySelector("[data-open=\"transfers\"] .fbadge");
   assert.equal(badge.textContent, "5");
   assert.equal(badge.getAttribute("aria-hidden"), "true", "the count is in the text beside it");
-  assert.match(box.querySelector("[data-open=\"transfers\"] small").textContent, /6 active transfers · 5 requests waiting/);
+  assert.match(box.querySelector("[data-open=\"transfers\"] small").textContent, /5 requests waiting · 2 shared folders/);
   assert.equal(box.querySelectorAll("h2").length, 1, "rendering again replaces the menu");
 
   // Clicks open the panels and stay in the menu (the page closes menus on clicks outside).
@@ -323,6 +350,13 @@ test("the Files menu opens File Workspaces, File Transfers and the requests wait
   reqs[1].querySelector("b").click();
   assert.deepEqual(calls, [["workspaces", "click"], ["transfers", "", "click"], ["transfers", "2".repeat(32), "click"]]);
   assert.equal(outside, 0);
+
+  // Counted from a list: an agent's transfers that wait for nothing count nowhere in the menu.
+  T.renderFilesMenu(doc, box, T.summarize(fixture().concat(agentOthers())), h);
+  assert.equal(box.querySelector("[data-open=\"transfers\"] .fbadge").textContent, "2");
+  assert.match(box.querySelector("[data-open=\"transfers\"] small").textContent, /2 requests waiting · 2 shared folders/);
+  assert.deepEqual(box.querySelectorAll(".fmreq").map((b) => b.getAttribute("data-transfer")), [ID.dl, ID.req]);
+  assert.doesNotMatch(box.textContent, /Agent scratch|Old exports/);
 });
 
 // ---- the panel -----------------------------------------------------------------------------
@@ -372,6 +406,8 @@ function setup(opt) {
   t.openOn = async (list, id) => { const p = t.panel.open(id); await t.answer(200, { transfers: list || fixture() }); await p; await tick(4); };
   return t;
 }
+// A file's row in the detail view (the fake DOM's selectors take no spaces in values).
+function fileRow(t, name) { return t.qa(".xfile").find((li) => li.getAttribute("data-name") === name); }
 // The detail view's own error line or confirmation (rows have their own).
 function detailPart(t, cls) { return t.q(".xdetail").children.find((c) => c.classList.contains(cls)); }
 function hiddenUp(el) { for (let x = el; x && x.nodeType === 1; x = x.parentNode) if (x.hidden) return true; return false; }
@@ -384,7 +420,7 @@ function assertChange(r, method, url) {
   for (const k of Object.keys(r.init.headers)) assert.doesNotMatch(k, /session|cookie|authorization/i);
 }
 
-test("open reads the list: loading, then the Inbox, the requests waiting and each session", async () => {
+test("open reads the list: loading, then the requests waiting with their sessions, and the Shared folders", async () => {
   const t = setup();
   const p = t.panel.open();
   assert.equal(t.panel.isOpen(), true);
@@ -397,22 +433,27 @@ test("open reads the list: loading, then the Inbox, the requests waiting and eac
   assert.equal(t.q("h2").id, "xferTitle");
   assert.equal(t.q(".xstatus").getAttribute("role"), "status");
   assert.ok(t.qa(".xhbtns button").find((b) => b.textContent === "Refresh").disabled, "Refresh waits for the read");
-  await t.answer(200, { transfers: fixture() });
+  await t.answer(200, { transfers: fixture().concat(agentOthers()) });
   await p;
   assert.equal(t.state(), "list");
   const secs = t.q(".xlist").children.filter((c) => c.localName === "section");
-  assert.deepEqual(secs.map((s) => s.querySelector("h3").textContent), ["Waiting for you", "Personal Inbox", "AoE session: billing"].slice(0, secs.length));
-  // The agents' requests are in Waiting for you, not again under their session.
+  assert.deepEqual(secs.map((s) => s.querySelector("h3").textContent), ["Waiting for you", "Shared folders"]);
   assert.deepEqual(secs[0].querySelectorAll(".xcard").map((c) => c.getAttribute("data-transfer")), [ID.dl, ID.req]);
-  assert.deepEqual(secs[1].querySelectorAll(".xcard").map((c) => c.getAttribute("data-transfer")), [ID.inbox, ID.folder]);
-  assert.equal(secs.length, 2, "a session with only requests waiting has no section of its own");
+  assert.deepEqual(secs[1].querySelectorAll(".xcard").map((c) => c.getAttribute("data-transfer")), [ID.inbox, ID.folder],
+    "the browser's folders and legacy uploads, newest first");
   assert.equal(t.card(ID.stage), null, "a staging snapshot is never shown");
+  assert.equal(t.card(ID.amount), null, "an agent's shared folder is not listed");
+  assert.equal(t.card(ID.adone), null, "nor its completed request");
+  assert.doesNotMatch(t.q(".xlist").textContent, /AoE session|Agent scratch|Old exports|\bapi\b/);
   assert.ok(t.qa(".xcard").every((c) => c.localName === "button" && c.type === "button"));
   assert.match(t.card(ID.req).textContent, /From billing/);
+  assert.match(t.card(ID.dl).textContent, /From billing/);
   assert.match(t.card(ID.req).querySelector(".xcmsg").textContent, /The two CSV exports\./);
-  // The page gets the counts after the read.
+  for (const id of [ID.inbox, ID.folder]) assert.doesNotMatch(t.card(id).textContent, /From |billing/, "a shared folder has no session");
+  // The page gets the counts after the read, without the agent's other transfers.
   assert.equal(t.summaries.length, 1);
   assert.equal(t.summaries[0].pending.length, 2);
+  assert.equal(t.summaries[0].active, 4);
   // Close asks the page to close; closing keeps the panel's content.
   t.btn("Close").click();
   assert.equal(t.closed, 1);
@@ -420,11 +461,38 @@ test("open reads the list: loading, then the Inbox, the requests waiting and eac
   assert.equal(t.panel.isOpen(), false);
 });
 
-test("an empty Inbox says how to start; text from the server is never markup", async () => {
+test("an agent's transfer that waits for nothing opens from its link, without its session", async () => {
+  for (const [id, title] of [[ID.amount, "Agent scratch"], [ID.adone, "Old exports"]]) {
+    const t = setup();
+    const p = t.panel.open(id);
+    await t.answer(200, { transfers: fixture().concat(agentOthers()) });
+    // The panel may read it alone, as it does for a transfer the list lacks.
+    if (t.reqs.length) {
+      assert.equal(t.reqs[0].url, "/desk-api/transfers/" + id);
+      await t.answer(200, agentOthers().find((x) => x.id === id));
+    }
+    await p;
+    await tick(4);
+    assert.equal(t.panel.selected(), id, title);
+    assert.equal(t.q(".xdtitle").textContent, title);
+    assert.doesNotMatch(t.q(".xdmeta").textContent, /AoE session|billing|\bapi\b/, "no session label");
+    assert.equal(t.q(".xwhere").hidden, true, "no folder path for an agent's transfer");
+    assert.ok(t.qa("a.xget").length >= 1, "its files still download");
+    assert.ok(t.qa(".xfile button").every((b) => b.textContent !== "Copy path" || hiddenUp(b)), "no file path either");
+    // Back to the list: it is not listed there.
+    t.btn("← All transfers").click();
+    assert.equal(t.card(id), null);
+    assert.deepEqual(t.q(".xlist").children.filter((c) => c.localName === "section").map((s) => s.querySelector("h3").textContent),
+      ["Waiting for you", "Shared folders"]);
+  }
+});
+
+test("empty Shared folders say how to start; text from the server is never markup", async () => {
   const t = setup();
   await t.openOn([xfer({ id: ID.req, title: "<script>alert(1)</script>", session_id: "s1", session_title: "<b>x</b>", message: "<img src=x>",
     files: [{ name: "<svg onload=1>.txt", size: 1 }] })]);
-  assert.ok(t.q(".xempty"), "the Inbox section explains itself");
+  assert.ok(t.q(".xempty"), "the Shared folders section explains itself");
+  assert.match(t.q(".xempty").textContent, /shared folder.*No agent/);
   assert.equal(t.qa("script").length + t.qa("img").length + t.qa("svg").length + t.qa("b").filter((b) => b.textContent === "x").length, 0);
   assert.match(t.card(ID.req).textContent, /<script>alert\(1\)<\/script>/);
   t.card(ID.req).click();
@@ -498,27 +566,26 @@ test("an answer that arrives after a newer read is dropped", async () => {
   assert.equal(t.card(ID.inbox), null);
 });
 
-// ---- New transfer --------------------------------------------------------------------------
+// ---- New folder and Upload files -----------------------------------------------------------
 
-test("New transfer sends a title, a kind, an access and a lifetime, never a session or a path", async () => {
+test("New folder has no kind picker and always makes a sessionless mount: title, access and lifetime, never a session or a path", async () => {
   const t = setup();
   await t.openOn([]);
-  const newBtn = t.q(".xnew");
+  const newBtn = t.btn("New folder");
+  assert.ok(newBtn, "New folder is offered");
   assert.equal(newBtn.getAttribute("aria-expanded"), "false");
   newBtn.click();
   const form = t.q("form.xform");
   assert.equal(form.hidden, false);
   assert.equal(newBtn.getAttribute("aria-expanded"), "true");
   is(t.doc.activeElement, form.querySelector("input[name=\"title\"]"), "the title takes the focus");
-  const kinds = form.querySelectorAll("input[name=\"kind\"]");
-  assert.deepEqual(kinds.map((k) => k.value), ["mount", "upload"], "the browser makes folders and uploads only");
+  assert.equal(form.querySelectorAll("input[name=\"kind\"]").length, 0, "no kind picker");
+  assert.equal(form.querySelectorAll("select[name=\"kind\"]").length, 0);
   const access = form.querySelector("select[name=\"access\"]"), ttl = form.querySelector("select[name=\"ttl_hours\"]");
   assert.deepEqual(access.querySelectorAll("option").map((o) => o.value), ["both", "upload", "download"]);
+  assert.equal(access.value, "both", "upload and download by default");
   assert.equal(ttl.value, "336", "the longest allowed by default");
-  // An upload takes no download-only access; a sensitive one is kept a day at most.
-  kinds[0].checked = false; kinds[1].checked = true;
-  kinds[1].dispatchEvent(makeEvent("change"));
-  assert.deepEqual(access.querySelectorAll("option").map((o) => o.value), ["both", "upload"]);
+  // A sensitive folder is kept a day at most.
   const sens = form.querySelector("input[name=\"sensitive\"]");
   sens.checked = true;
   sens.dispatchEvent(makeEvent("change"));
@@ -534,19 +601,32 @@ test("New transfer sends a title, a kind, an access and a lifetime, never a sess
   assertChange(r, "POST", "/desk-api/transfers");
   assert.equal(r.init.headers["Content-Type"], "application/json");
   const sent = JSON.parse(r.init.body);
-  assert.deepEqual(sent, { title: "Passport scan", kind: "upload", access: "upload", sensitive: true, ttl_hours: 24 });
-  const made = xfer({ id: ID.inbox, title: "Passport scan", sensitive: true, expires_at: NOW + 24 * HOUR });
+  assert.deepEqual(sent, { title: "Passport scan", kind: "mount", access: "upload", sensitive: true, ttl_hours: 24 });
+  const made = xfer({ id: ID.made, title: "Passport scan", kind: "mount", access: "upload", sensitive: true, expires_at: NOW + 24 * HOUR,
+    shared_path: SHARED + ID.made });
   await t.answer(201, made);
   assert.equal(form.hidden, true);
-  assert.equal(t.panel.selected(), ID.inbox, "the new transfer opens");
+  assert.equal(t.panel.selected(), ID.made, "the new folder opens");
   assert.equal(t.q(".xdtitle").textContent, "Passport scan");
   assert.match(t.q(".xstatus").textContent, /Passport scan is ready/);
+  assert.equal(t.q(".xpath").textContent, SHARED + ID.made, "its absolute path, as the gateway gives it");
 });
 
-test("a refused New transfer says why and keeps the form", async () => {
+test("a blank New folder title becomes Shared folder", async () => {
   const t = setup();
   await t.openOn([]);
-  t.q(".xnew").click();
+  t.btn("New folder").click();
+  const form = t.q("form.xform");
+  form.querySelector("input[name=\"title\"]").value = "   ";
+  form.dispatchEvent(makeEvent("submit"));
+  const sent = JSON.parse(t.reqs[0].init.body);
+  assert.deepEqual(sent, { title: "Shared folder", kind: "mount", access: "both", sensitive: false, ttl_hours: 336 });
+});
+
+test("a refused New folder says why and keeps the form", async () => {
+  const t = setup();
+  await t.openOn([]);
+  t.btn("New folder").click();
   const form = t.q("form.xform");
   form.querySelector("input[name=\"title\"]").value = "x".repeat(200);
   form.dispatchEvent(makeEvent("submit"));
@@ -561,6 +641,142 @@ test("a refused New transfer says why and keeps the form", async () => {
   form.dispatchEvent(makeEvent("submit"));
   assert.equal(t.reqs.length, 0);
   assert.match(err.textContent, /at most 336 hours/);
+});
+
+// The Upload files shortcut's picker: the panel's file input outside a transfer's detail.
+function shortcutPicker(t) {
+  const detail = t.q(".xdetail");
+  return t.qa("input").find((i) => i.type === "file" && !(detail && detail.contains(i)));
+}
+
+test("Upload files makes one sessionless shared folder per batch, uploads into it and shows the paths to copy", async () => {
+  const t = setup();
+  await t.openOn(fixture());
+  const up = t.btn("Upload files");
+  assert.ok(up, "Upload files is offered");
+  const input = shortcutPicker(t);
+  assert.ok(input, "a file picker for the shortcut");
+  assert.ok(input.hasAttribute("multiple"));
+  let opened = 0;
+  input.addEventListener("click", () => { opened++; });
+  up.click();
+  assert.equal(opened, 1, "the button opens the picker");
+  assert.equal(t.reqs.length, 0, "nothing is made before files are picked");
+  // An empty pick makes nothing.
+  input.files = [];
+  input.dispatchEvent(makeEvent("change"));
+  assert.equal(t.reqs.length, 0);
+
+  input.files = [f("a b.pdf", 1000), f("notes.txt", 20)];
+  input.dispatchEvent(makeEvent("change"));
+  assert.equal(input.value, "", "the picker is cleared for the next pick");
+  assert.equal(t.reqs.length, 1, "one folder for the batch");
+  const r = t.reqs[0];
+  assertChange(r, "POST", "/desk-api/transfers");
+  const sent = JSON.parse(r.init.body);
+  assert.equal(sent.kind, "mount");
+  assert.equal(sent.access, "both");
+  assert.equal(typeof sent.title, "string");
+  assert.ok(sent.title.trim(), "a default title");
+  for (const k of Object.keys(sent)) assert.ok(["title", "kind", "access", "sensitive", "ttl_hours"].includes(k), "sends " + k);
+  assert.notEqual(sent.sensitive, true);
+  assert.equal(t.xhrs.length, 0, "no upload before the folder exists");
+  const made = xfer({ id: ID.made, title: sent.title, kind: "mount", access: "both", shared_path: SHARED + ID.made });
+  await t.answer(201, made);
+  assert.equal(t.panel.selected(), ID.made, "the new folder opens");
+
+  // The files go into the new folder one at a time.
+  assert.equal(t.xhrs.length, 1);
+  assert.equal(t.xhrs[0].method, "PUT");
+  assert.equal(t.xhrs[0].url, "/desk-api/transfers/" + ID.made + "/files/a%20b.pdf");
+  assert.equal(t.xhrs[0].headers["X-Desk-Request"], "1");
+  t.xhrs[0].reply(200, Object.assign({}, made, { files: [f("a b.pdf", 1000)] }));
+  await tick();
+  assert.equal(t.xhrs.length, 2);
+  assert.equal(t.xhrs[1].url, "/desk-api/transfers/" + ID.made + "/files/notes.txt");
+  t.xhrs[1].reply(200, Object.assign({}, made, { files: [f("a b.pdf", 1000), f("notes.txt", 20)] }));
+  await tick();
+  assert.equal(t.panel.uploading(), false);
+  assert.deepEqual(t.qa(".xfile").map((li) => li.getAttribute("data-name")), ["a b.pdf", "notes.txt"]);
+
+  // The folder's absolute path and each file's, to give to an agent.
+  assert.equal(t.q(".xwhere").hidden, false);
+  assert.equal(t.q(".xpath").textContent, SHARED + ID.made);
+  t.btn("Copy folder path").click();
+  await tick();
+  t.btn("Copy path", fileRow(t, "notes.txt")).click();
+  await tick();
+  t.btn("Copy path", fileRow(t, "a b.pdf")).click();
+  await tick();
+  assert.deepEqual(t.copied, [SHARED + ID.made, SHARED + ID.made + "/notes.txt", SHARED + ID.made + "/a b.pdf"], "paths are not URL-encoded");
+  assert.match(t.q(".xstatus").textContent, /copied/);
+
+  // The next batch gets a folder of its own.
+  const again = shortcutPicker(t);
+  again.files = [f("c.txt")];
+  again.dispatchEvent(makeEvent("change"));
+  assert.equal(t.reqs.length, 1, "a second folder");
+  assertChange(t.reqs[0], "POST", "/desk-api/transfers");
+  assert.equal(JSON.parse(t.reqs[0].init.body).kind, "mount");
+  await t.answer(201, xfer({ id: ID.made2, title: sent.title, kind: "mount", access: "both", shared_path: SHARED + ID.made2 }));
+  assert.equal(t.xhrs.length, 3);
+  assert.equal(t.xhrs[2].url, "/desk-api/transfers/" + ID.made2 + "/files/c.txt");
+  t.xhrs[2].reply(200, xfer({ id: ID.made2, title: sent.title, kind: "mount", access: "both", shared_path: SHARED + ID.made2, files: [f("c.txt")] }));
+  await tick();
+  // Both are in Shared folders, without any session.
+  t.btn("← All transfers").click();
+  const shared = t.q(".xlist").children.filter((c) => c.localName === "section").find((s) => s.querySelector("h3").textContent === "Shared folders");
+  const ids = shared.querySelectorAll(".xcard").map((c) => c.getAttribute("data-transfer"));
+  assert.ok(ids.includes(ID.made) && ids.includes(ID.made2), "both new folders are listed");
+});
+
+test("Upload files that cannot make its folder uploads nothing and says why", async () => {
+  const t = setup();
+  await t.openOn([]);
+  const input = shortcutPicker(t);
+  input.files = [f("a.txt")];
+  input.dispatchEvent(makeEvent("change"));
+  await t.answer(507, { error: "not enough free space" });
+  assert.equal(t.made, 0, "no upload started");
+  assert.equal(t.xhrs.length, 0);
+  assert.match(t.box.textContent, /not enough free space/);
+  assert.equal(t.panel.selected(), "");
+  // An expired sign-in.
+  input.files = [f("a.txt")];
+  input.dispatchEvent(makeEvent("change"));
+  await t.answer(401, {});
+  assert.equal(t.signedOut, 1);
+  assert.equal(t.xhrs.length, 0);
+});
+
+test("Upload files: a batch with nothing to upload makes no folder; titles and Sensitive", async () => {
+  const t = setup();
+  await t.openOn([]);
+  const input = shortcutPicker(t);
+  // Only refused files: nothing is created, and the reasons are shown.
+  input.files = [{ name: "photos", size: 0, folder: true }, f("a/b")];
+  input.dispatchEvent(makeEvent("change"));
+  assert.equal(t.reqs.length, 0, "no empty folder");
+  assert.match(t.box.textContent, /photos is a folder/);
+  input.files = Array.from({ length: 51 }, (_, i) => f("f" + i + ".txt"));
+  input.dispatchEvent(makeEvent("change"));
+  assert.equal(t.reqs.length, 0, "more than 50 at once never starts");
+  assert.match(t.box.textContent, /51 files; at most 50/);
+  // Several files: a title from the count and the time.
+  input.files = [f("a.txt"), f("b.txt")];
+  input.dispatchEvent(makeEvent("change"));
+  let sent = JSON.parse(t.reqs[0].init.body);
+  assert.match(sent.title, /^2 files, \d{4}-\d\d-\d\d \d\d:\d\d$/);
+  assert.deepEqual([sent.kind, sent.access, sent.sensitive, sent.ttl_hours], ["mount", "both", false, 336]);
+  await t.answer(500, { error: "boom" });
+  // One file names the folder; Sensitive keeps it a day at most.
+  const sens = t.q("input[name=\"quick_sensitive\"]");
+  assert.ok(sens, "a Sensitive choice for the batch");
+  sens.checked = true;
+  input.files = [f("passport.jpg")];
+  input.dispatchEvent(makeEvent("change"));
+  sent = JSON.parse(t.reqs[0].init.body);
+  assert.deepEqual(sent, { title: "passport.jpg", kind: "mount", access: "both", sensitive: true, ttl_hours: 24 });
 });
 
 // ---- one transfer --------------------------------------------------------------------------
@@ -613,7 +829,7 @@ test("a link opens its transfer; one the list lacks is read alone; a gone one sa
 test("an agent's request: rules, Complete only once it is met, and the agent's session", async () => {
   const t = setup();
   await t.openOn(fixture(), ID.req);
-  assert.match(t.q(".xdmeta").textContent, /AoE session: billing/);
+  assert.match(t.q(".xdmeta").textContent, /From billing/, "a request waiting names its session");
   assert.match(t.q(".xrules").textContent, /exactly 2 files/);
   assert.equal(t.q(".xwhere").hidden, true, "no folder path for an agent's transfer");
   const complete = t.btn("Complete");
@@ -629,7 +845,7 @@ test("an agent's request: rules, Complete only once it is met, and the agent's s
 test("uploads go one at a time with the CSRF header, show progress and land in the list", async () => {
   const t = setup();
   await t.openOn(fixture(), ID.req);
-  const input = t.q("input.xpick");
+  const input = t.q(".xdetail input.xpick");
   assert.equal(input.type, "file");
   assert.ok(input.hasAttribute("multiple"));
   input.files = [f("jul.csv", 1000), f("aug.csv", 2000), f("notes.txt", 5)];
@@ -679,7 +895,7 @@ test("uploads go one at a time with the CSRF header, show progress and land in t
 test("a failed upload can be retried; Cancel stops one; an upload the server does not confirm fails", async () => {
   const t = setup();
   await t.openOn(fixture(), ID.inbox);
-  const input = t.q("input.xpick");
+  const input = t.q(".xdetail input.xpick");
   input.files = [f("a.pdf", 10), f("b.pdf", 10), f("c.pdf", 10)];
   input.dispatchEvent(makeEvent("change"));
   t.xhrs[0].reply(507, { error: "not enough free space" });
@@ -868,36 +1084,50 @@ test("Unmount, then Mount again under a new id; old links stop working", async (
   await t.openOn(fixture(), ID.folder);
   t.btn("Unmount").click();
   assertChange(t.reqs[0], "POST", "/desk-api/transfers/" + ID.folder + "/unmount");
-  await t.answer(200, Object.assign(fixture()[1], { status: "unmounted" }));
+  await t.answer(200, Object.assign(fixture()[1], { status: "unmounted", shared_path: undefined }));
   assert.equal(t.btn("Unmount"), undefined);
   assert.equal(t.q(".xdrop").hidden, true);
   assert.equal(t.btn("Copy link"), undefined, "no link to an unmounted folder");
+  assert.equal(t.q(".xwhere").hidden, true, "no path to an unmounted folder");
+  assert.ok(t.qa(".xfile button").every((b) => b.textContent !== "Copy path" || hiddenUp(b)), "nor to its files");
   t.btn("Mount again").click();
   assertChange(t.reqs[0], "POST", "/desk-api/transfers/" + ID.folder + "/mount");
-  await t.answer(200, Object.assign(fixture()[1], { id: ID.moved, status: "active" }));
+  await t.answer(200, Object.assign(fixture()[1], { id: ID.moved, status: "active", shared_path: SHARED + ID.moved }));
   assert.deepEqual(t.moved, [[ID.folder, ID.moved]]);
   assert.equal(t.panel.selected(), ID.moved);
   assert.match(t.q(".xstatus").textContent, /new link/);
+  assert.equal(t.q(".xpath").textContent, SHARED + ID.moved, "the new folder's path");
   t.btn("← All transfers").click();
   assert.equal(t.card(ID.folder), null);
   assert.ok(t.card(ID.moved));
 });
 
-test("Copy link and Copy folder path use the clipboard, or show the text to copy by hand", async () => {
+test("Copy link, Copy folder path and Copy path use the clipboard, or show the text to copy by hand", async () => {
   let t = setup();
-  await t.openOn(fixture(), ID.inbox);
+  // A legacy upload without shared_path: the inbox path from its id.
+  await t.openOn(fixture().map((x) => x.id === ID.inbox ? Object.assign(x, { files: [f("tax.pdf", 9)] }) : x), ID.inbox);
   assert.equal(t.q(".xwhere").hidden, false);
-  assert.equal(t.q(".xpath").textContent, "~/.local/share/remote-dev-desktop/transfers/inbox/" + ID.inbox);
+  assert.equal(t.q(".xpath").textContent, INBOX + ID.inbox);
   t.btn("Copy folder path").click();
   t.btn("Copy link").click();
+  t.btn("Copy path", t.q(".xfile[data-name=\"tax.pdf\"]")).click();
   await tick();
-  assert.deepEqual(t.copied, ["~/.local/share/remote-dev-desktop/transfers/inbox/" + ID.inbox, ORIGIN + "/desktop?transfer=" + ID.inbox]);
+  assert.deepEqual(t.copied, [INBOX + ID.inbox, ORIGIN + "/desktop?transfer=" + ID.inbox, INBOX + ID.inbox + "/tax.pdf"]);
   assert.equal(t.q(".xmanual").hidden, true);
-  // An agent's transfer has a link but no path.
+  // A shared folder: the absolute path the gateway gave, for the folder and each file.
   t.btn("← All transfers").click();
-  t.card(ID.req).click();
+  t.card(ID.folder).click();
+  assert.equal(t.q(".xpath").textContent, SHARED + ID.folder);
+  t.btn("Copy folder path").click();
+  t.btn("Copy path", t.q(".xfile[data-name=\"b.txt\"]")).click();
+  await tick();
+  assert.deepEqual(t.copied.slice(3), [SHARED + ID.folder, SHARED + ID.folder + "/b.txt"]);
+  // An agent's transfer has a link but no path, for the transfer or its files.
+  t.btn("← All transfers").click();
+  t.card(ID.dl).click();
   assert.equal(t.q(".xwhere").hidden, true);
   assert.ok(t.btn("Copy link"));
+  assert.ok(t.qa(".xfile button").every((b) => b.textContent !== "Copy path" || hiddenUp(b)));
   // A clipboard that refuses: the text is shown, read-only and focused.
   t = setup({ clipboard: { writeText: () => Promise.reject(new Error("denied")) } });
   await t.openOn(fixture(), ID.inbox);
@@ -906,12 +1136,19 @@ test("Copy link and Copy folder path use the clipboard, or show the text to copy
   const manual = t.q(".xmanual");
   assert.equal(manual.hidden, false);
   const text = manual.querySelector("input");
-  assert.equal(text.value, "~/.local/share/remote-dev-desktop/transfers/inbox/" + ID.inbox);
+  assert.equal(text.value, INBOX + ID.inbox);
   assert.ok(text.hasAttribute("readonly"));
   is(t.doc.activeElement, text);
   t.btn("Hide", manual).click();
   assert.equal(manual.hidden, true);
   is(t.doc.activeElement, t.btn("Copy folder path"));
+  // A file's path too.
+  t.btn("← All transfers").click();
+  t.card(ID.folder).click();
+  t.btn("Copy path", t.q(".xfile[data-name=\"a.txt\"]")).click();
+  await tick();
+  assert.equal(t.q(".xmanual").hidden, false);
+  assert.equal(t.q(".xmanual input").value, SHARED + ID.folder + "/a.txt");
   // No clipboard at all.
   t = setup({ clipboard: null });
   await t.openOn(fixture(), ID.inbox);
@@ -919,11 +1156,36 @@ test("Copy link and Copy folder path use the clipboard, or show the text to copy
   assert.equal(t.q(".xmanual").hidden, false);
 });
 
+test("a legacy personal upload is a Shared folder that still uploads and completes", async () => {
+  const t = setup();
+  await t.openOn(fixture(), ID.inbox);
+  assert.doesNotMatch(t.q(".xdmeta").textContent, /AoE session/);
+  const input = t.q(".xdetail input.xpick");
+  input.files = [f("w2.pdf", 10)];
+  input.dispatchEvent(makeEvent("change"));
+  assert.equal(t.xhrs[0].url, "/desk-api/transfers/" + ID.inbox + "/files/w2.pdf");
+  t.xhrs[0].reply(200, xfer({ files: [f("w2.pdf", 10)] }));
+  await tick();
+  const complete = t.btn("Complete");
+  assert.equal(complete.disabled, false);
+  complete.click();
+  assertChange(t.reqs[0], "POST", "/desk-api/transfers/" + ID.inbox + "/complete");
+  await t.answer(200, xfer({ status: "completed", files: [f("w2.pdf", 10)] }));
+  assert.match(t.q(".xstatus").textContent, /is complete; its files are read-only/);
+  assert.equal(t.q(".xdrop").hidden, true);
+  assert.equal(t.q(".xpath").textContent, INBOX + ID.inbox, "a completed folder keeps its path");
+  assert.ok(t.btn("Copy path", t.q(".xfile[data-name=\"w2.pdf\"]")), "and its files theirs");
+  // Still listed under Shared folders.
+  t.btn("← All transfers").click();
+  const shared = t.q(".xlist").children.filter((c) => c.localName === "section").find((s) => s.querySelector("h3").textContent === "Shared folders");
+  assert.ok(shared.querySelector(`.xcard[data-transfer="${ID.inbox}"]`));
+});
+
 // A real XMLHttpRequest fires abort synchronously inside abort(), as the fake does.
 test("Delete cancels the transfer's uploads", async () => {
   const t = setup();
   await t.openOn(fixture(), ID.inbox);
-  const input = t.q("input.xpick");
+  const input = t.q(".xdetail input.xpick");
   input.files = [f("a.pdf"), f("b.pdf")];
   input.dispatchEvent(makeEvent("change"));
   assert.equal(t.panel.uploading(), true);

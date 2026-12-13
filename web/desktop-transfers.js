@@ -1,4 +1,4 @@
-// File Transfers on the desktop page: the Personal Inbox and the transfers agents asked for,
+// File Transfers on the desktop page: the agents' requests waiting for you and your shared folders,
 // read from the desktop platform (GET /desk-api/transfers), with uploads, downloads, single
 // files or one streamed ZIP, Complete or Done for requests, Unmount and Mount again for managed
 // folders, and Delete after a confirmation. desktop.html carries this script inline, as it does
@@ -43,13 +43,33 @@
     if (!isId(id) || typeof origin !== "string" || !/^https?:\/\/[^\/?#\s]+$/.test(origin)) return "";
     return origin + transferLink(id);
   }
-  // Where a Personal Inbox transfer's files are on this machine, or "" for anything else. Only
-  // the id is put in the path, and only a valid one.
+  // Where a shared folder's files are on this machine, or "" for anything else: the server's
+  // absolute shared_path, or, from an older server that does not send it, the folder its id
+  // names. Only a transfer you made by hand (no session) has one.
   var INBOX_DIR = "~/.local/share/remote-dev-desktop/transfers/inbox/";
   function isPersonal(t) { return !!t && !t.session_id; }
-  function inboxPath(t) {
+  function cleanAbs(p) {
+    return typeof p === "string" && p.charAt(0) === "/" && p.length > 1 && !/[\u0000-\u001f\u007f]/.test(p) &&
+      !/(^|\/)\.\.?(\/|$)/.test(p) ? p.replace(/\/+$/, "") : "";
+  }
+  function folderPath(t) {
     if (!isPersonal(t) || !isId(t.id) || (t.status !== "active" && t.status !== "completed")) return "";
+    if (t.shared_path !== undefined && t.shared_path !== null && t.shared_path !== "") return cleanAbs(t.shared_path);
     return INBOX_DIR + t.id;
+  }
+  // The older name, kept for callers that still use it.
+  var inboxPath = folderPath;
+  // Where one file of a shared folder is on this machine, or "": the server's own path for it
+  // when it sends one, otherwise the folder's path and the name the server stored.
+  function filePath(t, f) {
+    var dir = folderPath(t);
+    if (!dir || !f || nameProblem(f.name)) return "";
+    var own = f.shared_path || f.path;
+    if (typeof own === "string" && own) {
+      own = cleanAbs(own);
+      return own && own.slice(own.lastIndexOf("/") + 1) === f.name ? own : "";
+    }
+    return dir + "/" + f.name;
   }
   // The transfer a link of this site opens (/desktop?transfer=<id>), or "".
   function linkTarget(href, origin) {
@@ -250,26 +270,21 @@
   function visible(list) {
     return (list || []).filter(function (t) { return t && isId(t.id) && t.status !== "staging"; });
   }
-  // The Files button's counts: active transfers, and the agents' requests waiting for the user.
+  // What the list shows: the agents' requests waiting for the user, and the user's own shared
+  // folders. A session's other transfers (its mounts, requests already answered) open only
+  // from their links.
+  function listed(list) { return visible(list).filter(function (t) { return isPending(t) || isPersonal(t); }); }
+  // The Files button's counts, over the listed transfers only: active ones, the user's active
+  // shared folders, and the requests waiting, oldest first.
   function summarize(list) {
-    var v = visible(list), pending = v.filter(isPending).sort(function (a, b) { return (a.created_at || 0) - (b.created_at || 0); });
-    return { total: v.length, active: v.filter(function (t) { return t.status === "active"; }).length, pending: pending };
+    var v = listed(list), pending = v.filter(isPending).sort(function (a, b) { return (a.created_at || 0) - (b.created_at || 0); });
+    var act = v.filter(function (t) { return t.status === "active"; });
+    return { total: v.length, active: act.length, folders: act.filter(isPersonal).length, pending: pending };
   }
-  // The Personal Inbox first, then one group per AoE session, by title; newest first in each.
+  // One group: the user's shared folders, newest first. Kept as a list of groups for callers.
   function groups(list) {
-    var by = {}, order = [];
-    visible(list).forEach(function (t) {
-      var key = t.session_id ? "s:" + t.session_id : "inbox";
-      if (!by[key]) {
-        by[key] = { key: key, title: t.session_id ? t.session_title || "AoE session " + String(t.session_id).slice(0, 8) : "Personal Inbox", session: !!t.session_id, items: [] };
-        order.push(by[key]);
-      }
-      by[key].items.push(t);
-    });
-    order.forEach(function (g) { g.items.sort(function (a, b) { return (b.created_at || 0) - (a.created_at || 0); }); });
-    order.sort(function (a, b) { return a.session === b.session ? a.title.localeCompare(b.title) : a.session ? 1 : -1; });
-    if (!by.inbox) order.unshift({ key: "inbox", title: "Personal Inbox", session: false, items: [] });
-    return order;
+    var items = visible(list).filter(isPersonal).sort(function (a, b) { return (b.created_at || 0) - (a.created_at || 0); });
+    return [{ key: "shared", title: "Shared folders", session: false, items: items }];
   }
 
   function fmtSize(n) {
@@ -337,8 +352,8 @@
     ws.addEventListener("click", function (e) { e.stopPropagation(); h.workspaces(e); });
     var tr = button(doc, "fmitem", null);
     tr.setAttribute("data-open", "transfers");
-    var sub = s ? plural(s.active, "active transfer") + (s.pending.length ? " · " + plural(s.pending.length, "request") + " waiting" : "") :
-      "Upload and download files: your Personal Inbox and the agents' requests";
+    var sub = s ? (s.pending.length ? plural(s.pending.length, "request") + " waiting · " : "") + plural(s.folders || 0, "shared folder") :
+      "Upload files to shared folders, and answer the agents' requests";
     var b = el(doc, "b", null, "File Transfers");
     if (s && s.pending.length) {
       var badge = el(doc, "span", "fbadge", String(s.pending.length));
@@ -417,7 +432,8 @@
       title.id = "xferTitle";
       v.status = el(doc, "span", "xstatus");
       v.status.setAttribute("role", "status");
-      v.create = button(doc, "btn xnew", "New transfer");
+      v.create = button(doc, "btn xnew", "New folder");
+      v.create.title = "Create a shared folder";
       v.create.setAttribute("aria-expanded", "false");
       v.create.addEventListener("click", function () { toggleCreate(); });
       v.refresh = button(doc, "btn", "Refresh");
@@ -436,6 +452,7 @@
       v.retry.addEventListener("click", function () { load(); });
       add(v.state, v.msg, v.sub, v.retry);
       v.list = el(doc, "div", "xlist");
+      v.quick = buildQuick();
       v.detail = el(doc, "div", "xdetail");
       v.detail.hidden = true;
       box.replaceChildren(head, v.form, v.state, v.list, v.detail);
@@ -478,12 +495,12 @@
       return c;
     }
 
-    // ---- New transfer ----
+    // ---- New shared folder ----
     function buildForm() {
       var f = el(doc, "form", "xform");
       f.setAttribute("aria-labelledby", "xferNewTitle");
       f.setAttribute("novalidate", "");
-      var h = el(doc, "h3", null, "New transfer");
+      var h = el(doc, "h3", null, "New shared folder");
       h.id = "xferNewTitle";
       var tl = el(doc, "label", "xfield"), ti = el(doc, "input", "xinput");
       ti.type = "text";
@@ -492,21 +509,6 @@
       ti.setAttribute("placeholder", "Optional, e.g. Server logs");
       ti.setAttribute("autocomplete", "off");
       add(tl, el(doc, "span", null, "Title"), ti);
-      var kind = el(doc, "fieldset", "xfield xkinds");
-      kind.appendChild(el(doc, "legend", null, "Type"));
-      var kinds = {};
-      [["mount", "Shared folder", "A folder on this machine for exchanging files by hand; give its path to an agent to share them"],
-        ["upload", "Upload to Inbox", "Send files to your Personal Inbox on this machine; no agent receives them"]].forEach(function (k, i) {
-        var lab = el(doc, "label", "xradio"), r = el(doc, "input");
-        r.type = "radio";
-        r.name = "kind";
-        r.value = k[0];
-        r.checked = i === 0;
-        r.addEventListener("change", sync);
-        kinds[k[0]] = r;
-        add(lab, r, add(el(doc, "span", null), el(doc, "b", null, k[1]), el(doc, "small", null, k[2])));
-        kind.appendChild(lab);
-      });
       var al = el(doc, "label", "xfield"), access = el(doc, "select", "xinput");
       access.name = "access";
       add(al, el(doc, "span", null, "Access from the web"), access);
@@ -525,10 +527,10 @@
       var err = el(doc, "p", "xerr");
       err.hidden = true;
       err.setAttribute("role", "alert");
-      var go = button(doc, "btn prime", "Create"), cancel = button(doc, "btn", "Cancel");
+      var go = button(doc, "btn prime", "Create folder"), cancel = button(doc, "btn", "Cancel");
       go.type = "submit";
       cancel.addEventListener("click", function () { toggleCreate(false); });
-      add(f, h, tl, kind, add(el(doc, "div", "xrow"), al, ll), sl, err, add(el(doc, "div", "xqbtns"), go, cancel));
+      add(f, h, tl, add(el(doc, "div", "xrow"), al, ll), sl, err, add(el(doc, "div", "xqbtns"), go, cancel));
       function options(sel, list, keep, last) {
         var was = keep && sel.value;
         sel.replaceChildren.apply(sel, list.map(function (x) {
@@ -543,9 +545,7 @@
         sel.value = vals.indexOf(was) >= 0 ? was : def;
       }
       function sync() {
-        var k = kinds.upload.checked ? "upload" : "mount";
-        options(access, k === "mount" ? [["both", ACCESS.both], ["upload", ACCESS.upload], ["download", ACCESS.download]] :
-          [["both", ACCESS.both], ["upload", ACCESS.upload]], true, false);
+        options(access, [["both", ACCESS.both], ["upload", ACCESS.upload], ["download", ACCESS.download]], true, false);
         options(ttl, ttlChoices(sens.checked).map(function (hh) { return [hh, ttlLabel(hh)]; }), ttlTouched, true);
       }
       sync();
@@ -554,28 +554,94 @@
         if (go.disabled) return;
         var hours = parseInt(ttl.value, 10), cap = sens.checked ? SENSITIVE_TTL : MAX_TTL;
         if (!(hours > 0 && hours <= cap)) { err.textContent = "Pick when it expires: in at most " + cap + " hours."; err.hidden = false; return; }
-        var kindVal = kinds.upload.checked ? "upload" : "mount";
-        // The server needs a title; a blank one gets a default from the kind.
-        var title = ti.value.trim() || (kindVal === "upload" ? "Inbox upload" : "Shared folder");
-        var req = { title: title, kind: kindVal, access: access.value, sensitive: !!sens.checked, ttl_hours: hours };
+        // The server needs a title; a blank one gets a default.
+        var title = ti.value.trim() || "Shared folder";
+        var req = { title: title, kind: "mount", access: access.value, sensitive: !!sens.checked, ttl_hours: hours };
         go.disabled = true;
         go.textContent = "Creating…";
         err.hidden = true;
         change("POST", BASE, req).then(function (res) {
           go.disabled = false;
-          go.textContent = "Create";
-          if (!res.ok || !valid(res.j)) { err.textContent = res.ok ? "The server did not return the new transfer." : failText("create the transfer", res); err.hidden = false; return; }
+          go.textContent = "Create folder";
+          if (!res.ok || !valid(res.j)) { err.textContent = res.ok ? "The server did not return the new folder." : failText("create the folder", res); err.hidden = false; return; }
           put(res.j);
           ti.value = "";
           toggleCreate(false, true);
           notify(titleOf(res.j) + " is ready.");
           select(res.j.id);
+          summary();
         });
       });
       f._title = ti;
       f._err = err;
       return f;
     }
+    // ---- Upload files: one new shared folder per batch, created only once files are picked ----
+    function stamp(at) {
+      var t = new Date(at), p = function (n) { return (n < 10 ? "0" : "") + n; };
+      return t.getFullYear() + "-" + p(t.getMonth() + 1) + "-" + p(t.getDate()) + " " + p(t.getHours()) + ":" + p(t.getMinutes());
+    }
+    function quickTitle(ok) {
+      if (ok.length === 1 && ok[0].name.length <= 120) return ok[0].name;
+      return plural(ok.length, "file") + ", " + stamp(now());
+    }
+    function buildQuick() {
+      var q = el(doc, "div", "xquick");
+      q.go = button(doc, "btn prime xup", "Upload files");
+      q.go.title = "Pick files; they go to a new shared folder";
+      q.input = el(doc, "input", "xpick");
+      q.input.type = "file";
+      q.input.setAttribute("multiple", "");
+      q.input.setAttribute("tabindex", "-1");
+      q.input.setAttribute("aria-hidden", "true");
+      var sl = el(doc, "label", "xcheck xqsens");
+      q.sens = el(doc, "input");
+      q.sens.type = "checkbox";
+      q.sens.name = "quick_sensitive";
+      add(sl, q.sens, add(el(doc, "span", null), el(doc, "b", null, "Sensitive"), el(doc, "small", null, "Expires in 24 hours")));
+      q.err = el(doc, "div", "xerr");
+      q.err.setAttribute("role", "alert");
+      q.err.hidden = true;
+      add(q, q.input, add(el(doc, "div", "xqrow"), q.go, sl), q.err);
+      q.go.addEventListener("click", function () { if (!q.go.disabled) { q.err.hidden = true; q.input.click(); } });
+      q.input.addEventListener("change", function () {
+        var list = Array.prototype.slice.call(q.input.files || []);
+        q.input.value = "";
+        if (list.length) quickUpload(q, list);
+      });
+      return q;
+    }
+    function quickUpload(q, list) {
+      // Checked first against an empty folder, so a batch that would upload nothing creates nothing.
+      var plan = planUpload({ kind: "mount", status: "active", access: "both", files: [] }, list, []);
+      if (!plan.ok.length) {
+        var lines = [];
+        if (plan.blocked) lines.push(plan.blocked + (plan.archive ? " " + plan.archive : ""));
+        plan.refused.forEach(function (r) { lines.push(r.name + " " + r.reason + "."); });
+        q.err.replaceChildren.apply(q.err, lines.map(function (s) { return el(doc, "p", null, s); }));
+        q.err.hidden = !lines.length;
+        return;
+      }
+      var sens = !!q.sens.checked;
+      var req = { title: quickTitle(plan.ok), kind: "mount", access: "both", sensitive: sens, ttl_hours: sens ? SENSITIVE_TTL : MAX_TTL };
+      q.go.disabled = true;
+      setText(q.go, "Creating folder…");
+      change("POST", BASE, req).then(function (res) {
+        q.go.disabled = false;
+        setText(q.go, "Upload files");
+        if (!res.ok || !valid(res.j)) {
+          q.err.replaceChildren(el(doc, "p", null, res.ok ? "The server did not return the new folder." : failText("create the folder", res)));
+          q.err.hidden = false;
+          return;
+        }
+        q.sens.checked = false;
+        put(res.j);
+        select(res.j.id);
+        pick(list);
+        summary();
+      });
+    }
+
     function toggleCreate(on, quiet) {
       if (on === undefined) on = v.form.hidden;
       v.form.hidden = !on;
@@ -619,21 +685,17 @@
         s.pending.forEach(function (t) { pend.appendChild(card(t, true)); });
         nodes.push(pend);
       }
-      groups(data).forEach(function (g) {
-        var sec = el(doc, "section", "xsec");
-        sec.setAttribute("aria-label", g.title);
-        var h = el(doc, "h3", null, g.session ? "AoE session: " + g.title : g.title);
-        sec.appendChild(h);
-        var items = g.items.filter(function (t) { return !isPending(t); });
-        items.forEach(function (t) { sec.appendChild(card(t, false)); });
-        if (!items.length && !g.session) {
-          var p = el(doc, "p", "xempty", "Nothing here yet. Use New transfer to upload files to your Inbox on this machine, or to create a shared folder for exchanging files by hand. No agent receives them unless you give it their folder path.");
-          sec.appendChild(p);
-        }
-        if (items.length || !g.session) nodes.push(sec);
-      });
+      var g = groups(data)[0];
+      var sec = el(doc, "section", "xsec xshared");
+      sec.setAttribute("aria-label", g.title);
+      add(sec, el(doc, "h3", null, g.title), v.quick);
+      g.items.forEach(function (t) { sec.appendChild(card(t, false)); });
+      if (!g.items.length) sec.appendChild(el(doc, "p", "xempty", "Files you upload go to a shared folder on this machine. No agent is told about it; copy a path to give it to one."));
+      nodes.push(sec);
+      var quickFocus = doc.activeElement && v.quick.contains(doc.activeElement) ? doc.activeElement : null;
       if (missing) nodes.unshift(el(doc, "p", "xerr xgone", missing));
       v.list.replaceChildren.apply(v.list, nodes);
+      if (quickFocus && quickFocus !== doc.activeElement) quickFocus.focus();
       if (focusId) {
         var again = v.list.querySelector('[data-transfer="' + focusId + '"]');
         if (again) again.focus();
@@ -712,13 +774,13 @@
         if (t && t.status === "active") copy(transferURL(origin(), t.id), "Link", d.copyLink);
       });
       add(d.acts, d.complete, d.unmount, d.remount, d.copyLink, d.del, d.why);
-      // A Personal Inbox transfer's folder on this machine, to give to an agent by hand.
+      // A shared folder's place on this machine, to give to an agent by hand.
       d.where = el(doc, "div", "xwhere");
       d.whereNote = el(doc, "p", "xwnote");
       d.path = el(doc, "code", "xpath");
       d.copyPath = button(doc, "btn", "Copy folder path");
       d.copyPath.addEventListener("click", function () {
-        var p = inboxPath(find(id));
+        var p = folderPath(find(id));
         if (p) copy(p, "Folder path", d.copyPath);
       });
       add(d.where, d.whereNote, add(el(doc, "div", "xwrow"), d.path, d.copyPath));
@@ -858,7 +920,8 @@
       add(d.badges, badge(kindLine(t), "k-" + t.kind), badge(ACCESS[t.access] || String(t.access), "acc"),
         t.sensitive ? badge("Sensitive", "sens") : null, badge(STATUS[t.status] || String(t.status), "st st-" + t.status));
       var meta = [];
-      meta.push(t.session_id ? "AoE session: " + (t.session_title || String(t.session_id).slice(0, 8)) : "Personal Inbox");
+      // The session is named only while its request waits for the user.
+      if (isPending(t)) meta.push("From " + (t.session_title || "AoE session " + String(t.session_id).slice(0, 8)));
       if (t.created_at) meta.push("created " + fmtAgo(t.created_at, now()));
       var left = fmtLeft(t.expires_at, now());
       if (left) meta.push(t.kind === "mount" && t.status === "active" ? "mounted until it is unmounted, " + left : left);
@@ -882,17 +945,16 @@
       d.unmount.hidden = !(t.kind === "mount" && t.status === "active");
       d.remount.hidden = !(t.kind === "mount" && t.status === "unmounted");
       d.copyLink.hidden = t.status !== "active" || !transferURL(origin(), t.id);
-      var path = inboxPath(t);
+      var path = folderPath(t);
       d.where.hidden = !path;
       d.copyPath.hidden = !path;
       if (!path && d.manualFrom === d.copyPath) d.manual.hidden = true;
       if (d.copyLink.hidden && d.manualFrom === d.copyLink) d.manual.hidden = true;
       setText(d.path, path);
-      setText(d.whereNote, t.kind === "mount" ? "A folder on this machine for exchanging files by hand. No agent is given it; to share files with an agent, give it this path." :
-        t.status === "completed" ? "The files are read-only in this folder on this machine. No agent receives them; to share them with an agent, give it this path." :
-        "Files you upload stay in this folder on this machine. No agent receives them; to share them with an agent, give it this path.");
+      setText(d.whereNote, t.status === "completed" ? "Read-only on this machine. No agent is told about it; give an agent a path to share the files." :
+        "On this machine. No agent is told about it; give an agent a path to share the files.");
       if (t.status === "completed") {
-        setText(d.why, t.kind !== "upload" ? "Done." : isPersonal(t) ? "Completed: the files are read-only on this machine. No agent has received them." :
+        setText(d.why, t.kind !== "upload" ? "Done." : isPersonal(t) ? "Completed: the files are read-only." :
           "Completed: the agent has the files, read-only.");
         d.why.hidden = false;
       }
@@ -919,6 +981,10 @@
         r.rm.hidden = !rm || !r.ask.hidden;
         if (!rm) r.ask.hidden = true;
         setText(r.size, fmtSize(f.size));
+        var fp = filePath(t, f);
+        setText(r.where, fp);
+        r.where.hidden = r.cp.hidden = !fp;
+        if (!fp && d.manualFrom === r.cp) d.manual.hidden = true;
       });
       Object.keys(d.rows).forEach(function (n) { if (!keep[n]) { d.rows[n].li.remove(); if (!list.some(function (f) { return f.name === n; })) delete d.rows[n]; } });
       shown.forEach(function (f) { d.fileList.appendChild(d.rows[f.name].li); }); // in order; moving keeps each row's state
@@ -966,6 +1032,14 @@
       get.setAttribute("aria-label", "Download " + name);
       var rm = button(doc, "btn danger", "Remove");
       rm.setAttribute("aria-label", "Remove " + name);
+      // A shared folder's file: its full path on this machine, and Copy path.
+      var where = el(doc, "code", "xfpath"), cp = button(doc, "btn", "Copy path");
+      cp.setAttribute("aria-label", "Copy the path of " + name);
+      cp.hidden = where.hidden = true;
+      cp.addEventListener("click", function () {
+        var t = find(tid), p = filePath(t, files(t).filter(function (x) { return x.name === name; })[0]);
+        if (p) copy(p, "File path", cp);
+      });
       var err = el(doc, "p", "xerr");
       err.hidden = true;
       var ask = confirmer(rm, "Remove " + name + " from this transfer?", "Remove", "Removing…", function () {
@@ -979,8 +1053,8 @@
           return "";
         });
       }, err);
-      add(li, lab, size, add(el(doc, "span", "xfacts"), get, rm), ask, err);
-      return { li: li, cb: cb, size: size, get: get, rm: rm, ask: ask };
+      add(li, lab, size, add(el(doc, "span", "xfacts"), cp, get, rm), where, ask, err);
+      return { li: li, cb: cb, size: size, get: get, rm: rm, ask: ask, where: where, cp: cp };
     }
 
     function selectShown(on) {
@@ -1193,9 +1267,10 @@
           return;
         }
         put(res.j);
-        notify(titleOf(res.j) + (res.j.kind === "download" ? " is done." : isPersonal(res.j) ? " is complete; its files are read-only. No agent has received them." :
+        notify(titleOf(res.j) + (res.j.kind === "download" ? " is done." : isPersonal(res.j) ? " is complete; its files are read-only." :
           " is complete; the agent has the files."));
         render();
+        summary(); // it leaves Waiting for you at once
         if (d && !box.contains(doc.activeElement)) d.head.focus();
       });
     }
@@ -1307,7 +1382,8 @@
       if (!v) build();
       message = "";
       var want = isId(id) ? id : "";
-      if (want) { selected = ""; d = null; v.detail.replaceChildren(); }
+      // Opened without a link (the menu, the button), it shows the list, never a detail left from before.
+      selected = ""; d = null; v.detail.replaceChildren(); missing = "";
       return load().then(function () {
         if (!want || !data) return;
         if (find(want)) { select(want); return; }
@@ -1330,10 +1406,10 @@
 
   return {
     BASE: BASE, CSRF_HEADER: CSRF_HEADER, BULK_LIMIT: BULK_LIMIT, ZIP_SUGGEST: ZIP_SUGGEST, MAX_TTL: MAX_TTL, SENSITIVE_TTL: SENSITIVE_TTL,
-    isId: isId, transferLink: transferLink, transferURL: transferURL, inboxPath: inboxPath, linkTarget: linkTarget, interceptTransferLinks: interceptTransferLinks,
+    isId: isId, transferLink: transferLink, transferURL: transferURL, inboxPath: inboxPath, folderPath: folderPath, filePath: filePath, linkTarget: linkTarget, interceptTransferLinks: interceptTransferLinks,
     fileURL: fileURL, zipURL: zipURL, nameProblem: nameProblem, allowedName: allowedName, limits: limits, rulesText: rulesText,
     canUpload: canUpload, canDownload: canDownload, canComplete: canComplete, isPending: isPending, zipAllowed: zipAllowed,
-    planUpload: planUpload, completeProblem: completeProblem, downloadPlan: downloadPlan, zipOnlyDownload: zipOnlyDownload, summarize: summarize, groups: groups,
+    planUpload: planUpload, completeProblem: completeProblem, downloadPlan: downloadPlan, zipOnlyDownload: zipOnlyDownload, summarize: summarize, groups: groups, listed: listed,
     fmtSize: fmtSize, fmtLeft: fmtLeft, ttlChoices: ttlChoices,
     renderFilesMenu: renderFilesMenu, createTransferPanel: createTransferPanel
   };
