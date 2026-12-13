@@ -462,8 +462,48 @@ if "\nbackend desk_platform\n" not in s:
         "    option httpchk GET /desk-api/healthz\n"
         "    http-request del-header Authorization\n"
         "    server local 127.0.0.1:8090 check inter 5s\n")
+LOG_LINES = ('    log-format "fe=%ft be=%b/%s acp=%[var(txn.log_acp)] status=%ST '
+             'ms=%TR/%Tw/%Tc/%Tr/%Ta bytes=%B term=%ts"\n'
+             '    error-log-format "fe=%ft connection_error=%[fc_err]"\n')
+ACP_MARK = "    http-request set-var(txn.log_acp) int(1) if { path_reg ^/sessions/[0-9a-f]{16}/acp/ws$ }"
+
+
+def add_logging(text, demos):
+    """Log the frontend's requests, marking aoe's ACP WebSocket. Idempotent: lines already in
+    place stay where they are. "no log" is replaced, otherwise the lines go after the bind line.
+    The marker is scoped to the main host with --demos (scope_to_main_host adds the same
+    "!demo_host" to a marker built without --demos)."""
+    start, end = frontend_region(text)
+    fe = text[start:end]
+    if LOG_LINES not in fe:
+        check(fe.count("    log-format ") == 0 and fe.count("    error-log-format ") == 0,
+              "the frontend has other log formats")
+        if fe.count("\n    no log\n") == 1:
+            fe = fe.replace("\n    no log\n", "\n" + LOG_LINES, 1)
+        else:
+            check("\n    no log\n" not in fe, "the frontend has more than one 'no log'")
+            bind = re.search(r"(?m)^    bind .*\n", fe)
+            check(bind, "frontend bind line not found")
+            fe = fe[:bind.end()] + LOG_LINES + fe[bind.end():]
+    mark = ACP_MARK + (" !demo_host" if demos else "") + "\n"
+    # Always strip the managed marker and put it back once at its anchor: scope_to_main_host
+    # leaves an earlier build's marker before the demo_host ACL, which HAProxy rejects.
+    fe = "".join(l for l in fe.splitlines(True)
+                 if not l.strip().startswith("http-request set-var(txn.log_acp) "))
+    anchor = "    acl demo_path path_beg /demo/\n" if demos else LOG_LINES
+    check(fe.count(anchor) == 1, "logging anchor not found exactly once")
+    fe = fe.replace(anchor, anchor + mark, 1)
+    check(fe.count("set-var(txn.log_acp)") == 1, "expected exactly one ACP log marker")
+    logging = [l.strip() for l in fe.splitlines()
+               if re.match(r"\s*(log-format|error-log-format|no\s+log)(\s|$)", l)]
+    check(logging == [l.strip() for l in LOG_LINES.splitlines()],
+          f"the frontend's logging is not exactly the expected two lines: {logging}")
+    return text[:start] + fe + text[end:]
+
+
 if demos:
     s = add_demos(s)
+s = add_logging(s, demos)
 live = verify(s, demos)
 
 # Test instance: the live global section's privilege drop, then everything from defaults on.

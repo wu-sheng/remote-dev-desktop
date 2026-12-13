@@ -167,6 +167,48 @@ class BuildConfigs(unittest.TestCase):
         self.assertEqual(upgraded, cand)
 
 
+class Logging(unittest.TestCase):
+    LOG = ('log-format "fe=%ft be=%b/%s acp=%[var(txn.log_acp)] status=%ST '
+           'ms=%TR/%Tw/%Tc/%Tr/%Ta bytes=%B term=%ts"')
+    ERR = 'error-log-format "fe=%ft connection_error=%[fc_err]"'
+    MARK = "http-request set-var(txn.log_acp) int(1) if { path_reg ^/sessions/[0-9a-f]{16}/acp/ws$ }"
+
+    def test_replaces_no_log_and_is_idempotent(self):
+        with_no_log = LIVE.replace("    bind :443 ssl crt /etc/haproxy/certs/site.pem\n",
+                                   "    bind :443 ssl crt /etc/haproxy/certs/site.pem\n    no log\n")
+        for demos in (False, True):
+            cand, test = build(with_no_log, demos)
+            mark = self.MARK + (" !demo_host" if demos else "")
+            for cfg in (cand, test):
+                fe = frontend(cfg)
+                self.assertNotIn("no log", fe)
+                self.assertEqual((fe.count(self.LOG), fe.count(self.ERR), fe.count(mark)), (1, 1, 1))
+                after = "acl demo_path path_beg /demo/" if demos else self.ERR
+                self.assertEqual(fe[fe.index(after) + 1], mark)
+            self.assertEqual(build(cand, demos)[0], cand)
+            self.assertIn("log /dev/log local0", cand)
+
+    def test_inserts_after_bind_and_upgrades_to_demos(self):
+        plain, _ = build(LIVE)
+        fe = frontend(plain)
+        self.assertEqual(fe[2:5], [self.LOG, self.ERR, self.MARK])
+        upgraded, _ = build(plain, demos=True)
+        fe = frontend(upgraded)
+        self.assertEqual(sum("txn.log_acp) int(1)" in l for l in fe), 1)
+        mark = self.MARK + " !demo_host"
+        self.assertEqual(fe[fe.index("acl demo_path path_beg /demo/") + 1], mark)
+        self.assertLess(next(i for i, l in enumerate(fe) if l.startswith("acl demo_host ")), fe.index(mark))
+        self.assertEqual(build(upgraded, demos=True)[0], upgraded)
+
+    def test_refuses_a_conflicting_log_format(self):
+        plain, _ = build(LIVE)
+        extra = plain.replace("    " + self.ERR + "\n",
+                              "    " + self.ERR + "\n      log-format \"%ci\"\n", 1)
+        with self.assertRaises(subprocess.CalledProcessError) as err:
+            build(extra)
+        self.assertIn("logging", err.exception.stderr)
+
+
 class Demos(unittest.TestCase):
     """--demos adds the demo gateway routing without touching the default build."""
 
@@ -302,10 +344,14 @@ class Demos(unittest.TestCase):
 class DemosRealFrontend(unittest.TestCase):
     """--demos on the real installed frontend (REAL): the rich rule set, scoped generically."""
 
-    def test_opt_in_is_a_no_op_on_the_installed_frontend(self):
-        # The desktop rules are already present, so the default build changes nothing at all.
+    def test_default_build_only_adds_logging_to_the_installed_frontend(self):
+        # The desktop rules are already present, so the default build adds only the three
+        # logging lines after bind, and REAL is otherwise unchanged.
         cand, _ = build(REAL)
-        self.assertEqual(cand, REAL)
+        added = "".join(f"    {l}\n" for l in (Logging.LOG, Logging.ERR, Logging.MARK))
+        bind = "    bind :443 ssl crt /etc/haproxy/certs/site.pem alpn h2,http/1.1\n"
+        self.assertEqual(cand.count(bind + added), 1)
+        self.assertEqual(cand.replace(bind + added, bind, 1), REAL)
         self.assertNotIn("demo_gateway", cand)
 
     def test_every_desktop_rule_is_scoped_to_the_main_host(self):

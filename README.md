@@ -891,6 +891,22 @@ its own output changes nothing. The test instance listens on loopback only and h
 session cookie (`aoe_test_sess`) and secret, so it neither accepts nor hands out the live
 session; it still proxies to the real aoe and desktop-server.
 
+### HAProxy connection logs
+
+The builder replaces `no log` on `aoe_https` and uses the `log global` destination inherited
+from `defaults`. If the host already serves demos, keep using `--demos` when rebuilding.
+On Ubuntu, rsyslog writes to `/var/log/haproxy.log`. The packaged rule in
+`/etc/logrotate.d/haproxy` rotates daily and keeps seven archives. The newest archive
+stays uncompressed until the next rotation.
+
+To inspect recent AoE session WebSockets, run
+`sudo grep 'acp=1 status=101' /var/log/haproxy.log | tail`. HAProxy writes the record
+when the tunnel closes. A graceful reload leaves established tunnels on the previous
+worker until they disconnect. The `ms` field lists request, queue, connect, response
+and total active time in milliseconds. The `term` field describes how the connection
+ended from HAProxy's perspective. It cannot confirm a WebSocket close handshake.
+The formats omit client addresses, paths, query strings, headers and message bodies.
+
 ## Security notes
 
 - desktop-server has no authentication of its own. Keep it on loopback; HAProxy is the only
