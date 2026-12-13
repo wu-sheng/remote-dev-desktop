@@ -12,7 +12,7 @@ import (
 
 // TestPageScripts runs the page scripts' tests (testdata/*.test.js) with Node's test runner:
 // the last-hour filter, aoe's grouping, the File Workspaces menu, the code panel, the System
-// panel and what the pages do across windows, on fixtures and a fake DOM; nothing is fetched. Without Node the
+// panel, the Files menu and File Transfers panel, and what the pages do across windows, on fixtures and a fake DOM; nothing is fetched. Without Node the
 // test is skipped, except in CI, where it has to run.
 func TestPageScripts(t *testing.T) {
 	node, err := exec.LookPath("node")
@@ -49,8 +49,14 @@ func TestDesktopCarriesItsScript(t *testing.T) {
 	if bytes.Contains(Desktop, []byte(demosMark)) || !bytes.Contains(Desktop, DemosScript) {
 		t.Fatal("the desktop page does not carry its Published Sites script inline")
 	}
+	if bytes.Contains(Desktop, []byte(transfersMark)) || !bytes.Contains(Desktop, TransfersScript) {
+		t.Fatal("the desktop page does not carry its File Transfers script inline")
+	}
+	if bytes.Contains(Desktop, []byte(transfersCSSMark)) || !bytes.Contains(Desktop, TransfersCSS) {
+		t.Fatal("the desktop page does not carry its File Transfers style inline")
+	}
 	for name, script := range map[string][]byte{"desktop-workspaces.js": DesktopScript, "desktop-system.js": SystemScript,
-		"desktop-demos.js": DemosScript, "desktop-channels.js": ChannelsScript} {
+		"desktop-demos.js": DemosScript, "desktop-channels.js": ChannelsScript, "desktop-transfers.js": TransfersScript} {
 		low := strings.ToLower(string(script))
 		for _, bad := range []string{"</script", "<!--", ownerMark} {
 			if strings.Contains(low, bad) {
@@ -132,7 +138,8 @@ func TestDesktopHasPublishedDemos(t *testing.T) {
 		"<script>/*desktop-demos.js*/</script>", "DeskDemos.createDemoPanel(", "signedOut: signedOut",
 		"placeUnder(demoPanel, demoAnchor(), 640)", "shown(demoBtn) ? demoBtn : menuToggle", "placeCode(); placeDemos();",
 		"closeMenu(); closePanel(); closeCode(); closeSystem();", "if (!demoPanel.contains(e.target)) closeDemos();",
-		"closeDemos(true);", "demoPanel.classList.contains(\"open\");", "if (document.activeElement === frame) closeDemos();",
+		"closeDemos(true);", "demoPanel.classList.contains(\"open\")", "if (document.activeElement === frame) closeDemos();",
+		"placeCode(); placeDemos(); placeFiles();",
 		"#demopanel{position:fixed", "#features .btn .label-wide{display:inline}",
 	} {
 		if !strings.Contains(page, want) {
@@ -179,7 +186,13 @@ func TestDesktopReachesCodeThroughFileWorkspaces(t *testing.T) {
 	if !strings.Contains(page, `class="chev"`) || !strings.Contains(page, `.btn.dropdown[aria-expanded="true"] .chev`) {
 		t.Error("the File Workspaces button shows no dropdown chevron")
 	}
-	for _, want := range []string{"#codepanel{position:fixed", `id="safeArea"`, "W.placeMenu(", "interceptCodeLinks(", "followSession("} {
+	// On wide screens the Files menu holds File Workspaces (its own button shows on phones, in
+	// Menu), and File Workspaces opens under whichever control is shown.
+	if !strings.Contains(string(TransfersCSS), "#codeBtn,#xferBtn{display:none}") || !strings.Contains(string(TransfersScript), `ws.setAttribute("data-open", "workspaces")`) {
+		t.Error("File Workspaces is not reached through Files on wide screens")
+	}
+	for _, want := range []string{"#codepanel{position:fixed", `id="safeArea"`, "W.placeMenu(", "interceptCodeLinks(", "followSession(",
+		"workspaces: function (e) { closeFiles(); toggleCode(e); }", "shown(codeBtn) ? codeBtn : shown(filesBtn) ? filesBtn : menuToggle"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the page lacks %q", want)
 		}

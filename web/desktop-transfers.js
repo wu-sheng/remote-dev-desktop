@@ -1233,14 +1233,25 @@
         if (!res.ok || !res.j || res.j.ok !== true) return res.ok ? "The server did not confirm the deletion." : failText("delete it", res);
         data = data.filter(function (x) { return x.id !== t.id; });
         delete ui[t.id];
-        queue.filter(function (q) { return q.tid === t.id; }).forEach(function (q) { if (q.xhr) q.xhr.abort(); q.status = "cancelled"; });
-        queue.forEach(function (q) { if (q.tid === t.id) q.file = null; });
+        // Detach the whole transfer's queue before aborting anything: an abort's handlers
+        // would otherwise pump the next waiting file of a transfer that no longer exists.
+        var gone = queue.filter(function (q) { return q.tid === t.id; });
         queue = queue.filter(function (q) { return q.tid !== t.id; });
         delete cleared[t.id];
+        gone.forEach(function (q) { q.status = "cancelled"; q.file = null; });
+        gone.forEach(function (q) {
+          var x = q.xhr;
+          q.xhr = null;
+          if (!x) return;
+          x.onload = x.onerror = x.onabort = null;
+          if (x.upload) x.upload.onprogress = null;
+          x.abort();
+        });
         back(true);
         notify(titleOf(t) + " is deleted.");
         v.create.focus();
         summary();
+        pump(); // other transfers' waiting uploads go on
         return "";
       });
     }
