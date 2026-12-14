@@ -599,11 +599,11 @@ html.desk-kb .sendbar{padding-bottom:6px}
   var wantTransfer = T.linkTarget(location.href, location.origin);
   if (location.search) history.replaceState(history.state, "", location.pathname + location.hash);
   // HAProxy sends a browser that opens the site's root to this page. The installed app (home
-  // screen) keeps the plain dashboard: remember that in a cookie HAProxy reads, then go there.
-  // If the cookie does not stick, stay here rather than bounce between the two pages.
+  // screen) keeps the plain dashboard: it goes on to "/?plain", as "Full screen" does (bare,
+  // below), and HAProxy never sends a query back here. No cookie marks the app, because an
+  // installed app shares its cookies with the browser's tabs.
   if (!wantTransfer && location.hash === "#/" && (navigator.standalone === true || matchMedia("(display-mode: standalone)").matches)) {
-    document.cookie = "desk_plain=1; Path=/; Max-Age=31536000; Secure; SameSite=Lax";
-    if (/(^|;\s*)desk_plain=1(;|$)/.test(document.cookie)) { location.replace(start); return; }
+    location.replace(bare(start)); return;
   }
   // "Full screen" opens the dashboard without this frame. A bare "/" would come straight back
   // here, so it asks for "/?plain" instead.

@@ -277,8 +277,9 @@ def add_demos(text):
 
 # A browser that opens the site's root at the top level gets the desktop. Not the dashboard in
 # the desktop's frame (Sec-Fetch-Dest: iframe), not "/?…" (the desktop's "Full screen" asks for
-# "/?plain"), not the installed app (the desktop page sets desk_plain=1 there), and only while
-# desktop-server is up: its fallback sends /desktop back to "/". Any navigation counts, not only
+# "/?plain", and the desktop page sends the installed app there), and only while
+# desktop-server is up: its fallback sends /desktop back to "/". No cookie decides it: an
+# installed app shares its cookies with the browser's tabs. Any navigation counts, not only
 # Sec-Fetch-Dest "document": aoe's service worker re-fetches top-level page loads, and those
 # arrive as Sec-Fetch-Dest "empty" (frame loads it leaves alone, so they keep "iframe").
 # The target names the dashboard's root in its fragment, "#/": a redirect without a fragment
@@ -286,7 +287,22 @@ def add_demos(text):
 # is quoted, as HAProxy reads one outside quotes as the start of a comment.
 HOME_RULE = ("    http-request redirect location \"/desktop#/\" code 302 if METH_GET { path / } !{ query -m found } "
              "{ req.hdr(sec-fetch-mode) -m str navigate } !{ req.hdr(sec-fetch-dest) -m str iframe frame } "
-             "!{ req.cook(desk_plain) -m str 1 } { nbsrv(desk_platform) gt 0 }\n")
+             "{ nbsrv(desk_platform) gt 0 }\n")
+# Earlier builds wrote the rule with a desk_plain=1 cookie that also skipped the desktop. The
+# desktop page set it in the installed app, and from then on every tab of that browser got the
+# plain dashboard at "/". migrate_home puts HOME_RULE in place of that exact line.
+LEGACY_HOME_RULE = ("    http-request redirect location \"/desktop#/\" code 302 if METH_GET { path / } !{ query -m found } "
+                    "{ req.hdr(sec-fetch-mode) -m str navigate } !{ req.hdr(sec-fetch-dest) -m str iframe frame } "
+                    "!{ req.cook(desk_plain) -m str 1 } { nbsrv(desk_platform) gt 0 }\n")
+
+
+def migrate_home(text):
+    """Replace each line that is exactly LEGACY_HOME_RULE, or LEGACY_HOME_RULE with the trailing
+    " !demo_host" a --demos build gave it, with HOME_RULE and the same scope. Any other home
+    redirect is left as it is, for verify() to refuse."""
+    old, new = LEGACY_HOME_RULE.rstrip("\n"), HOME_RULE.rstrip("\n")
+    return "\n".join(new + line[len(old):] if line in (old, old + " !demo_host") else line
+                     for line in text.split("\n"))
 
 FRAME_RULES = ("http-response set-header x-frame-options", "http-response replace-header content-security-policy")
 
@@ -429,6 +445,7 @@ fallback_rule = "    http-request redirect location / code 302 if { path /deskto
 if "http-request redirect location / code 302 if { path /desktop } { nbsrv(desk_platform) eq 0 }" not in s:
     assert s.count(no_session) == 1, "expected exactly one sign-in check to anchor the fallback"
     s = s.replace(no_session, no_session + fallback_rule, 1)
+s = migrate_home(s)
 if 'http-request redirect location "/desktop#/"' not in s:
     assert s.count(fallback_rule) == 1, "expected exactly one /desktop fallback to anchor the home redirect"
     s = s.replace(fallback_rule, fallback_rule + HOME_RULE, 1)

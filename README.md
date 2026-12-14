@@ -62,10 +62,11 @@ connections, SSO for demo apps, token sync, certificate renewal, AoE Channels an
   Workspaces, System, Published Sites, File Transfers, Slack mode, connection, full screen, log
   out) sits above the
   dashboard in a same-origin iframe. If desktop-server is down, HAProxy sends `/desktop` to the
-  plain dashboard instead. A browser that opens the site's root (`/`) itself is sent to
-  `/desktop`. The dashboard in the frame, the "Full screen" button (`/?plain`) and the installed
-  home-screen app (which the desktop page marks with a `desk_plain` cookie) get the plain
-  dashboard. The desktop page links the dashboard's web app manifest, so the app can be
+  plain dashboard instead. A signed-in browser tab that opens the site's root (`/`) goes to
+  `/desktop`, even if an older version set the `desk_plain` cookie. The dashboard in the frame
+  stays unwrapped. Both "Full screen" and the installed home-screen app open the plain
+  dashboard at `/?plain`. This keeps each window's choice independent even when they share
+  cookies. The desktop page links the dashboard's web app manifest, so the app can be
   installed from it too. On phones the top bar's controls move into **Menu**, and a large Send
   button under the dashboard presses the dashboard's own send button once.
 - **Lost session connection.** When AoE shows its Reconnect button
@@ -741,7 +742,8 @@ Needs Go (see `go.mod`); no other dependencies. The AoE history tests need `pyth
 skipped without it, except in CI). With Node.js installed (18 or later), `make`
 also runs the page scripts' tests in `web/testdata/` (the last-hour filter, the grouping, the
 File Workspaces menu, the code panel, the code view's Changes in Tree and List, the System
-panel's charts, polling and states, the Published Sites menu, the lost-connection warning, and what the pages do across
+panel's charts, polling and states, the Published Sites menu, the lost-connection warning, where the
+desktop page sends the installed app, and what the pages do across
 windows) on fixtures and a small fake DOM, with nothing fetched; without Node they are skipped,
 except in CI.
 
@@ -892,8 +894,10 @@ sudo haproxy -c -f haproxy/build/haproxy.cfg.candidate &&
 
 The builder checks both results rule by rule (routing, the platform backend and its health
 check, framing headers, the test listener and the maps it reads) and writes nothing unless both
-pass. It is idempotent: running it on
-its own output changes nothing. The test instance listens on loopback only and has its own
+pass. Running it on its own output changes nothing. When upgrading from the old `desk_plain`
+rule, deploy the desktop page first so the installed app uses `/?plain` before HAProxy
+stops checking the cookie. The builder preserves the `!demo_host` condition on a `--demos`
+build and rejects unknown root redirects. The test instance listens on loopback only and has its own
 session cookie (`aoe_test_sess`) and secret, so it neither accepts nor hands out the live
 session; it still proxies to the real aoe and desktop-server.
 

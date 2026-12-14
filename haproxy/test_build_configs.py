@@ -98,7 +98,7 @@ frontend aoe_https
     http-request redirect location "/login?next=%[url,url_enc]" code 302 if METH_GET wants_html !signed_in !has_cookie !public_asset
     http-request return status 401 content-type "text/plain" string "Sign in at /login" hdr Cache-Control "no-store" if !signed_in !has_cookie !public_asset
     http-request redirect location / code 302 if { path /desktop } { nbsrv(desk_platform) eq 0 }
-    http-request redirect location "/desktop#/" code 302 if METH_GET { path / } !{ query -m found } { req.hdr(sec-fetch-mode) -m str navigate } !{ req.hdr(sec-fetch-dest) -m str iframe frame } !{ req.cook(desk_plain) -m str 1 } { nbsrv(desk_platform) gt 0 }
+    http-request redirect location "/desktop#/" code 302 if METH_GET { path / } !{ query -m found } { req.hdr(sec-fetch-mode) -m str navigate } !{ req.hdr(sec-fetch-dest) -m str iframe frame } { nbsrv(desk_platform) gt 0 }
     http-response set-header Set-Cookie "aoe_sess=%[str(aoe_sess),map(/etc/haproxy/aoe/cookie.map)]; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=2592000" if signed_in !has_cookie
     http-request del-header Authorization
     http-request redirect location / code 302 if METH_GET { path -m str / } { urlp(token) -m found }
@@ -500,6 +500,69 @@ class DemoNavigation(unittest.TestCase):
             self.assertNotEqual(cfg, cand, what)
             with self.assertRaises(subprocess.CalledProcessError, msg=what):
                 build(cfg, demos=True)
+
+
+HOME = ('http-request redirect location "/desktop#/" code 302 if METH_GET { path / } !{ query -m found } '
+        '{ req.hdr(sec-fetch-mode) -m str navigate } !{ req.hdr(sec-fetch-dest) -m str iframe frame } '
+        '{ nbsrv(desk_platform) gt 0 }')
+# The rule as earlier builds wrote it: a desk_plain=1 cookie, which the desktop page set in the
+# installed app and the browser then sent from every tab, also skipped the desktop.
+LEGACY_HOME = HOME.replace(" { nbsrv(", " !{ req.cook(desk_plain) -m str 1 } { nbsrv(")
+
+
+class HomeRedirect(unittest.TestCase):
+    """A top-level browser navigation to "/" gets the desktop, whatever cookies it carries."""
+
+    def homes(self, cfg):
+        return [l for l in frontend(cfg) if l.startswith('http-request redirect location "/desktop#/"')]
+
+    def test_no_cookie_skips_the_desktop(self):
+        for config in (LIVE, REAL):
+            for demos in (False, True):
+                for cfg in build(config, demos):
+                    self.assertEqual(self.homes(cfg), [HOME + (" !demo_host" if demos else "")])
+                    self.assertNotIn("desk_plain", cfg)
+
+    def test_migrates_the_cookie_rule_of_an_earlier_build(self):
+        # The installed frontend as it was, before any rebuild.
+        legacy_real = REAL.replace("    " + HOME + "\n", "    " + LEGACY_HOME + "\n")
+        self.assertNotEqual(legacy_real, REAL)
+        for demos in (False, True):
+            scope = " !demo_host" if demos else ""
+            self.assertEqual(build(legacy_real, demos)[0], build(REAL, demos)[0])
+            # An earlier build's own output. With --demos its rule already ends in !demo_host.
+            for config in (LIVE, REAL):
+                cand = build(config, demos)[0]
+                old = cand.replace("    " + HOME + scope + "\n", "    " + LEGACY_HOME + scope + "\n")
+                self.assertEqual(old.count("desk_plain"), 1)
+                migrated, test = build(old, demos)
+                self.assertEqual(migrated, cand)
+                self.assertEqual(self.homes(test), [HOME + scope])
+        # An earlier default build, built with --demos for the first time.
+        plain = build(REAL)[0]
+        old = plain.replace("    " + HOME + "\n", "    " + LEGACY_HOME + "\n")
+        self.assertEqual(build(old, demos=True)[0], build(plain, demos=True)[0])
+
+    def test_refuses_a_home_rule_it_did_not_write(self):
+        # Only the exact earlier rule is replaced. Another cookie test, a second rule, or an
+        # earlier rule that lost the main-host scope of a --demos build stops the build.
+        for demos in (False, True):
+            cand = build(REAL, demos)[0]
+            scope = " !demo_host" if demos else ""
+            line, legacy = "    " + HOME + scope + "\n", "    " + LEGACY_HOME + scope + "\n"
+            bad = {
+                "another cookie test": line.replace(" { nbsrv(", " !{ req.cook(desk_plain) -m found } { nbsrv("),
+                "a cookie test after it": line.replace(scope + "\n", " !{ req.cook(desk_plain) -m str 1 }" + scope + "\n"),
+                "the earlier rule twice": legacy + legacy,
+                "the earlier and the current rule": legacy + line,
+            }
+            if demos:
+                bad["the earlier rule without !demo_host"] = "    " + LEGACY_HOME + "\n"
+            for what, rule in bad.items():
+                self.assertEqual(cand.count(line), 1, what)
+                with self.assertRaises(subprocess.CalledProcessError, msg=what) as err:
+                    build(cand.replace(line, rule), demos)
+                self.assertIn("home redirect", err.exception.stderr, what)
 
 
 @unittest.skipUnless(HAPROXY, "haproxy not installed")
