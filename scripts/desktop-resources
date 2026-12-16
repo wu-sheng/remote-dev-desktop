@@ -12,9 +12,12 @@ Run it as the workstation user. System files are written with sudo -n and user f
 user's. Nothing is restarted: the front services move into rddfront.slice when the operator
 restarts them. Every file carries MARK on its first line; a file without it is never touched.
 
-Workloads (rddwork.slice, background.slice, app.slice, rddtests.slice) may use at most 56G
-together and CPUs 0-6,8-14, so the pair 7,15 stays free for the front services, HAProxy and
-ssh, which also get memory protection (MemoryMin) along their whole cgroup path.
+The front services, HAProxy and ssh get memory protection (MemoryMin) along their whole cgroup
+path, and CPUs 7 and 15 stay free of the workloads (rddwork.slice, background.slice, app.slice,
+rddtests.slice). The workloads share CPUs 0-6,8-14 and the memory nothing reserves. Each has a
+ceiling of its own; together the ceilings exceed that memory, so systemd-oomd watches
+rddwork.slice, background.slice and rddtests.slice and kills one of their cgroups under
+sustained memory pressure, never a front service. /tmp, a tmpfs held in memory, is capped.
 """
 
 import argparse
@@ -36,6 +39,10 @@ NEW_UNITS = {
     "rddfront.slice": "remote-dev-desktop front services (AoE dashboard, desktop, gateways)",
 }
 KERNEL = (("MemoryMin", "memory.min"), ("MemoryHigh", "memory.high"), ("MemoryMax", "memory.max"))
+# Ubuntu's tmp.mount options with size=50% replaced: files in /tmp hold memory until deleted.
+TMP_SIZE = "8G"
+TMP_OPTIONS = ("mode=1777,strictatime,nosuid,nodev,size=" + TMP_SIZE +
+               ",nr_inodes=1m,x-systemd.graceful-option=usrquota")
 SUFFIX = {"K": 1 << 10, "M": 1 << 20, "G": 1 << 30, "T": 1 << 40}
 GIB = 1 << 30
 # The user manager is re-executed, not reloaded: only a fresh manager takes up newly delegated
@@ -64,29 +71,38 @@ class Item:
 def items(uid):
     user = f"user.slice/user-{uid}.slice"
     mgr = f"{user}/user@{uid}.service"
-    guard = {"MemoryMin": "3584M", "CPUWeight": 500, "IOWeight": 500}
+    guard = {"MemoryMin": "5G", "CPUWeight": 500, "IOWeight": 500}
 
-    def work(high, top):
-        return {"MemoryHigh": high, "MemoryMax": top, "AllowedCPUs": CPUS,
-                "CPUWeight": 50, "IOWeight": 50}
+    def work(high, top, oomd=True):
+        settings = {"MemoryHigh": high, "MemoryMax": top, "AllowedCPUs": CPUS,
+                    "CPUWeight": 50, "IOWeight": 50}
+        return {**settings, "ManagedOOMMemoryPressure": "kill"} if oomd else settings
 
     return [
         Item("system", "user.slice", guard, "user.slice", True),
         Item("system", f"user-{uid}.slice", guard, user, True),
-        Item("system", f"user@{uid}.service", {**guard, "Delegate": " ".join(CONTROLLERS)},
-             mgr, True),
+        # Ubuntu's systemd-oomd sets kill on user@.service, which makes every user unit a
+        # candidate, the front included; oomd watches the workload slices instead.
+        Item("system", f"user@{uid}.service", {**guard, "Delegate": " ".join(CONTROLLERS),
+                                               "ManagedOOMMemoryPressure": "auto"}, mgr, True),
         Item("system", "system.slice", {"MemoryMin": "2560M"}, "system.slice", True),
         Item("system", "haproxy.service", {"MemoryMin": "512M", "CPUWeight": 1000,
-                                           "IOWeight": 1000}, "system.slice/haproxy.service", True),
+                                           "IOWeight": 1000, "OOMScoreAdjust": -900},
+             "system.slice/haproxy.service", True),
         Item("system", "ssh.service", {"MemoryMin": "128M", "CPUWeight": 500, "IOWeight": 500},
              "system.slice/ssh.service"),
-        Item("system", "rddwork.slice", work("8G", "10G"), "rddwork.slice"),
-        Item("user", "rddfront.slice", {"MemoryMin": "3584M", "CPUWeight": 1000, "IOWeight": 1000},
+        Item("system", "rddwork.slice", work("30G", "32G"), "rddwork.slice"),
+        Item("user", "rddfront.slice", {"MemoryMin": "5G", "CPUWeight": 1000, "IOWeight": 1000},
              f"{mgr}/rddfront.slice"),
-        *(Item("user", f"{name}.service", {"Slice": "rddfront.slice"}) for name in FRONT),
+        # 100 is the lowest score a user manager running at 100 can give its units.
+        *(Item("user", f"{name}.service", {"Slice": "rddfront.slice", "OOMScoreAdjust": 100})
+          for name in FRONT),
         Item("user", "background.slice", work("32G", "36G"), f"{mgr}/background.slice"),
-        Item("user", "app.slice", work("3G", "4G"), f"{mgr}/app.slice"),
+        # AoE's tmux servers: killing one ends every terminal attached to it, so oomd leaves
+        # app.slice alone and its cap bounds it.
+        Item("user", "app.slice", work("6G", "8G", oomd=False), f"{mgr}/app.slice"),
         Item("user", "rddtests.slice", work("5G", "6G"), f"{mgr}/rddtests.slice"),
+        Item("system", "tmp.mount", {"Options": TMP_OPTIONS}),
     ]
 
 
@@ -94,7 +110,7 @@ class Host:
     """Where the script reads, writes and runs commands; tests point it at temporary trees."""
 
     def __init__(self, uid=None, system_dir="/etc/systemd/system", user_dir=None,
-                 cgroup="/sys/fs/cgroup", proc="/proc", run=None, sys=None):
+                 cgroup="/sys/fs/cgroup", proc="/proc", run=None, sys=None, query=None):
         self.uid = os.getuid() if uid is None else uid
         config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
         self.dirs = {"system": Path(system_dir), "user": Path(user_dir or config / "systemd/user")}
@@ -102,6 +118,7 @@ class Host:
         # /sys/fs/cgroup's grandparent is /sys; tests pass their own tree.
         self.sys = Path(sys) if sys is not None else self.cgroup.parent.parent
         self.run = run or (lambda argv: subprocess.run(argv, check=True, timeout=120))
+        self.query = query or ask
         self.mgr = f"user.slice/user-{self.uid}.slice/user@{self.uid}.service"
         self.items = items(self.uid)
 
@@ -110,8 +127,18 @@ class Host:
         return base / item.unit if item.new else base / f"{item.unit}.d" / DROPIN
 
 
+def ask(argv):
+    """A read-only command's output, stripped, whatever its exit status; None if it cannot run."""
+    try:
+        return subprocess.run(argv, capture_output=True, text=True, timeout=30).stdout.strip()
+    except (subprocess.SubprocessError, OSError):
+        return None
+
+
 def section(item):
-    return "Slice" if item.unit.endswith(".slice") else "Service"
+    if item.unit.endswith(".slice"):
+        return "Slice"
+    return "Mount" if item.unit.endswith(".mount") else "Service"
 
 
 def settings_text(item):
@@ -195,11 +222,21 @@ def host_checks(host):
                                           f"workloads get {CPUS}, "
                                           f"{len(online - work)} stay for the front"))
     total = memtotal(host)
-    need = (sum(size(i.settings["MemoryMax"]) for i in host.items if i.limited) +
-            sum(size(i.settings["MemoryMin"]) for i in host.items
-                if i.unit in ("user.slice", "system.slice")))
-    out.append((total >= need, f"memory {gib(total)}, needs {gib(need)} "
-                               "(workload maximums plus top-level protection)"))
+    protected = sum(size(i.settings["MemoryMin"]) for i in host.items
+                    if i.unit in ("user.slice", "system.slice"))
+    caps = [size(i.settings["MemoryMax"]) for i in host.items if i.limited]
+    need = max(caps) + protected
+    out.append((total >= need, f"memory {gib(total)}, needs {gib(need)} (the largest workload "
+                               f"maximum plus top-level protection); the workloads share "
+                               f"{gib(max(total - protected, 0))}, their maximums total "
+                               f"{gib(sum(caps))}"))
+    out.append((read(host.proc / "pressure/memory") is not None,
+                "memory pressure information /proc/pressure/memory (systemd-oomd needs it): " +
+                ("present" if read(host.proc / "pressure/memory") is not None else "missing")))
+    oomd = host.query(["systemctl", "is-active", "systemd-oomd.service"])
+    out.append((oomd == "active", f"systemd-oomd.service: {oomd or 'unknown'}" +
+                ("" if oomd == "active" else
+                 "; the workload ceilings overlap only with it: sudo apt install systemd-oomd")))
     siblings = read(host.sys / "devices/system/cpu/cpu7/topology/thread_siblings_list")
     try:
         pair = cpulist(siblings) if siblings else None
@@ -214,14 +251,14 @@ def host_checks(host):
     return out
 
 
-def mount_options(host, target):
-    """The super options of the last cgroup2 mount at target in /proc/self/mountinfo, or None."""
+def mount_options(host, target, fstype="cgroup2"):
+    """The super options of the last fstype mount at target in /proc/self/mountinfo, or None."""
     found = None
     for line in (read(host.proc / "self/mountinfo") or "").splitlines():
         left, sep, right = line.partition(" - ")
         fields, tail = left.split(), right.split()
         if sep and len(fields) >= 6 and len(tail) >= 3 and fields[4] == target \
-                and tail[0] == "cgroup2":
+                and tail[0] == fstype:
             found = set(tail[2].split(",")) | set(fields[5].split(","))
     return found
 
@@ -278,6 +315,8 @@ def audit(host, item):
             bad += [f"ancestor {parent} {b}" for b in unbounded(host, host.cgroup / parent)]
     if item.unit == "haproxy.service":
         bad += unbounded(host, where)
+    if "OOMScoreAdjust" in s:
+        bad += oom_scores(host, where, s["OOMScoreAdjust"])
     if any("missing" in b or "delegated" in b for b in bad) and item.manager == "user":
         bad.append("a controller the user manager lacks applies when user@.service next starts")
     return [(False, f"{name}: {b}") for b in bad] or [(True, f"{name}: {settings_text(item)}")]
@@ -296,6 +335,78 @@ def unbounded(host, where, want="max"):
     return bad
 
 
+def pids(where):
+    return (read(where / "cgroup.procs") or "").split()
+
+
+def oom_scores(host, where, want):
+    """Every process of the cgroup at the unit's OOMScoreAdjust. A process that exits while it is
+    read is skipped."""
+    got = {read(host.proc / pid / "oom_score_adj") for pid in pids(where)} - {None, str(want)}
+    return [f"oom_score_adj is {', '.join(sorted(got))}, want {want}; install sets it, or "
+            "restart the service"] if got else []
+
+
+def score_targets(host):
+    """The units with an OOMScoreAdjust and the cgroup each runs in now, if it runs."""
+    out = []
+    for item in host.items:
+        if "OOMScoreAdjust" not in item.settings:
+            continue
+        rel = item.cgroup or f"{host.mgr}/rddfront.slice/{item.unit}"
+        if (host.cgroup / rel).is_dir():
+            out.append((item, host.cgroup / rel))
+    return out
+
+
+def adjust_scores(host):
+    """Give the running processes the OOMScoreAdjust their unit gets at its next start. A
+    process that exits meanwhile is skipped."""
+    for item, where in score_targets(host):
+        want = str(item.settings["OOMScoreAdjust"])
+        for pid in pids(where):
+            if read(host.proc / pid / "oom_score_adj") in (None, want):
+                continue
+            argv = ["choom", "-p", pid, "-n", want]
+            try:
+                host.run(["sudo", "-n", *argv] if item.manager == "system" else argv)
+            except subprocess.CalledProcessError:
+                print(f"  could not set {item.unit} pid {pid} to {want}; it applies at the "
+                      "next restart")
+
+
+def oomd_units(host):
+    """The ManagedOOMMemoryPressure each unit's manager loaded."""
+    out = []
+    for item in host.items:
+        want = item.settings.get("ManagedOOMMemoryPressure")
+        if want is None:
+            continue
+        got = host.query(["systemctl", *(["--user"] if item.manager == "user" else []), "show",
+                          "-p", "ManagedOOMMemoryPressure", "--value", item.unit])
+        out.append((got == want, f"{item.unit}: ManagedOOMMemoryPressure={got or 'unknown'}" +
+                    ("" if got == want else f", want {want}")))
+    return out
+
+
+def mount_size(text):
+    """A tmpfs size option as /proc/self/mountinfo shows it (8388608k), in bytes."""
+    scale = {"k": 1 << 10, "m": 1 << 20, "g": 1 << 30}
+    return int(text[:-1]) * scale[text[-1]] if text[-1] in scale else int(text)
+
+
+def tmp_mount(host):
+    opts = mount_options(host, "/tmp", "tmpfs")
+    if opts is None:
+        return [(True, "/tmp: not a tmpfs, nothing to cap")]
+    got = next((o.split("=", 1)[1] for o in opts if o.startswith("size=")), None)
+    if got is not None and mount_size(got) == size(TMP_SIZE):
+        return [(True, f"/tmp: tmpfs, size {TMP_SIZE}")]
+    return [(False, f"/tmp: tmpfs size {got or 'unknown'}, want {TMP_SIZE}; it applies at the "
+                    f"next boot, or now with sudo mount -o remount,size={TMP_SIZE} /tmp once "
+                    f"/tmp holds less than {TMP_SIZE}")]
+
+
 def front_cgroups(host, unit):
     mgr = host.cgroup / host.mgr
     return sorted(str(p.relative_to(mgr)) for p in mgr.rglob(unit) if p.is_dir()) \
@@ -304,13 +415,18 @@ def front_cgroups(host, unit):
 
 def placement(host):
     out = []
+    scores = {i.unit: i.settings["OOMScoreAdjust"] for i in host.items
+              if i.manager == "user" and "OOMScoreAdjust" in i.settings}
     for name in FRONT:
         unit = f"{name}.service"
         found = front_cgroups(host, unit)
         if found == [f"rddfront.slice/{unit}"]:
             # file-gateway.service carries MemoryMax=512M by design (deploy/file-gateway.service).
             want = str(512 << 20) if name == "file-gateway" else "max"
-            bad = unbounded(host, host.cgroup / host.mgr / found[0], want)
+            where = host.cgroup / host.mgr / found[0]
+            bad = unbounded(host, where, want)
+            if unit in scores:
+                bad += oom_scores(host, where, scores[unit])
             out += [(False, f"{unit}: {b}") for b in bad] or [(True, f"{unit}: in rddfront.slice")]
         elif found:
             out.append((False, f"{unit}: in {', '.join(found)}; to move it, restart it: "
@@ -457,6 +573,7 @@ def install(host, opts):
         print(f"wrote {path}")
     for argv in (*reload_commands(host, [st for *_, st in todo]), START):
         host.run(argv)
+    adjust_scores(host)
     moves = [f"{n}.service" for n in FRONT
              if front_cgroups(host, f"{n}.service") not in ([], [f"rddfront.slice/{n}.service"])]
     moves.sort(key=lambda u: u == "aoe-dashboard.service")
@@ -511,10 +628,14 @@ def check(host, opts):
     expected = [work if i.unit == "rddwork.slice" else i for i in host.items]
     cgroups = [r for i in expected if i.cgroup for r in audit(host, i)]
     if split == "restore":
+        plan_work = next(i for i in host.items if i.unit == "rddwork.slice").settings
         cgroups.append((True, "rddwork.slice: info, still reduced to 8G max, 6656M high but the "
                               "legacy container has exited; restore it: sudo systemctl "
-                              "set-property --runtime rddwork.slice MemoryHigh=8G MemoryMax=10G"))
+                              "set-property --runtime rddwork.slice "
+                              f"MemoryHigh={plan_work['MemoryHigh']} "
+                              f"MemoryMax={plan_work['MemoryMax']}"))
     ok &= report("Cgroups", cgroups)
+    ok &= report("Memory", oomd_units(host) + tmp_mount(host))
     ok &= report("Front services", placement(host))
     ok &= report("AoE sessions", aoe_sessions(host, opts.session_slice))
     if not opts.no_docker:

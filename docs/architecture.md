@@ -97,8 +97,10 @@ flowchart TB
   account, so they
   share its files and rights. Run only trusted agents under it.
 - **Resources.** With the opt-in [resource protection](resource-protection.md), workloads run in
-  `rddwork.slice` (Docker), `background.slice` (AoE sessions), `app.slice` and
-  `rddtests.slice`, limited to CPUs 0-6 and 8-14 and 56 GiB together. AoE, desktop-server and
+  `rddwork.slice` (Docker, kind), `background.slice` (AoE sessions), `app.slice` (tmux, demo
+  backends) and `rddtests.slice`, on CPUs 0-6 and 8-14, sharing the memory the front and the OS
+  do not reserve under overlapping ceilings, with systemd-oomd killing a workload cgroup when
+  they run the machine short. AoE, desktop-server and
   the gateways run in `rddfront.slice` with protected memory and higher CPU and I/O weights,
   and HAProxy and ssh get protection too.
 - **Outbound.** Agents call their model services. The quota CLIs that desktop-server

@@ -23,7 +23,26 @@ _loader.exec_module(dr)
 UNIT = {"M": 1 << 20, "G": 1 << 30}
 SIBLINGS = "sys/devices/system/cpu/cpu7/topology/thread_siblings_list"
 MOUNTINFO = ("22 1 0:21 / /sys rw,nosuid shared:7 - sysfs sysfs rw\n"
-             "35 22 0:30 / /sys/fs/cgroup rw,nosuid,nodev shared:9 - cgroup2 cgroup2 {opts}\n")
+             "35 22 0:30 / /sys/fs/cgroup rw,nosuid,nodev shared:9 - cgroup2 cgroup2 {opts}\n"
+             "40 1 0:40 / /tmp rw,nosuid,nodev shared:20 - tmpfs tmpfs rw,size={tmp},inode64\n")
+
+
+class FakeQuery:
+    """Answers the read-only systemctl queries as a host with systemd-oomd and the plan loaded
+    would; tests change answers to model drift."""
+
+    def __init__(self, items):
+        self.calls = []
+        self.oomd = "active"
+        self.oom = {i.unit: i.settings["ManagedOOMMemoryPressure"] for i in items
+                    if "ManagedOOMMemoryPressure" in i.settings}
+
+    def __call__(self, argv):
+        self.calls.append(list(argv))
+        if argv[:2] == ["systemctl", "is-active"]:
+            return self.oomd
+        assert "ManagedOOMMemoryPressure" in argv, argv
+        return self.oom.get(argv[-1], "auto")
 
 
 class FakeRun:
@@ -32,10 +51,15 @@ class FakeRun:
     def __init__(self):
         self.calls = []
         self.modes = {}  # path -> the -m mode install was asked for
+        self.fail_choom = False
 
     def __call__(self, argv):
         self.calls.append(list(argv))
         cmd = argv[2:] if argv[:2] == ["sudo", "-n"] else argv
+        if cmd[0] == "choom":
+            if self.fail_choom:
+                raise dr.subprocess.CalledProcessError(1, argv)
+            return
         if cmd[0] == "install":
             # Like install(1), apply the requested mode explicitly: tests run with umask 077,
             # which mkdir and copyfile alone would honor.
@@ -64,13 +88,24 @@ class Case(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp)
         self.run_ = FakeRun()
+        self.query_ = FakeQuery(dr.items(os.getuid()))
         self.host = dr.Host(uid=os.getuid(), system_dir=self.tmp / "etc", user_dir=self.tmp / "user",
                             cgroup=self.tmp / "cg", proc=self.tmp / "proc", run=self.run_,
-                            sys=self.tmp / "sys")
+                            sys=self.tmp / "sys", query=self.query_)
         self.put("proc/meminfo", "MemTotal:       66000000 kB\n")
+        self.put("proc/pressure/memory", "some avg10=0.00 avg60=0.00 avg300=0.00 total=0\n")
         self.put(SIBLINGS, "7,15\n")
-        self.put("proc/self/mountinfo", MOUNTINFO.format(opts="rw,nsdelegate,memory_recursiveprot"))
+        self.mounts()
         self.healthy()
+
+    def mounts(self, opts="rw,nsdelegate,memory_recursiveprot", tmp="8388608k"):
+        self.put("proc/self/mountinfo", MOUNTINFO.format(opts=opts, tmp=tmp))
+
+    def proc(self, rel, pids_scores):
+        """Processes in a cgroup (below cg/), each with its oom_score_adj."""
+        self.cg(rel, "cgroup.procs", "\n".join(str(p) for p in pids_scores))
+        for pid, score in pids_scores.items():
+            self.put(f"proc/{pid}/oom_score_adj", f"{score}\n")
 
     def put(self, rel, text):
         path = self.tmp / rel
@@ -139,22 +174,42 @@ class PlanTest(Case):
     def test_settings(self):
         by = {i.unit: i for i in self.host.items}
         uid = os.getuid()
+        # The ceilings overlap: together they exceed the memory the workloads share.
         self.assertEqual(sum(dr.size(i.settings["MemoryMax"]) for i in by.values() if i.limited),
-                         56 << 30)
+                         82 << 30)
         self.assertEqual(by[f"user@{uid}.service"].settings["Delegate"], "cpu cpuset io memory pids")
+        self.assertEqual(by[f"user@{uid}.service"].settings["ManagedOOMMemoryPressure"], "auto")
         self.assertEqual(by["haproxy.service"].settings,
-                         {"MemoryMin": "512M", "CPUWeight": 1000, "IOWeight": 1000})
+                         {"MemoryMin": "512M", "CPUWeight": 1000, "IOWeight": 1000,
+                          "OOMScoreAdjust": -900})
+        self.assertEqual(by["rddfront.slice"].settings["MemoryMin"], "5G")
+        self.assertEqual(by["user.slice"].settings["MemoryMin"], "5G")
+        for unit in ("rddwork.slice", "background.slice", "rddtests.slice"):
+            self.assertEqual(by[unit].settings["ManagedOOMMemoryPressure"], "kill", unit)
+        self.assertNotIn("ManagedOOMMemoryPressure", by["app.slice"].settings)
+        for unit, high, top in (("rddwork.slice", "30G", "32G"), ("background.slice", "32G", "36G"),
+                                ("app.slice", "6G", "8G"), ("rddtests.slice", "5G", "6G")):
+            self.assertEqual((by[unit].settings["MemoryHigh"], by[unit].settings["MemoryMax"]),
+                             (high, top), unit)
         self.assertEqual(self.host.path(by["app.slice"]), self.tmp / "user/app.slice.d" / dr.DROPIN)
         self.assertEqual(self.host.path(by["rddwork.slice"]), self.tmp / "etc/rddwork.slice")
+        self.assertEqual(self.host.path(by["tmp.mount"]), self.tmp / "etc/tmp.mount.d" / dr.DROPIN)
         text = dr.render(by["background.slice"])
         self.assertTrue(text.startswith(dr.MARK + "\n[Slice]\n"))
         self.assertIn("MemoryHigh=32G\nMemoryMax=36G\nAllowedCPUs=0-6,8-14\n", text)
-        self.assertIn("[Service]\nSlice=rddfront.slice\n", dr.render(by["file-gateway.service"]))
+        self.assertIn("[Service]\nSlice=rddfront.slice\nOOMScoreAdjust=100\n",
+                      dr.render(by["file-gateway.service"]))
+        self.assertEqual(dr.render(by["tmp.mount"]),
+                         dr.MARK + "\n[Mount]\nOptions=mode=1777,strictatime,nosuid,nodev,"
+                                   "size=8G,nr_inodes=1m,x-systemd.graceful-option=usrquota\n")
 
     def test_plan_changes_nothing(self):
         code, out = self.main("plan")
         self.assertEqual(code, 0, out)
-        self.assertIn("MemoryHigh=8G MemoryMax=10G", out)
+        self.assertIn("MemoryHigh=30G MemoryMax=32G", out)
+        self.assertIn("memory 62.9 GiB, needs 43.5 GiB (the largest workload maximum plus "
+                      "top-level protection); the workloads share 55.4 GiB, their maximums "
+                      "total 82.0 GiB", out)
         self.assertEqual(self.run_.calls, [])
         self.assertFalse((self.tmp / "etc").exists() or (self.tmp / "user").exists())
 
@@ -220,8 +275,35 @@ class HostChecksTest(Case):
         results = dr.host_checks(self.host)
         self.assertTrue(all(ok for ok, _ in results), results)
 
+    def test_oomd_not_active(self):
+        for state in ("inactive", "", None):
+            with self.subTest(state=state):
+                self.query_.oomd = state
+                for cmd in ("plan", "install", "check"):
+                    self.run_.calls.clear()
+                    out = self.failed(cmd)
+                    self.assertIn(f"FAIL  systemd-oomd.service: {state or 'unknown'}; the "
+                                  "workload ceilings overlap only with it: sudo apt install "
+                                  "systemd-oomd", out)
+                    if cmd == "install":
+                        self.assertEqual(self.run_.calls, [])
+
+    def test_memory_pressure_missing(self):
+        (self.tmp / "proc/pressure/memory").unlink()
+        out = self.failed("plan")
+        self.assertIn("FAIL  memory pressure information /proc/pressure/memory (systemd-oomd needs "
+                      "it): missing", out)
+
+    def test_budget_is_the_largest_ceiling_plus_protection(self):
+        # 36G (background.slice) plus 7.5G protected: 43.5 GiB.
+        for kib, ok in ((45_613_056, True), (45_613_055, False)):
+            with self.subTest(kib=kib):
+                self.put("proc/meminfo", f"MemTotal:       {kib} kB\n")
+                ok_, message = next(r for r in dr.host_checks(self.host) if "needs" in r[1])
+                self.assertEqual(ok_, ok, message)
+
     def test_recursiveprot_missing_or_mount_absent(self):
-        cases = {"option": MOUNTINFO.format(opts="rw,nsdelegate"),
+        cases = {"option": MOUNTINFO.format(opts="rw,nsdelegate", tmp="8388608k"),
                  "mount": "22 1 0:21 / /sys rw - sysfs sysfs rw\n",
                  "v1": "35 22 0:30 / /sys/fs/cgroup rw - tmpfs tmpfs rw,memory_recursiveprot\n",
                  "file": None}
@@ -278,10 +360,10 @@ class InstallTest(Case):
         self.assertFalse((self.tmp / "user").exists())
 
     def test_refuses_when_memory_current_is_high(self):
-        self.cg(f"{self.host.mgr}/app.slice", "memory.current", str(7 << 29))  # 3.5G
+        self.cg(f"{self.host.mgr}/app.slice", "memory.current", str(13 << 29))  # 6.5G
         code, out = self.main("install")
         self.assertEqual(code, 1)
-        self.assertIn("FAIL  app.slice memory.current 3.5 GiB", out)
+        self.assertIn("FAIL  app.slice memory.current 6.5 GiB", out)
         self.assertEqual(self.run_.calls, [])
 
     def test_refuses_small_machine(self):
@@ -312,6 +394,28 @@ class InstallTest(Case):
         self.assertEqual(code, 0, out)
         self.assertIn("systemctl --user restart desktop-server.service", out)
 
+    def test_sets_running_oom_scores(self):
+        self.proc("system.slice/haproxy.service", {101: 0, 102: -900})
+        self.proc(f"{self.host.mgr}/rddfront.slice/aoe-dashboard.service", {201: 200, 202: 200})
+        self.proc(f"{self.host.mgr}/rddfront.slice/desktop-server.service", {301: 100})
+        code, out = self.main("install")
+        self.assertEqual(code, 0, out)
+        cmds = self.commands()
+        self.assertIn("sudo -n choom -p 101 -n -900", cmds)
+        self.assertIn("choom -p 201 -n 100", cmds)
+        self.assertIn("choom -p 202 -n 100", cmds)
+        self.assertFalse(any("-p 102 " in c or "-p 301 " in c for c in cmds), cmds)
+        self.assertLess(cmds.index("sudo -n systemctl daemon-reload"),
+                        cmds.index("sudo -n choom -p 101 -n -900"))
+
+    def test_failed_choom_does_not_fail_install(self):
+        self.proc("system.slice/haproxy.service", {101: 0})
+        self.run_.fail_choom = True
+        code, out = self.main("install")
+        self.assertEqual(code, 0, out)
+        self.assertIn("could not set haproxy.service pid 101 to -900; it applies at the next "
+                      "restart", out)
+
 
 class RemoveTest(Case):
     def test_removes_only_managed_files(self):
@@ -326,6 +430,7 @@ class RemoveTest(Case):
         self.assertFalse((self.tmp / "user/app.slice.d").exists())
         self.assertFalse((self.tmp / "etc/rddwork.slice").exists())
         self.assertFalse((self.tmp / "etc/user.slice.d").exists())
+        self.assertFalse((self.tmp / "etc/tmp.mount.d").exists())
         self.assertIn("sudo -n systemctl daemon-reload", self.commands())
         self.assertIn("systemctl --user daemon-reexec", self.commands())
 
@@ -443,7 +548,7 @@ class CheckTest(Case):
             self.assertNotIn(private, sessions)
 
     def test_docker_scopes(self):
-        self.work("8G", "10G")
+        self.work("30G", "32G")
         self.cg("rddwork.slice/docker-aaa.scope", "cgroup.procs", "1")
         self.assertEqual(self.main("check")[0], 0)
         self.cg("system.slice/docker-bbb.scope", "cgroup.procs", "1")
@@ -481,9 +586,68 @@ class CheckTest(Case):
                 self.assertEqual(self.main("check")[0], 1, case)
 
     def test_default_rddwork_with_external_docker_scope_fails(self):
-        self.work("8G", "10G")
+        self.work("30G", "32G")
         self.legacy("docker-old")
         self.assertEqual(self.main("check")[0], 1)
+
+    def test_restore_hint_uses_the_plan(self):
+        self.work("6656M", "8G")
+        code, out = self.main("check")
+        self.assertIn("restore it: sudo systemctl set-property --runtime rddwork.slice "
+                      "MemoryHigh=30G MemoryMax=32G", out)
+
+    def test_memory_section(self):
+        code, out = self.main("check")
+        self.assertEqual(code, 0, out)
+        memory = out.split("Memory:\n", 1)[1].split("Front services:\n", 1)[0]
+        for line in ("ok    rddwork.slice: ManagedOOMMemoryPressure=kill",
+                     "ok    background.slice: ManagedOOMMemoryPressure=kill",
+                     "ok    rddtests.slice: ManagedOOMMemoryPressure=kill",
+                     f"ok    user@{os.getuid()}.service: ManagedOOMMemoryPressure=auto",
+                     "ok    /tmp: tmpfs, size 8G"):
+            self.assertIn(line, memory)
+        self.assertNotIn("app.slice", memory)
+        self.assertIn(["systemctl", "--user", "show", "-p", "ManagedOOMMemoryPressure", "--value",
+                       "background.slice"], self.query_.calls)
+        self.assertIn(["systemctl", "show", "-p", "ManagedOOMMemoryPressure", "--value",
+                       "rddwork.slice"], self.query_.calls)
+
+    def test_oomd_setting_drift(self):
+        # Ubuntu's systemd-oomd default for user@.service, if a foreign drop-in won.
+        self.query_.oom[f"user@{os.getuid()}.service"] = "kill"
+        self.query_.oom["rddwork.slice"] = "auto"
+        code, out = self.main("check")
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"FAIL  user@{os.getuid()}.service: ManagedOOMMemoryPressure=kill, want auto",
+                      out)
+        self.assertIn("FAIL  rddwork.slice: ManagedOOMMemoryPressure=auto, want kill", out)
+
+    def test_tmp_size(self):
+        self.mounts(tmp="32917772k")
+        code, out = self.main("check")
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL  /tmp: tmpfs size 32917772k, want 8G; it applies at the next boot, or "
+                      "now with sudo mount -o remount,size=8G /tmp once /tmp holds less than 8G",
+                      out)
+        text = MOUNTINFO.format(opts="rw,nsdelegate,memory_recursiveprot", tmp="1k")
+        self.put("proc/self/mountinfo", text.replace(" tmpfs tmpfs ", " ext4 /dev/sda1 "))
+        code, out = self.main("check")
+        self.assertEqual(code, 0, out)
+        self.assertIn("ok    /tmp: not a tmpfs, nothing to cap", out)
+
+    def test_oom_scores(self):
+        self.proc("system.slice/haproxy.service", {101: -900, 102: 0})
+        self.proc(f"{self.host.mgr}/rddfront.slice/aoe-dashboard.service", {201: 200})
+        code, out = self.main("check")
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAIL  haproxy.service: oom_score_adj is 0, want -900; install sets it, or "
+                      "restart the service", out)
+        self.assertIn("FAIL  aoe-dashboard.service: oom_score_adj is 200, want 100", out)
+        self.proc("system.slice/haproxy.service", {101: -900})
+        self.proc(f"{self.host.mgr}/rddfront.slice/aoe-dashboard.service", {201: 100, 999: 100})
+        (self.tmp / "proc/999/oom_score_adj").unlink()  # exited while read
+        code, out = self.main("check")
+        self.assertEqual(code, 0, out)
 
 
 if __name__ == "__main__":

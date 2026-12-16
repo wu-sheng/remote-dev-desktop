@@ -812,13 +812,15 @@ in progress. `make install` never restarts it. It needs no HAProxy change.
 
 ### Resource protection
 
-On a 16-CPU VM with at least 62 GiB of memory, opt-in resource protection caps agents, tests
-and containers and protects the desktop, AoE, HAProxy and ssh. It reduces contention but does
-not guarantee uptime. The workloads share CPUs 0-6 and 8-14 and at most 56 GiB, split into
-fixed per-slice budgets. The front gets 4 GiB of protected memory (3.5 GiB for the desktop and
-AoE services, 512 MiB for HAProxy), and 2 GiB stays for the rest of the OS, ssh included. CPUs
-7 and 15 are kept free of workloads. The preflight checks the online CPUs, memory, cgroup
-controllers and each capped slice's current memory. All three resource checks verify
+On a 16-CPU VM with 62 GiB of memory, opt-in resource protection protects the desktop, AoE,
+HAProxy and ssh and lets agents, tests and containers share the rest. It reduces contention but
+does not guarantee uptime. The front gets 5.5 GiB of protected memory (5 GiB for the desktop and
+AoE services, 512 MiB for HAProxy), and 2 GiB stays for the rest of the OS, ssh included. CPUs 7
+and 15 are kept free of workloads. The workloads share CPUs 0-6 and 8-14 and the remaining
+memory under overlapping ceilings (Docker and kind 32 GiB, AoE sessions 36 GiB, tmux and demo
+backends 8 GiB, bounded tests 6 GiB); systemd-oomd kills a workload cgroup, never the front,
+when they run the machine short, and /tmp is capped at 8 GiB. The preflight checks the online
+CPUs, memory, cgroup controllers, systemd-oomd and each capped slice's current memory. All three resource checks verify
 that CPUs 7 and 15 are SMT siblings and that cgroup2 has `memory_recursiveprot`. Run the targets
 as the workstation user. The scripts call `sudo -n` themselves and restart nothing. Ordinary
 deployment (`make install`) does not rewrite the protection.
