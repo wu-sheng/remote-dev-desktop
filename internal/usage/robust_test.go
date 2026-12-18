@@ -316,3 +316,56 @@ func TestRunWaitsForQuotaRuns(t *testing.T) {
 		t.Fatal("Run returned before its quota run finished")
 	}
 }
+
+func TestModels7dMostRecentlyUsedFirst(t *testing.T) {
+	dir := t.TempDir()
+	at := now.Add(30 * time.Minute) // 7 days ago falls inside an hour: 2026-12-04T08:30Z
+	as := func(model, s string) string { return strings.Replace(s, "claude-opus-5-5", model, 1) }
+	write(t, filepath.Join(dir, "projects", "p", "a.jsonl"),
+		claudeMsg("1", "2026-12-04T09:30:00Z", 9000, 9000, 0)+ // most tokens, early in the week
+			claudeMsg("2", "2026-12-11T07:40:00Z", 1, 1, 0)+
+			claudeMsg("3", "2026-12-11T07:10:00Z", 1, 1, 0)+ // written later, used earlier
+			as("claude-fable-5-1", claudeMsg("4", "2026-12-09T10:00:00Z", 5000, 5000, 0))+
+			as("claude-sonnet-5-5", claudeMsg("5", "2026-12-04T08:10:00Z", 1, 1, 0))+ // 7 days 20 min ago, in an hour still counted
+			as("claude-opus-4-8", claudeMsg("7", "2026-12-04T08:40:00Z", 1, 1, 0))) // 6 days 23 h 50 min ago, same hour
+	write(t, filepath.Join(dir, "projects", "p", "b.jsonl"),
+		as("claude-haiku-5-5", claudeMsg("6", "2026-12-10T12:00:00Z", 1, 1, 0)))
+	s := newClaudeSource(dir)
+	s.scan(at)
+	u := s.usage(at)
+	var got []string
+	var listed int64
+	for _, m := range u.Models7d {
+		got = append(got, m.Model+"@"+m.LastUsed.Format(time.RFC3339))
+		listed += m.Requests
+	}
+	want := "claude-opus-5-5@2026-12-11T07:40:00Z,claude-haiku-5-5@2026-12-10T12:00:00Z,claude-fable-5-1@2026-12-09T10:00:00Z,claude-opus-4-8@2026-12-04T08:40:00Z"
+	if strings.Join(got, ",") != want {
+		t.Fatalf("models_7d = %v, want %s", got, want)
+	}
+	// The 7-day total is what the listed models add up to; the 30-day total keeps the hour.
+	if w := u.Windows["7d"].Requests; w != listed || w != 6 {
+		t.Fatalf("7d requests = %d, listed models = %d, want 6", w, listed)
+	}
+	if w := u.Windows["30d"].Requests; w != 7 {
+		t.Fatalf("30d requests = %d, want 7", w)
+	}
+}
+
+func TestModelHourJudgedAcrossFiles(t *testing.T) {
+	// One model's requests in the hour that straddles the 7-day cutoff (08:30Z) count alike
+	// whether they share a transcript or are split between two.
+	at := now.Add(30 * time.Minute)
+	early, late := claudeMsg("1", "2026-12-04T08:10:00Z", 1, 1, 0), claudeMsg("2", "2026-12-04T08:40:00Z", 1, 1, 0)
+	one, two := t.TempDir(), t.TempDir()
+	write(t, filepath.Join(one, "projects", "p", "a.jsonl"), early+late)
+	write(t, filepath.Join(two, "projects", "p", "a.jsonl"), early)
+	write(t, filepath.Join(two, "projects", "p", "b.jsonl"), late)
+	for _, dir := range []string{one, two} {
+		s := newClaudeSource(dir)
+		s.scan(at)
+		if w := s.usage(at).Windows["7d"].Requests; w != 2 {
+			t.Fatalf("%s: 7d requests = %d, want 2", dir, w)
+		}
+	}
+}

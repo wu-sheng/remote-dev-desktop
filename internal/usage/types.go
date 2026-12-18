@@ -87,8 +87,8 @@ type Window struct {
 type Usage struct {
 	Unit         string            `json:"unit"` // "tokens" or "credits"
 	Windows      map[string]Totals `json:"windows"`
-	Models7d     []ModelTotals     `json:"models_7d"`
-	Daily        []DayTotals       `json:"daily"` // UTC days, oldest first
+	Models7d     []ModelTotals     `json:"models_7d"` // every model used in 7 days, most recently used first
+	Daily        []DayTotals       `json:"daily"`     // UTC days, oldest first
 	Files        int               `json:"files"`
 	LastActivity *time.Time        `json:"last_activity,omitempty"`
 	Note         string            `json:"note,omitempty"`
@@ -105,9 +105,10 @@ type Totals struct {
 	Credits    float64 `json:"credits"`
 }
 
-// ModelTotals is Totals for one model.
+// ModelTotals is Totals for one model, with the time of its latest record.
 type ModelTotals struct {
-	Model string `json:"model"`
+	Model    string    `json:"model"`
+	LastUsed time.Time `json:"last_used"`
 	Totals
 }
 

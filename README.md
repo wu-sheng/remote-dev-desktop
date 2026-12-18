@@ -209,7 +209,9 @@ does. Diffs come from `git diff` itself, so a one-line change in a large file is
   "usage": {                                          // what this machine recorded locally
     "unit": "tokens",                                 // or "credits" (Kiro)
     "windows": {"5h": Totals, "24h": Totals, "7d": Totals, "30d": Totals},
-    "models_7d": [{"model": "…", …Totals}],
+    "models_7d": [                                    // every model used in 7 days, most recent first
+      {"model": "…", "last_used": "…", …Totals}
+    ],
     "daily": [{"day": "2026-12-11", …Totals}],        // UTC days, oldest first
     "files": 12, "last_activity": "…"
   },
@@ -235,9 +237,11 @@ the aoe session's title and group. A Claude subagent's use counts for its parent
 aoe did not start (a script, `codex exec review`) is named after its working directory, with
 `via` saying what started it. Antigravity keeps no local log, so it has no `active` block.
 
-The desktop's usage panel lists, per account, the aoe sessions that used it (count first), each
-with the models and effort levels it used, and opens one in the dashboard on click; runs outside
-aoe are summed up in one line. On wide screens (1200 px and up) the panel opens centered under
+The desktop's usage panel lists, per account, every model used in the last 7 days with when it
+was last used, most recent first, so a model that has gone out of use sinks to the end and then
+leaves. Under that come the aoe sessions that used the account (count first), each with the
+models and effort levels it used, and one opens in the dashboard on click; runs outside aoe are
+summed up in one line. On wide screens (1200 px and up) the panel opens centered under
 the top bar with the accounts in two columns; narrower, it drops down under the usage button.
 
 ### Watched models and efforts

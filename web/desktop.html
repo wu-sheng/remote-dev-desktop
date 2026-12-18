@@ -180,6 +180,7 @@ iframe{flex:1;width:100%;border:0;display:block;background:var(--bg)}
 .win .pct{text-align:right;font-variant-numeric:tabular-nums;font-weight:600}
 .meta{margin-top:8px;font-size:12px;color:var(--muted);line-height:1.55}
 .meta b{color:#c9cdd6;font-weight:600;font-variant-numeric:tabular-nums}
+.meta .mused{display:inline-block;max-width:100%;overflow-wrap:anywhere}
 .err{margin-top:6px;font-size:12px;color:var(--bad)}
 .sess{margin-top:10px;padding-top:8px;border-top:1px dashed #232934;font-size:12px}
 .sess-head{color:var(--muted)}
@@ -787,6 +788,20 @@ html.desk-kb .sendbar{padding-bottom:6px}
     return name;
   }
 
+  // Every model an account used in the last 7 days with when it was last used, most recent
+  // first. Each entry moves to the next line whole and wraps only when it is wider than the card.
+  function modelsUsed(list) {
+    var line = el("span");
+    list.forEach(function (m, i) {
+      if (i) line.appendChild(document.createTextNode("\u00a0· ")); // a line breaks after the dot
+      var it = el("span", "mused");
+      it.appendChild(el("b", null, m.model));
+      if (m.last_used) it.appendChild(document.createTextNode(" " + ago(m.last_used)));
+      line.appendChild(it);
+    });
+    return line;
+  }
+
   // The models and effort levels a session used in the window, watched ones in orange.
   function usedLabels(x) {
     return (x.models || []).concat((x.efforts || []).map(function (e) { return e + " effort"; }));
@@ -875,7 +890,7 @@ html.desk-kb .sendbar{padding-bottom:6px}
           meta.push(["Tokens ", num(tokens(W["5h"])) + " / 5h · " + num(tokens(W["24h"])) + " / 24h · " + num(tokens(W["7d"])) + " / 7d"]);
           meta.push(["Output ", num(W["24h"].output) + " / 24h · " + num(W["24h"].requests) + " requests"]);
         }
-        if (u.models_7d && u.models_7d.length) meta.push(["Models ", u.models_7d.slice(0, 3).map(function (m) { return m.model; }).join(", ")]);
+        if (u.models_7d && u.models_7d.length) meta.push(["Models in 7 days ", modelsUsed(u.models_7d)]);
         if (u.last_activity) meta.push(["Last used ", ago(u.last_activity)]);
       }
       if (q && q.as_of) meta.push(["Limits as of ", ago(q.as_of)]);
@@ -884,7 +899,7 @@ html.desk-kb .sendbar{padding-bottom:6px}
         meta.forEach(function (p, i) {
           if (i) m.appendChild(el("br"));
           m.appendChild(document.createTextNode(p[0]));
-          m.appendChild(el("b", null, p[1]));
+          m.appendChild(typeof p[1] === "string" ? el("b", null, p[1]) : p[1]);
         });
         box.appendChild(m);
       }
