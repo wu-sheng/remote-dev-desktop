@@ -13,8 +13,8 @@ user's. Nothing is restarted: the front services move into rddfront.slice when t
 restarts them. Every file carries MARK on its first line; a file without it is never touched.
 
 The front services, HAProxy and ssh get memory protection (MemoryMin) along their whole cgroup
-path, and CPUs 7 and 15 stay free of the workloads (rddwork.slice, background.slice, app.slice,
-rddtests.slice). The workloads share CPUs 0-6,8-14 and the memory nothing reserves. Each has a
+path, and CPUs 15 and 31 stay free of the workloads (rddwork.slice, background.slice, app.slice,
+rddtests.slice). The workloads share CPUs 0-14,16-30 and the memory nothing reserves. Each has a
 ceiling of its own; together the ceilings exceed that memory, so systemd-oomd watches
 rddwork.slice, background.slice and rddtests.slice and kills one of their cgroups under
 sustained memory pressure, never a front service. /tmp, a tmpfs held in memory, is capped.
@@ -30,7 +30,7 @@ import tempfile
 
 DROPIN = "80-rdd-resources.conf"
 MARK = "# Managed by remote-dev-desktop scripts/desktop-resources; edits are overwritten."
-CPUS = "0-6,8-14"
+CPUS = "0-14,16-30"
 CONTROLLERS = ("cpu", "cpuset", "io", "memory", "pids")
 FRONT = ("aoe-dashboard", "desktop-server", "demo-gateway", "file-gateway")
 OPTIONAL = {"demo-gateway", "file-gateway"}
@@ -85,23 +85,23 @@ def items(uid):
         # candidate, the front included; oomd watches the workload slices instead.
         Item("system", f"user@{uid}.service", {**guard, "Delegate": " ".join(CONTROLLERS),
                                                "ManagedOOMMemoryPressure": "auto"}, mgr, True),
-        Item("system", "system.slice", {"MemoryMin": "2560M"}, "system.slice", True),
-        Item("system", "haproxy.service", {"MemoryMin": "512M", "CPUWeight": 1000,
+        Item("system", "system.slice", {"MemoryMin": "3G"}, "system.slice", True),
+        Item("system", "haproxy.service", {"MemoryMin": "1G", "CPUWeight": 1000,
                                            "IOWeight": 1000, "OOMScoreAdjust": -900},
              "system.slice/haproxy.service", True),
-        Item("system", "ssh.service", {"MemoryMin": "128M", "CPUWeight": 500, "IOWeight": 500},
+        Item("system", "ssh.service", {"MemoryMin": "256M", "CPUWeight": 500, "IOWeight": 500},
              "system.slice/ssh.service"),
-        Item("system", "rddwork.slice", work("30G", "32G"), "rddwork.slice"),
+        Item("system", "rddwork.slice", work("84G", "90G"), "rddwork.slice"),
         Item("user", "rddfront.slice", {"MemoryMin": "5G", "CPUWeight": 1000, "IOWeight": 1000},
              f"{mgr}/rddfront.slice"),
         # 100 is the lowest score a user manager running at 100 can give its units.
         *(Item("user", f"{name}.service", {"Slice": "rddfront.slice", "OOMScoreAdjust": 100})
           for name in FRONT),
-        Item("user", "background.slice", work("32G", "36G"), f"{mgr}/background.slice"),
+        Item("user", "background.slice", work("64G", "72G"), f"{mgr}/background.slice"),
         # AoE's tmux servers: killing one ends every terminal attached to it, so oomd leaves
         # app.slice alone and its cap bounds it.
-        Item("user", "app.slice", work("6G", "8G", oomd=False), f"{mgr}/app.slice"),
-        Item("user", "rddtests.slice", work("5G", "6G"), f"{mgr}/rddtests.slice"),
+        Item("user", "app.slice", work("12G", "16G", oomd=False), f"{mgr}/app.slice"),
+        Item("user", "rddtests.slice", work("10G", "12G"), f"{mgr}/rddtests.slice"),
         Item("system", "tmp.mount", {"Options": TMP_OPTIONS}),
     ]
 
@@ -212,13 +212,13 @@ def report(title, results):
 
 
 def host_checks(host):
-    """The host the plan was made for: cgroup v2 controllers, exactly CPUs 0-15, total memory."""
+    """The host the plan was made for: cgroup v2 controllers, exactly CPUs 0-31, total memory."""
     have = set((read(host.cgroup / "cgroup.controllers") or "").split())
     missing = [c for c in CONTROLLERS if c not in have]
     out = [(not missing, "cgroup v2 controllers: " +
             ("missing " + " ".join(missing) if missing else " ".join(CONTROLLERS)))]
     online, work = cpulist(read(host.cgroup / "cpuset.cpus.effective")), cpulist(CPUS)
-    out.append((online == set(range(16)), f"CPUs online {len(online)} (want exactly 0-15): "
+    out.append((online == set(range(32)), f"CPUs online {len(online)} (want exactly 0-31): "
                                           f"workloads get {CPUS}, "
                                           f"{len(online - work)} stay for the front"))
     total = memtotal(host)
@@ -237,12 +237,15 @@ def host_checks(host):
     out.append((oomd == "active", f"systemd-oomd.service: {oomd or 'unknown'}" +
                 ("" if oomd == "active" else
                  "; the workload ceilings overlap only with it: sudo apt install systemd-oomd")))
-    siblings = read(host.sys / "devices/system/cpu/cpu7/topology/thread_siblings_list")
-    try:
-        pair = cpulist(siblings) if siblings else None
-    except ValueError:
-        pair = None
-    out.append((pair == {7, 15}, f"cpu7 thread siblings {siblings or 'missing'} (want 7,15)"))
+    for cpu in (15, 31):
+        path = host.sys / f"devices/system/cpu/cpu{cpu}/topology/thread_siblings_list"
+        siblings = read(path)
+        try:
+            pair = cpulist(siblings)
+        except ValueError:
+            pair = None
+        out.append((pair == {15, 31}, f"cpu{cpu} thread siblings {siblings or 'missing'} "
+                                            "(want 15,31)"))
     options = mount_options(host, "/sys/fs/cgroup")
     out.append((options is not None and "memory_recursiveprot" in options,
                 "/sys/fs/cgroup mount option memory_recursiveprot: " +
@@ -468,12 +471,12 @@ def docker_list(host):
 def runtime_split(host):
     """The temporary Docker migration split, as the kernel shows it: 'legacy' when one container
     still runs in system.slice at 2G max, 1536M high, weights 50 and the workload CPUs while
-    rddwork.slice runs at 8G max, 6656M high; 'restore' when rddwork.slice is still reduced but
+    rddwork.slice runs at 88G max, 84480M high; 'restore' when rddwork.slice is still reduced but
     no container is left in system.slice; otherwise None. Returns it with the rddwork.slice item
     to check against (the persistent files are not changed)."""
     work = next(i for i in host.items if i.unit == "rddwork.slice")
-    reduced = dataclasses.replace(work, settings={**work.settings, "MemoryHigh": "6656M",
-                                                  "MemoryMax": "8G"})
+    reduced = dataclasses.replace(work, settings={**work.settings, "MemoryHigh": "84480M",
+                                                  "MemoryMax": "88G"})
     if not (host.cgroup / work.cgroup).is_dir() or not all(ok for ok, _ in audit(host, reduced)):
         return None, work
     old = [s for s in docker_list(host) if s.startswith("system.slice/")]
@@ -493,7 +496,7 @@ def docker_scopes(host, legacy=False):
             out.append((True, s))
         elif legacy and s.startswith("system.slice/"):
             out.append((True, "warning: temporary split verified. An existing container uses "
-                              "2G of the 10G Docker pool. The remaining 8G is in rddwork.slice."))
+                              "2G of the 90G Docker pool. The remaining 88G is in rddwork.slice."))
         else:
             out.append((False, s + " (want it under rddwork.slice)"))
     return out or [(True, "no Docker container scopes")]
@@ -629,7 +632,7 @@ def check(host, opts):
     cgroups = [r for i in expected if i.cgroup for r in audit(host, i)]
     if split == "restore":
         plan_work = next(i for i in host.items if i.unit == "rddwork.slice").settings
-        cgroups.append((True, "rddwork.slice: info, still reduced to 8G max, 6656M high but the "
+        cgroups.append((True, "rddwork.slice: info, still reduced to 88G max, 84480M high but the "
                               "legacy container has exited; restore it: sudo systemctl "
                               "set-property --runtime rddwork.slice "
                               f"MemoryHigh={plan_work['MemoryHigh']} "

@@ -21,7 +21,7 @@ dr = importlib.util.module_from_spec(_spec)
 _loader.exec_module(dr)
 
 UNIT = {"M": 1 << 20, "G": 1 << 30}
-SIBLINGS = "sys/devices/system/cpu/cpu7/topology/thread_siblings_list"
+SIBLINGS = "sys/devices/system/cpu/cpu{}/topology/thread_siblings_list"
 MOUNTINFO = ("22 1 0:21 / /sys rw,nosuid shared:7 - sysfs sysfs rw\n"
              "35 22 0:30 / /sys/fs/cgroup rw,nosuid,nodev shared:9 - cgroup2 cgroup2 {opts}\n"
              "40 1 0:40 / /tmp rw,nosuid,nodev shared:20 - tmpfs tmpfs rw,size={tmp},inode64\n")
@@ -92,9 +92,10 @@ class Case(unittest.TestCase):
         self.host = dr.Host(uid=os.getuid(), system_dir=self.tmp / "etc", user_dir=self.tmp / "user",
                             cgroup=self.tmp / "cg", proc=self.tmp / "proc", run=self.run_,
                             sys=self.tmp / "sys", query=self.query_)
-        self.put("proc/meminfo", "MemTotal:       66000000 kB\n")
+        self.put("proc/meminfo", "MemTotal:       132000000 kB\n")
         self.put("proc/pressure/memory", "some avg10=0.00 avg60=0.00 avg300=0.00 total=0\n")
-        self.put(SIBLINGS, "7,15\n")
+        self.put(SIBLINGS.format(31), "15,31\n")
+        self.put(SIBLINGS.format(15), "15,31\n")
         self.mounts()
         self.healthy()
 
@@ -129,13 +130,13 @@ class Case(unittest.TestCase):
             self.cg(item.cgroup, "cpu.weight", str(s["CPUWeight"]))
             self.cg(item.cgroup, "io.weight", f"default {s['IOWeight']}\n8:0 100")
         if "AllowedCPUs" in s:
-            self.cg(item.cgroup, "cpuset.cpus.effective", "0-6,8-14")
+            self.cg(item.cgroup, "cpuset.cpus.effective", "0-14,16-30")
             self.cg(item.cgroup, "memory.current", str(1 << 30))
 
     def healthy(self):
         """A kernel tree as the settings make it, with rddwork.slice and rddtests.slice idle."""
         self.put("cg/cgroup.controllers", "cpuset cpu io memory hugetlb pids rdma misc")
-        self.put("cg/cpuset.cpus.effective", "0-15")
+        self.put("cg/cpuset.cpus.effective", "0-31")
         for item in self.host.items:
             if item.cgroup and item.unit not in ("rddwork.slice", "rddtests.slice"):
                 self.kernel(item)
@@ -176,19 +177,21 @@ class PlanTest(Case):
         uid = os.getuid()
         # The ceilings overlap: together they exceed the memory the workloads share.
         self.assertEqual(sum(dr.size(i.settings["MemoryMax"]) for i in by.values() if i.limited),
-                         82 << 30)
+                         190 << 30)
         self.assertEqual(by[f"user@{uid}.service"].settings["Delegate"], "cpu cpuset io memory pids")
         self.assertEqual(by[f"user@{uid}.service"].settings["ManagedOOMMemoryPressure"], "auto")
         self.assertEqual(by["haproxy.service"].settings,
-                         {"MemoryMin": "512M", "CPUWeight": 1000, "IOWeight": 1000,
+                         {"MemoryMin": "1G", "CPUWeight": 1000, "IOWeight": 1000,
                           "OOMScoreAdjust": -900})
         self.assertEqual(by["rddfront.slice"].settings["MemoryMin"], "5G")
         self.assertEqual(by["user.slice"].settings["MemoryMin"], "5G")
+        self.assertEqual(by["system.slice"].settings["MemoryMin"], "3G")
+        self.assertEqual(by["ssh.service"].settings["MemoryMin"], "256M")
         for unit in ("rddwork.slice", "background.slice", "rddtests.slice"):
             self.assertEqual(by[unit].settings["ManagedOOMMemoryPressure"], "kill", unit)
         self.assertNotIn("ManagedOOMMemoryPressure", by["app.slice"].settings)
-        for unit, high, top in (("rddwork.slice", "30G", "32G"), ("background.slice", "32G", "36G"),
-                                ("app.slice", "6G", "8G"), ("rddtests.slice", "5G", "6G")):
+        for unit, high, top in (("rddwork.slice", "84G", "90G"), ("background.slice", "64G", "72G"),
+                                ("app.slice", "12G", "16G"), ("rddtests.slice", "10G", "12G")):
             self.assertEqual((by[unit].settings["MemoryHigh"], by[unit].settings["MemoryMax"]),
                              (high, top), unit)
         self.assertEqual(self.host.path(by["app.slice"]), self.tmp / "user/app.slice.d" / dr.DROPIN)
@@ -196,7 +199,7 @@ class PlanTest(Case):
         self.assertEqual(self.host.path(by["tmp.mount"]), self.tmp / "etc/tmp.mount.d" / dr.DROPIN)
         text = dr.render(by["background.slice"])
         self.assertTrue(text.startswith(dr.MARK + "\n[Slice]\n"))
-        self.assertIn("MemoryHigh=32G\nMemoryMax=36G\nAllowedCPUs=0-6,8-14\n", text)
+        self.assertIn("MemoryHigh=64G\nMemoryMax=72G\nAllowedCPUs=0-14,16-30\n", text)
         self.assertIn("[Service]\nSlice=rddfront.slice\nOOMScoreAdjust=100\n",
                       dr.render(by["file-gateway.service"]))
         self.assertEqual(dr.render(by["tmp.mount"]),
@@ -206,15 +209,15 @@ class PlanTest(Case):
     def test_plan_changes_nothing(self):
         code, out = self.main("plan")
         self.assertEqual(code, 0, out)
-        self.assertIn("MemoryHigh=30G MemoryMax=32G", out)
-        self.assertIn("memory 62.9 GiB, needs 43.5 GiB (the largest workload maximum plus "
-                      "top-level protection); the workloads share 55.4 GiB, their maximums "
-                      "total 82.0 GiB", out)
+        self.assertIn("MemoryHigh=84G MemoryMax=90G", out)
+        self.assertIn("memory 125.9 GiB, needs 98.0 GiB (the largest workload maximum plus "
+                      "top-level protection); the workloads share 117.9 GiB, their maximums "
+                      "total 190.0 GiB", out)
         self.assertEqual(self.run_.calls, [])
         self.assertFalse((self.tmp / "etc").exists() or (self.tmp / "user").exists())
 
     def test_cpulist(self):
-        self.assertEqual(dr.cpulist("0-6,8-14"), set(range(7)) | set(range(8, 15)))
+        self.assertEqual(dr.cpulist(dr.CPUS), set(range(32)) - {15, 31})
         self.assertEqual(dr.cpulist("3"), {3})
 
     def test_default_sys_is_cgroup_grandparent(self):
@@ -255,23 +258,28 @@ class HostChecksTest(Case):
         self.assertTrue(all(ok for ok, _ in results), results)
 
     def test_siblings_missing_or_wrong(self):
-        for text in (None, "7\n", "7-8\n", "6,14\n", "garbage\n"):
+        for text in (None, "15\n", "14-15\n", "7,15\n", "garbage\n"):
             with self.subTest(text=text):
-                path = self.tmp / SIBLINGS
+                path = self.tmp / SIBLINGS.format(15)
                 if text is None:
                     path.unlink(missing_ok=True)
                 else:
-                    self.put(SIBLINGS, text)
+                    self.put(SIBLINGS.format(15), text)
                 for cmd in ("plan", "install", "check"):
                     self.run_.calls.clear()
                     out = self.failed(cmd)
-                    self.assertIn("FAIL  cpu7 thread siblings", out)
+                    self.assertIn("FAIL  cpu15 thread siblings", out)
                     if cmd == "install":
                         self.assertEqual(self.run_.calls, [])
                         self.assertIn("Nothing changed.", out)
 
+    def test_both_threads_must_report_same_pair(self):
+        self.put(SIBLINGS.format(31), "13,31\n")
+        self.assertIn("FAIL  cpu31 thread siblings", self.failed("install"))
+        self.assertEqual(self.run_.calls, [])
+
     def test_siblings_reversed_order_passes(self):
-        self.put(SIBLINGS, "15,7\n")
+        self.put(SIBLINGS.format(15), "31,15\n")
         results = dr.host_checks(self.host)
         self.assertTrue(all(ok for ok, _ in results), results)
 
@@ -295,8 +303,8 @@ class HostChecksTest(Case):
                       "it): missing", out)
 
     def test_budget_is_the_largest_ceiling_plus_protection(self):
-        # 36G (background.slice) plus 7.5G protected: 43.5 GiB.
-        for kib, ok in ((45_613_056, True), (45_613_055, False)):
+        # 90G (rddwork.slice) plus 8G protected: 98 GiB.
+        for kib, ok in ((102_760_448, True), (102_760_447, False)):
             with self.subTest(kib=kib):
                 self.put("proc/meminfo", f"MemTotal:       {kib} kB\n")
                 ok_, message = next(r for r in dr.host_checks(self.host) if "needs" in r[1])
@@ -360,10 +368,10 @@ class InstallTest(Case):
         self.assertFalse((self.tmp / "user").exists())
 
     def test_refuses_when_memory_current_is_high(self):
-        self.cg(f"{self.host.mgr}/app.slice", "memory.current", str(13 << 29))  # 6.5G
+        self.cg(f"{self.host.mgr}/app.slice", "memory.current", str(13 << 30))  # 13G
         code, out = self.main("install")
         self.assertEqual(code, 1)
-        self.assertIn("FAIL  app.slice memory.current 6.5 GiB", out)
+        self.assertIn("FAIL  app.slice memory.current 13.0 GiB", out)
         self.assertEqual(self.run_.calls, [])
 
     def test_refuses_small_machine(self):
@@ -378,13 +386,13 @@ class InstallTest(Case):
         self.assertEqual(self.run_.calls, [])
 
     def test_preflight_wrong_cpus(self):
-        for cpus in ("0-14", "0-31", "1-16"):
+        for cpus in ("0-15", "0-30", "0-63", "1-32"):
             with self.subTest(cpus):
                 self.put("cg/cpuset.cpus.effective", cpus)
                 code, out = self.main("plan")
                 self.assertEqual(code, 1, out)
                 self.assertIn("FAIL  CPUs online", out)
-                self.assertIn("(want exactly 0-15)", out)
+                self.assertIn("(want exactly 0-31)", out)
         self.assertEqual(self.run_.calls, [])
 
     def test_names_services_to_move(self):
@@ -460,11 +468,11 @@ class CheckTest(Case):
 
     def test_kernel_drift(self):
         self.cg(f"{self.host.mgr}/app.slice", "memory.max", "max")
-        self.cg(f"{self.host.mgr}/background.slice", "cpuset.cpus.effective", "0-15")
+        self.cg(f"{self.host.mgr}/background.slice", "cpuset.cpus.effective", "0-31")
         code, out = self.main("check")
         self.assertEqual(code, 1)
         self.assertIn("app.slice: memory.max is max", out)
-        self.assertIn("background.slice: cpuset.cpus.effective is 0-15", out)
+        self.assertIn("background.slice: cpuset.cpus.effective is 0-31", out)
 
     def test_ancestor_memory_min(self):
         self.cg(f"user.slice/user-{os.getuid()}.slice", "memory.min", "0")
@@ -515,11 +523,11 @@ class CheckTest(Case):
         self.assertIn(f"FAIL  rddfront.slice: ancestor {user} memory.max is {4 << 30}, want max",
                       out)
         self.cg(user, "memory.max", "max")
-        self.cg("user.slice", "cpuset.cpus.effective", "0-6,8-14")
+        self.cg("user.slice", "cpuset.cpus.effective", "0-14,16-30")
         code, out = self.main("check")
         self.assertEqual(code, 1, out)
         self.assertIn("FAIL  rddfront.slice: ancestor user.slice cpuset.cpus.effective is "
-                      "0-6,8-14, want all online CPUs 0-15", out)
+                      "0-14,16-30, want all online CPUs 0-31", out)
 
     def test_aoe_session_scopes(self):
         # A scope under rddtests.slice makes the slice active, so its cgroup must match too.
@@ -548,7 +556,7 @@ class CheckTest(Case):
             self.assertNotIn(private, sessions)
 
     def test_docker_scopes(self):
-        self.work("30G", "32G")
+        self.work("84G", "90G")
         self.cg("rddwork.slice/docker-aaa.scope", "cgroup.procs", "1")
         self.assertEqual(self.main("check")[0], 0)
         self.cg("system.slice/docker-bbb.scope", "cgroup.procs", "1")
@@ -560,13 +568,13 @@ class CheckTest(Case):
         self.assertNotIn("Docker:", out)
 
     def test_docker_migration_split(self):
-        self.work("6656M", "8G")
+        self.work("84480M", "88G")
         self.legacy("docker-old")
         self.cg("rddwork.slice/docker-new.scope", "cgroup.procs", "1")
         code, out = self.main("check")
         self.assertEqual(code, 0, out)
         self.assertIn("ok    warning: temporary split verified. An existing container uses "
-                      "2G of the 10G Docker pool. The remaining 8G is in rddwork.slice.", out)
+                      "2G of the 90G Docker pool. The remaining 88G is in rddwork.slice.", out)
         self.assertIn("ok    rddwork.slice/docker-new.scope", out)
         self.assertNotIn("docker-old", out)
         self.assertNotIn("system.slice/docker", out)
@@ -576,8 +584,8 @@ class CheckTest(Case):
             with self.subTest(case):
                 shutil.rmtree(self.tmp / "cg/system.slice/docker-old.scope", ignore_errors=True)
                 shutil.rmtree(self.tmp / "cg/system.slice/docker-two.scope", ignore_errors=True)
-                self.work(*{"work-high": ("7G", "8G"), "work-max": ("6656M", "9G")}
-                          .get(case, ("6656M", "8G")))
+                self.work(*{"work-high": ("83G", "88G"), "work-max": ("84480M", "89G")}
+                          .get(case, ("84480M", "88G")))
                 self.legacy("docker-old", *{"legacy-high": ("2G", "2G"),
                                             "legacy-max": ("1536M", "3G")}
                             .get(case, ("1536M", "2G")))
@@ -586,15 +594,15 @@ class CheckTest(Case):
                 self.assertEqual(self.main("check")[0], 1, case)
 
     def test_default_rddwork_with_external_docker_scope_fails(self):
-        self.work("30G", "32G")
+        self.work("84G", "90G")
         self.legacy("docker-old")
         self.assertEqual(self.main("check")[0], 1)
 
     def test_restore_hint_uses_the_plan(self):
-        self.work("6656M", "8G")
+        self.work("84480M", "88G")
         code, out = self.main("check")
         self.assertIn("restore it: sudo systemctl set-property --runtime rddwork.slice "
-                      "MemoryHigh=30G MemoryMax=32G", out)
+                      "MemoryHigh=84G MemoryMax=90G", out)
 
     def test_memory_section(self):
         code, out = self.main("check")

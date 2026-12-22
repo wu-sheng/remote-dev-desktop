@@ -824,8 +824,8 @@ scripts/bounded python3 -m unittest discover -s scripts -p 'test_*.py'   # the r
 
 On a shared host, `make install-test-slice` installs `rddtests.slice` (once; it restarts
 nothing). From then on `scripts/bounded COMMAND [ARG...]` runs a command in its own 2 GiB scope
-without swap in that slice. All jobs for the same Unix user share a 6 GiB cap, across agents
-and worktrees. The desktop and AoE services run separately in `app.slice`. The command keeps its arguments, environment, working directory, stdin and exit
+without swap in that slice. All jobs for the same Unix user share a 12 GiB cap, across agents
+and worktrees. The desktop and AoE services run separately in `rddfront.slice` with resource protection enabled. The command keeps its arguments, environment, working directory, stdin and exit
 status. `make lint`, `make test` and `make build` run Go through it; run other checks (Node,
 Python, browsers) through it too. Where neither the slice nor desktop-server's unit is
 installed, such as in CI, it just runs the command. Where either is, it runs the command
@@ -881,22 +881,21 @@ in progress. `make install` never restarts it. It needs no HAProxy change.
 
 ### Resource protection
 
-On a 16-CPU VM with 62 GiB of memory, opt-in resource protection protects the desktop, AoE,
-HAProxy and ssh and lets agents, tests and containers share the rest. It reduces contention but
-does not guarantee uptime. The front gets 5.5 GiB of protected memory (5 GiB for the desktop and
-AoE services, 512 MiB for HAProxy), and 2 GiB stays for the rest of the OS, ssh included. CPUs 7
-and 15 are kept free of workloads. The workloads share CPUs 0-6 and 8-14 and the remaining
-memory under overlapping ceilings (Docker and kind 32 GiB, AoE sessions 36 GiB, tmux and demo
-backends 8 GiB, bounded tests 6 GiB); systemd-oomd kills a workload cgroup, never the front,
-when they run the machine short, and /tmp is capped at 8 GiB. The preflight checks the online
-CPUs, memory, cgroup controllers, systemd-oomd and each capped slice's current memory. All three resource checks verify
-that CPUs 7 and 15 are SMT siblings and that cgroup2 has `memory_recursiveprot`. Run the targets
+On the 32-vCPU VM with 125.8 GiB of RAM, the desktop and AoE have 5 GiB of memory
+protection. The OS has 3 GiB, including HAProxy and ssh. Workloads share 30 vCPUs
+(0-14 and 16-30), leaving one full core free for desktop services and the OS.
+Docker and kind share a 90 GiB ceiling. AoE sessions have a 72 GiB ceiling, tmux and demo
+backends 16 GiB, and bounded tests 12 GiB. These ceilings overlap. Under sustained memory
+pressure, systemd-oomd can stop a workload to free memory. The /tmp limit is 8 GiB.
+The preflight checks CPU and memory capacity, cgroup controllers, systemd-oomd and each
+capped slice's current memory. Plan, install and check verify the SMT pair (`15,31`)
+and the cgroup2 mount option `memory_recursiveprot`. Run the targets
 as the workstation user. The scripts call `sudo -n` themselves and restart nothing. Ordinary
 deployment (`make install`) does not rewrite the protection.
 
 ```sh
 make plan-resources             # preflight checks and the files it would write
-make install-resources          # systemd slices and drop-ins, then restart the front services by hand
+make install-resources          # systemd slices and drop-ins, restart only services listed for a move
 make check-resources            # compares the files and the kernel's cgroups with the plan
 make plan-docker-resources      # Docker's cgroup-parent=rddwork.slice in /etc/docker/daemon.json
 make install-docker-resources   # writes the key, which takes effect after a Docker restart

@@ -98,7 +98,7 @@ flowchart TB
   share its files and rights. Run only trusted agents under it.
 - **Resources.** With the opt-in [resource protection](resource-protection.md), workloads run in
   `rddwork.slice` (Docker, kind), `background.slice` (AoE sessions), `app.slice` (tmux, demo
-  backends) and `rddtests.slice`, on CPUs 0-6 and 8-14, sharing the memory the front and the OS
+  backends) and `rddtests.slice`, on CPUs 0-14 and 16-30, sharing the memory the front and the OS
   do not reserve under overlapping ceilings, with systemd-oomd killing a workload cgroup when
   they run the machine short. AoE, desktop-server and
   the gateways run in `rddfront.slice` with protected memory and higher CPU and I/O weights,
@@ -339,7 +339,7 @@ with it every enabled user service. Nobody needs to log in.
 | `file-gateway cleanup` (optional) | the operator's schedule, e.g. cron | once a day | Not installed by the repository. It exits non-zero while the gateway is down. |
 | demo apps | none | the agent | Use a user service for persistent apps. Reconnect a restarted app to its existing link. |
 | AoE Channels worker (optional) | AoE | `aoe serve`, while the plugin is enabled | Restarts with AoE. Running Codex and Kiro sessions then need a restart to get their tools back. |
-| `rddtests.slice` | user | `make install-test-slice` | Caps test jobs from `scripts/bounded` at 2 GiB each and 6 GiB in all. It runs no service. |
+| `rddtests.slice` | user | `make install-test-slice` | Caps test jobs from `scripts/bounded` at 2 GiB each and 12 GiB in all. It runs no service. |
 
 ### Token sync
 

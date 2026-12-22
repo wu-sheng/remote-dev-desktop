@@ -9,36 +9,36 @@ workload slice. Both are opt-in and restart nothing.
 
 - Ubuntu with systemd 259 and the unified cgroup v2 hierarchy mounted with `memory_recursiveprot`
 - the `cpu`, `cpuset`, `io`, `memory` and `pids` controllers at the root
-- exactly CPUs 0-15 online, with at least 43.5 GiB of memory (the largest workload ceiling plus
-  the protected memory); the policy is sized for the 62 GiB VM
+- exactly CPUs 0-31 online, with at least 98 GiB of memory (the largest workload ceiling plus
+  the protected memory) on the 125.8 GiB VM
 - `systemd-oomd` installed and active (`sudo apt install systemd-oomd`), and the kernel's memory
   pressure information in `/proc/pressure/memory`
 - one workstation user, who runs the script (never root) and has `sudo -n`
 
-The preflight checks the online CPU list, the memory total, the root controllers, that CPU 7's
-SMT siblings are `7,15`, that `/sys/fs/cgroup` is mounted with `memory_recursiveprot` (read
+The preflight checks the online CPU list, the memory total, the root controllers, that the reserved SMT
+pair is `15,31`, that `/sys/fs/cgroup` is mounted with `memory_recursiveprot` (read
 from `/proc/self/mountinfo`), that `systemd-oomd.service` is active and `/proc/pressure/memory`
 exists, and each capped slice's `memory.current` against its MemoryHigh.
 Both installation and verification run the same topology and mount checks.
 
-Workloads get CPUs 0-6 and 8-14. CPUs 7 and 15 stay free of workloads. If they are not SMT
-siblings, each shares a core with a workload CPU. Without `memory_recursiveprot`, the
+Workloads get CPUs 0-14 and 16-30. CPUs 15 and 31 form one complete core
+that stays free of capped workloads. Without `memory_recursiveprot`, the
 MemoryMin values of the parent slices do not pass protection down to the services in them.
 
 ## Architecture
 
 ```
-system.slice           MemoryMin=2560M
-├─ haproxy.service     MemoryMin=512M  CPUWeight=1000 IOWeight=1000 OOMScoreAdjust=-900
-└─ ssh.service         MemoryMin=128M  CPUWeight=500  IOWeight=500
-rddwork.slice          30G high, 32G max, CPUs 0-6,8-14, weights 50, oomd   (Docker, kind, system jobs)
+system.slice           MemoryMin=3G
+├─ haproxy.service     MemoryMin=1G  CPUWeight=1000 IOWeight=1000 OOMScoreAdjust=-900
+└─ ssh.service         MemoryMin=256M  CPUWeight=500  IOWeight=500
+rddwork.slice          84G high, 90G max, CPUs 0-14,16-30, weights 50, oomd   (Docker, kind, system jobs)
 user.slice > user-UID.slice > user@UID.service   MemoryMin=5G, weights 500, Delegate=cpu cpuset io memory pids,
    │                                             ManagedOOMMemoryPressure=auto
    ├─ rddfront.slice   MemoryMin=5G CPUWeight=1000 IOWeight=1000
    │    aoe-dashboard, desktop-server, demo-gateway, file-gateway (Slice=rddfront.slice, OOMScoreAdjust=100)
-   ├─ background.slice 32G high, 36G max, CPUs 0-6,8-14, weights 50, oomd  (AoE sessions)
-   ├─ app.slice        6G high, 8G max, CPUs 0-6,8-14, weights 50          (AoE's tmux servers, demo backends)
-   └─ rddtests.slice   5G high, 6G max, CPUs 0-6,8-14, weights 50, oomd    (scripts/bounded)
+   ├─ background.slice 64G high, 72G max, CPUs 0-14,16-30, weights 50, oomd  (AoE sessions)
+   ├─ app.slice        12G high, 16G max, CPUs 0-14,16-30, weights 50          (AoE's tmux servers, demo backends)
+   └─ rddtests.slice   10G high, 12G max, CPUs 0-14,16-30, weights 50, oomd    (scripts/bounded)
 tmp.mount              Options=...,size=8G,...   (/tmp, a tmpfs)
 ```
 
@@ -61,7 +61,7 @@ run outside the front:
   (the apps agents publish)
 - rddtests.slice: `scripts/bounded` test runs
 
-**The reserved CPUs.** Nothing pins processes to CPUs 7 and 15. They are free of the capped
+**The reserved CPUs.** Nothing pins processes to CPUs 15 and 31. They are free of the capped
 workloads, and every process outside the workload slices can still use them. That includes
 the front services, the cloud guest agent (`guest_agent`), the rest of the OS and an ssh login
 used for recovery.
@@ -71,12 +71,13 @@ used for recovery.
 | Group | Memory | CPU |
 | --- | --- | --- |
 | Desktop services (rddfront.slice) | 5 GiB minimum | all, weight 1000 |
-| HAProxy (512 MiB) and the rest of the OS, ssh included (128 MiB of its own) | 2.5 GiB minimum | all |
-| Workloads, shared | the rest: 55.3 GiB on the 62.8 GiB VM | 0-6,8-14, weight 50 |
-| Ceilings within it: rddwork 32G, background 36G, app 8G, rddtests 6G | 82 GiB together | |
+| OS including HAProxy (1 GiB) and ssh (256 MiB) | 3 GiB minimum | all |
+| Workloads, shared | 117.8 GiB on the 125.8 GiB VM after protection | 0-14,16-30, weight 50 |
+| Workload ceilings (Docker 90G, background 72G, app 16G, tests 12G) | 190 GiB combined | |
 
-system.slice's 2560M minimum is HAProxy's 512 MiB plus the 2 GiB for the OS. The preflight
-requires the largest ceiling plus the protected memory (36 + 5 + 2.5 = 43.5 GiB) to fit.
+The preflight requires enough RAM for the largest ceiling plus protected memory
+(90 + 5 + 3 = 98 GiB). Docker shares its ceiling with kind and any other jobs in
+`rddwork.slice`. The kernel starts reclaiming memory in that slice at 84 GiB.
 
 **What MemoryMin does.** MemoryMin keeps memory a group already uses from being reclaimed while
 it stays under its minimum. It allocates nothing in advance, so an idle front uses only what it
@@ -102,7 +103,7 @@ most: one container, one AoE session or one test run. It never acts on the front
 - Ubuntu's `systemd-oomd` package sets `ManagedOOMMemoryPressure=kill` on `user@.service`, which
   would make every user unit a candidate, aoe-dashboard and desktop-server included. The
   user@UID.service drop-in sets it back to `auto`, and check verifies what the managers loaded.
-- app.slice is not watched: its tmux servers hold every session's terminal. Its own 8G ceiling
+- app.slice is not watched: its tmux servers hold every session's terminal. Its own 16G ceiling
   bounds it.
 
 If memory runs out before oomd acts, the kernel's OOM killer picks by size and OOM score.
@@ -136,8 +137,9 @@ deployment (`make install` and the gateways' install targets) does not rewrite t
 
 1. Install and start systemd-oomd: `sudo apt install systemd-oomd`. Its package watches every
    user unit until step 3 installs the user@UID.service drop-in, so run step 3 right after.
-2. Run `make plan-resources`. It prints the preflight (see [Host](#host)), each file with its
-   state (new, current, changed, foreign) and the commands install runs.
+2. Run `make install-test-slice` to update the shared test limit, then `make plan-resources`.
+   The plan shows the [preflight checks](#host), the state of each file (new, current, changed,
+   foreign) and the commands that installation runs.
 3. Run `make install-resources`. It repeats the preflight, writes system files with
    `sudo -n install`, runs `sudo systemctl daemon-reload`, and starts rddwork.slice. On the
    first install it runs `systemctl --user daemon-reexec`, so the user manager's slices pick
@@ -147,7 +149,8 @@ deployment (`make install` and the gateways' install targets) does not rewrite t
 4. If `systemctl set-property --runtime` changed rddwork.slice, its runtime drop-ins win over the
    unit file until reboot; drop them with `sudo systemctl revert rddwork.slice`, which keeps
    `/etc/systemd/system/rddwork.slice`.
-5. Move the four front services by restarting them one at a time, in the order install prints.
+5. Restart only front services that install lists for a move to `rddfront.slice`, one at a time.
+   Updating limits on existing slices requires no service or container restart.
    - `file-gateway.service` cuts off transfers in progress. Check the File Transfers panel shows none active.
    - `demo-gateway.service` ends visitor connections. Check Published Sites before and after the restart. Migrate sites first if upgrading an in-memory gateway.
    - `desktop-server.service` returns quickly, and HAProxy serves the plain dashboard meanwhile.
@@ -162,7 +165,7 @@ The audit exits with status 1 when it detects drift. It compares the files with 
 its ancestors and HAProxy have no memory cap and all CPUs, and that each front service runs in
 rddfront.slice. AoE session scopes must sit in background.slice (`--session-slice` changes it)
 or rddtests.slice. Docker scopes must sit under rddwork.slice (`--no-docker` skips that). The audit
-omits AoE session identifiers. It also verifies CPU 7's SMT siblings
+omits AoE session identifiers. It also verifies the reserved SMT pair
 and the `memory_recursiveprot` mount option. Under Memory it compares the
 `ManagedOOMMemoryPressure` each manager loaded (`systemctl show`) with the plan and /tmp's tmpfs
 size with 8G. It reads the `oom_score_adj` of the HAProxy and front processes.
@@ -214,8 +217,8 @@ sudo mount -t cgroup2 -o remount,rw,nosuid,nodev,noexec,relatime,nsdelegate,memo
 ```
 
 With `live-restore` enabled, a running container may remain in its original system.slice scope. An
-operator may split the 10G pool by hand while it runs, giving that container 2G max, 1536M high,
-weights 50 and CPUs 0-6,8-14 at runtime, and rddwork.slice 8G max and 6656M high. The audit
+operator may split the 90G pool by hand while it runs, giving that container 2G max, 1536M high,
+weights 50 and CPUs 0-14,16-30 at runtime, and rddwork.slice 88G max and 84480M high. The audit
 recognises this split and warns. Once that container exits, check prints the restore command,
 `sudo systemctl set-property --runtime rddwork.slice` with the plan's MemoryHigh and MemoryMax.
 

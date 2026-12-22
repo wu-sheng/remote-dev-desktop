@@ -5,7 +5,7 @@ description: Install, deploy, and test the Remote Dev Desktop repository. Use fo
 
 # Remote Dev Desktop
 
-Run commands from the checkout being worked on. On the shared VM, agents and worktrees use the same Unix account. Each verification job gets up to **2 GiB**. All jobs started through the runner share **6 GiB** in the account’s `rddtests.slice`. A nested runner reuses the current job. The production services run separately.
+Run commands from the checkout being worked on. On the shared VM, agents and worktrees use the same Unix account. Each verification job gets up to **2 GiB**. All jobs started through the runner share **12 GiB** in the account’s `rddtests.slice`. A nested runner reuses the current job. The production services run separately.
 
 ## Set up and deploy
 
@@ -23,16 +23,16 @@ Run commands from the checkout being worked on. On the shared VM, agents and wor
 
 ## Resource protection
 
-Resource protection is opt-in and is sized for a VM with exactly CPUs 0-15 and 62 GiB of memory; it needs systemd-oomd. It reduces contention but does not guarantee uptime. The front gets 5.5 GiB of protected memory, 5 GiB in `rddfront.slice` and its user path for AoE, desktop-server and the gateways, and 512 MiB for HAProxy. The remaining 2 GiB is for the rest of the OS, ssh included. The workloads share CPUs 0-6 and 8-14 and the rest of the memory under ceilings that overlap: Docker containers (kind included) and opted-in system services up to 32 GiB in `rddwork.slice`, AoE sessions up to 36 GiB in `background.slice`, AoE's tmux servers and demo backends up to 8 GiB in `app.slice`, tests up to 6 GiB in `rddtests.slice`. A process over its slice's maximum can be killed, and when the workloads together run the machine short, systemd-oomd kills one container, session or test run, never a front service or a tmux server. /tmp is a tmpfs capped at 8 GiB. MemoryMin keeps used memory from being reclaimed and allocates nothing in advance. CPUs 7 and 15 are kept free of workloads and stay usable by the front, the guest agent, the OS and ssh recovery. [docs/resource-protection.md](../../../docs/resource-protection.md) has the full policy.
+Resource protection is opt-in for the 32-vCPU VM with 125.8 GiB of RAM and systemd-oomd. The desktop services in `rddfront.slice` and their user path have 5 GiB of protected memory. The OS has 3 GiB, including 1 GiB for HAProxy and 256 MiB for ssh. MemoryMin protects memory in use without allocating it in advance. Workloads use CPUs 0-14 and 16-30, leaving one full core for the desktop, guest agent, OS and ssh recovery. Docker, kind and opted-in system jobs share 90 GiB in `rddwork.slice` with MemoryHigh at 84 GiB. AoE sessions have a 72 GiB ceiling in `background.slice`, tmux and demo backends 16 GiB in `app.slice`, and tests 12 GiB in `rddtests.slice`. These ceilings overlap. Under sustained memory pressure, systemd-oomd can kill a container, session or test run. The /tmp tmpfs is capped at 8 GiB. [docs/resource-protection.md](../../../docs/resource-protection.md) has the full policy.
 
 Never put user workloads in `rddfront.slice`. It holds only the front services and what they start themselves, such as the AoE Channels worker. Agent sessions, test jobs and demo backends go in the workload slices.
 
 Run the targets as the workstation user, never as root. The scripts call `sudo -n` themselves.
 
-1. The preflight, install and check verify that CPU 7's SMT siblings are `7,15` and that `/sys/fs/cgroup` has `memory_recursiveprot` (from `/proc/self/mountinfo`).
+1. The preflight, install and check verify that the reserved SMT pair is `15,31` and that `/sys/fs/cgroup` has `memory_recursiveprot` (from `/proc/self/mountinfo`).
 2. `make plan-resources` runs the preflight, checks each capped slice's `memory.current` against its MemoryHigh, and lists the files. It exits 1 if a check fails or a file is not managed by the script.
 3. `make install-resources` writes the slices and drop-ins, reloads both managers and starts `rddwork.slice`. It restarts nothing. Restart the front services one at a time in the order it prints. Before restarting `demo-gateway.service`, check Published Sites and follow the gateway deployment steps above. Before restarting `file-gateway.service`, check that no transfer is in progress. Follow the existing rules for published demos and user authorization, and avoid service interruptions.
-4. On a host with Docker, `make plan-docker-resources` and then `make install-docker-resources` set `cgroup-parent` to `rddwork.slice` in `/etc/docker/daemon.json`. Restarting dockerd applies it. Restart it when no containers are active. Then probe with `docker run --rm --pull=never --read-only --network=none --memory 64m --cgroupns=private busybox:1.36 grep Cpus_allowed_list /proc/self/status`, which needs the image locally and should print `0-6,8-14`, then run `make check-resources`. Keep the probe in a private cgroup namespace. On this VM, sharing the host namespace stripped `memory_recursiveprot`, `nsdelegate` and `memory_hugetlb_accounting` from the host's cgroup2 mount (recovery is in `docs/resource-protection.md#docker`).
+4. On a host with Docker, `make plan-docker-resources` and then `make install-docker-resources` set `cgroup-parent` to `rddwork.slice` in `/etc/docker/daemon.json`. Restarting dockerd applies it. Restart it when no containers are active. Then probe with `docker run --rm --pull=never --read-only --network=none --memory 64m --cgroupns=private busybox:1.36 grep Cpus_allowed_list /proc/self/status`, which needs the image locally and should print `0-14,16-30`, then run `make check-resources`. Keep the probe in a private cgroup namespace. On this VM, sharing the host namespace stripped `memory_recursiveprot`, `nsdelegate` and `memory_hugetlb_accounting` from the host's cgroup2 mount (recovery is in `docs/resource-protection.md#docker`).
 5. `make check-resources`, `make check-docker-resources` and `scripts/check-boot.sh` verify the result.
 6. To roll back, run `make remove-docker-resources` and restart dockerd first, move application services out of `rddwork.slice`, then run `make remove-resources` and restart the front services.
 
@@ -58,7 +58,7 @@ docker run --rm IMAGE                                                           
 | Resource protection scripts, also in `make test` | `scripts/bounded python3 -m unittest discover -s scripts -p 'test_*.py'` |
 | Browser or custom verification | `scripts/bounded COMMAND [ARG...]` |
 
-The Makefile wraps its build, lint and test commands. For other checks, invoke the runner directly. From an older worktree without the runner, use its absolute path from an updated checkout and keep the working directory in the worktree being tested.
+The Makefile wraps its build, lint and test commands. For other checks, invoke the runner directly. From an older worktree without the runner or with the previous 6 GiB check, use its absolute path from an updated checkout and keep the working directory in the worktree being tested.
 
 For a local browser smoke test, start the candidate on a free loopback port in a separate terminal, using a scratch home to isolate session state and a minimal PATH to skip the installed agent quota CLIs:
 

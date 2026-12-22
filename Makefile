@@ -102,14 +102,14 @@ install-web: check-owner build
 	sudo haproxy -c -q -f /etc/haproxy/haproxy.cfg
 	sudo systemctl reload haproxy
 
-# Install the slice that bounds this repository's tests and checks on this host (6 GiB for
+# Install the slice that bounds this repository's tests and checks on this host (12 GiB for
 # all of them, 2 GiB each: scripts/bounded), then run one command in it. Restarts nothing.
 install-test-slice:
 	install -D -m 644 deploy/rddtests.slice $(SLICE)
 	systemctl --user daemon-reload
 	$(RUN) cat /proc/self/cgroup
 
-# Opt-in resource protection for the 16-CPU workstation VM (docs/resource-protection.md).
+# Opt-in resource protection for the 32-CPU workstation VM (docs/resource-protection.md).
 # Run as the workstation user. The scripts call sudo -n themselves and restart nothing.
 # `make install` never runs these.
 plan-resources install-resources check-resources remove-resources:

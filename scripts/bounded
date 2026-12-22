@@ -5,7 +5,7 @@
 #
 # On a host with the test slice (deploy/rddtests.slice, make install-test-slice), the command
 # runs in its own systemd scope of at most 2 GiB in that slice, which holds every bounded
-# command for this user to 6 GiB together. It keeps its arguments, working directory, stdin,
+# command for this user to 12 GiB together. It keeps its arguments, working directory, stdin,
 # exit status and environment (the shell sets PWD to the working directory if it was missing
 # or stale). Already inside such a scope, the command runs there, under the same cap.
 #
@@ -16,7 +16,7 @@ set -u
 
 slice=rddtests.slice
 job_max=2147483648 # 2 GiB, MemoryMax=2G below
-all_max=6442450944 # 6 GiB, MemoryMax=6G in deploy/rddtests.slice
+all_max=12884901888 # 12 GiB, MemoryMax=12G in deploy/rddtests.slice
 
 die() {
     echo "bounded: $*" >&2
