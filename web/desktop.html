@@ -7,8 +7,7 @@
 <meta name="theme-color" content="#0b0d12">
 <title><!--owner-->Remote Development Desktop</title>
 <link rel="icon" href="/favicon.ico">
-<!-- The dashboard's web app manifest, so the app can be installed from this page too: it opens
-     the plain dashboard (see the standalone check below). -->
+<!-- Share the dashboard's manifest so the app can also be installed from the desktop. -->
 <link rel="manifest" href="/manifest.json">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <link rel="apple-touch-icon" href="/icon-192.png">
@@ -82,6 +81,15 @@ header{position:relative;z-index:2;flex:none;display:flex;align-items:center;gap
 .conn[data-state="ok"] i{background:var(--ok);box-shadow:0 0 0 3px rgba(63,191,169,.16)}
 .conn[data-state="off"] i{background:var(--bad);box-shadow:0 0 0 3px rgba(240,122,128,.16)}
 .conn[data-state="warn"] i{background:var(--warn);box-shadow:0 0 0 3px rgba(227,164,71,.2)}
+#connectionPrompt{position:fixed;z-index:2;top:calc(56px + env(safe-area-inset-top));right:max(12px,env(safe-area-inset-right));width:min(354px,calc(100vw - 24px));padding:16px;border:1px solid #775736;border-radius:12px;background:var(--panel);box-shadow:0 12px 40px #0008}
+#connectionPrompt strong{color:var(--warn);font-size:15px}
+#connectionPrompt p{margin:6px 0 14px;color:#c9cdd6}
+#connectionPrompt .actions{display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap}
+#connectionPrompt .btn{height:36px;justify-content:center;touch-action:manipulation}
+#refreshPage{background:var(--accent);color:var(--bg);font-weight:600}
+#refreshPage[hidden]{display:none}
+#refreshPage:hover{background:#f6be69}
+@media(max-width:700px){#connectionPrompt .btn{flex:1;height:44px}}
 /* in the connection popover, under its details: a shortcut to AoE's own Reconnect */
 .paoe{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;margin-top:10px}
 .paoe[hidden]{display:none}
@@ -236,6 +244,16 @@ a.sname:hover{color:var(--accent)}
 .srow{flex-wrap:wrap;row-gap:2px}
 .srow .sname{flex-basis:120px}
 }
+#sysBtn{font-variant-numeric:tabular-nums}
+#sysBtn .metric{display:inline-flex;align-items:center;gap:4px}
+#sysBtn .metric+.metric{border-left:1px solid var(--line);padding-left:7px}
+#sysCPU{min-width:4ch;text-align:right}
+#sysMemory{min-width:9ch;text-align:center}
+@media (min-width:701px) and (max-width:900px){
+ #sysBtn .metric svg{display:none}
+ #sysBtn{padding:0 6px;gap:4px}
+ #sysBtn .metric+.metric{padding-left:4px}
+}
 /* System: this machine's health, centered under the top bar, as wide as the window allows up
    to 1400 px; its cards in one column on phones, two from 760 px, three from 1400 px. */
 #syspanel{position:fixed;z-index:3;top:calc(50px + env(safe-area-inset-top));left:max(8px,env(safe-area-inset-left));right:max(8px,env(safe-area-inset-right));margin:0 auto;max-width:1400px;max-height:calc(100vh - 58px - env(safe-area-inset-top) - env(safe-area-inset-bottom));max-height:calc(100dvh - 58px - env(safe-area-inset-top) - env(safe-area-inset-bottom));overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;background:var(--panel);border:1px solid #262c37;border-radius:12px;box-shadow:0 24px 60px rgba(0,0,0,.5);display:none}
@@ -369,6 +387,13 @@ a.sname:hover{color:var(--accent)}
 .slack[aria-busy="true"]{opacity:.8}
 #features{display:flex;align-items:center;gap:10px}
 #menuToggle{display:none}
+#appTabs{display:flex;flex:none;padding:2px;background:#090c11;border:1px solid var(--line);border-radius:8px}
+#appTabs button{font-family:inherit;font-size:12px;font-weight:600;line-height:24px;cursor:pointer;background:none;color:var(--muted);border:none;border-radius:5px;padding:0 10px}
+#appTabs button:hover{color:var(--text)}
+#appTabs [aria-selected=true]{color:var(--accent);background:#28231f;box-shadow:inset 0 0 0 1px #e3a44742}
+#appTabs button:focus-visible{outline:2px solid var(--accent)}
+#browserFrame[hidden],body.browsing #sendBar{display:none}
+body.browsing #app{position:absolute;inset:0;height:100%;visibility:hidden}
 .csec summary{cursor:pointer;padding:6px 16px;color:var(--text);font-weight:600}
 .csec details[open]{padding-bottom:6px}.csec details .codeitem{padding-left:28px}
 .csec[hidden]{display:none}
@@ -388,6 +413,13 @@ a.sname:hover{color:var(--accent)}
 @media (max-width:700px){.conn{width:34px;height:34px}.profile{height:34px}.pop .btn{height:40px}.pop .slack button{min-height:36px}}
 /* 701-800 px and phones: the brand is the icon and "Desktop", so the tools keep their room */
 @media (max-width:800px){header{gap:8px}#features{gap:6px}.brand{gap:8px}.brand .full,.brand .short{display:none!important}.brand .tiny{display:inline}}
+@media (min-width:701px) and (max-width:800px){
+ header{gap:6px;padding-left:8px;padding-right:8px}
+ #features{gap:5px}.brand{min-width:24px}
+}
+@media (min-width:801px) and (max-width:980px){
+ .brand .full,.brand .short,#unframe .label-wide{display:none}.brand .tiny{display:inline}
+}
 @media (max-width:520px){#unframe{display:none}}
 /* where even "Desktop" would touch the controls, the brand is its icon alone */
 @media (max-width:379px),(min-width:701px) and (max-width:796px){.brand b{display:none}}
@@ -411,7 +443,12 @@ a.sname:hover{color:var(--accent)}
    keyboard and the composer above it; the keyboard covers the home indicator. */
 html.desk-kb body{position:fixed;left:0;right:0;top:var(--desk-kb-top,0px);height:var(--desk-kb-h,100dvh)}
 html.desk-kb .sendbar{padding-bottom:6px}
+@media(max-width:1199px){#appTabs button{padding:0 6px}header .tag{display:none}}
+@media(max-width:480px),(min-width:701px) and (max-width:940px){header .brand{display:none}header .spacer{min-width:0}header{gap:5px;padding-inline:6px}}
+@media(min-width:701px) and (max-width:860px){#unframe{display:none}}
+@media(max-width:379px){#appTabs button{padding-inline:4px}header{gap:3px}#menuToggle{padding-inline:5px}}
 /*desktop-transfers.css*/
+/*desktop-tokens.css*/
 </style>
 </head>
 <body>
@@ -421,6 +458,10 @@ html.desk-kb .sendbar{padding-bottom:6px}
     <b><span class="full"><!--owner-->Remote Development Desktop</span><span class="short"><!--owner-->Desktop</span><span class="tiny">Desktop</span></b>
     <span class="tag">AI agent workstation</span>
   </div>
+  <div id="appTabs" role="tablist" aria-label="Desktop apps">
+    <button id="aoeBtn" type="button" role="tab" aria-selected="true" aria-controls="app">AoE</button>
+    <button id="browserBtn" type="button" role="tab" aria-selected="false" aria-controls="browserFrame" tabindex="-1">Browser</button>
+  </div>
   <div class="spacer"></div>
   <button id="menuToggle" class="btn" type="button" aria-controls="features" aria-expanded="false">Menu ▾</button>
   <nav id="features" aria-label="Desktop tools">
@@ -428,8 +469,11 @@ html.desk-kb .sendbar{padding-bottom:6px}
     <button class="btn dropdown" id="filesBtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="filesmenu" aria-label="Files" title="File Workspaces and File Transfers">Files<span class="fbadge" hidden aria-hidden="true"></span><svg class="chev" width="10" height="10" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
     <button class="btn dropdown" id="codeBtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="codepanel">File Workspaces<svg class="chev" width="10" height="10" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
     <button class="btn dropdown" id="xferBtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="xferpanel" aria-label="File Transfers" title="Upload and download files">File Transfers<span class="fbadge" hidden aria-hidden="true"></span><svg class="chev" width="10" height="10" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-    <button class="btn dropdown" id="sysBtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="syspanel" title="This machine's CPU, memory, disks and network">System<svg class="chev" width="10" height="10" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-    <button class="btn dropdown" id="demoBtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="demopanel" title="Web apps the agents published, each at a link of its own"><span class="label-wide">Published Sites</span><span class="label-short">Sites</span><svg class="chev" width="10" height="10" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    <button class="btn dropdown" id="sysBtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="syspanel" title="CPU usage and memory used / total. Open system details." aria-label="System details">
+      <span class="metric"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#e3a447" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"/><path d="M9 9h6v6H9zM9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3M19 9h3m-3 6h3"/></svg><span id="sysCPU">—%</span></span>
+      <span class="metric"><svg width="16" height="14" viewBox="0 0 24 24" fill="none" stroke="#55cabb" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="12" rx="2"/><path d="M6 9v4m4-4v4m4-4v4m4-4v4M5 17v3m4-3v3m6-3v3m4-3v3"/></svg><span id="sysMemory">—/—GB</span></span>
+      <svg class="chev" width="10" height="10" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    <button class="btn dropdown" id="demoBtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="demopanel" title="Web apps the agents published, each at a link of its own"><span class="label-wide">Published Sites</span><span class="label-short">Sites</span><span id="demoCount" hidden></span><svg class="chev" width="10" height="10" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
   </nav>
   <button class="conn" id="connBtn" type="button" data-state="unknown" aria-haspopup="dialog" aria-expanded="false" aria-controls="connpanel" aria-label="Connection: checking" title="Connection"><i></i></button>
   <a class="btn" id="unframe" href="/" target="_top" title="Open the dashboard without this frame">
@@ -438,7 +482,29 @@ html.desk-kb .sendbar{padding-bottom:6px}
   </a>
   <button class="profile" id="profileBtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="profilepanel" aria-label="Profile" title="Profile"><span class="avatar"><svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.5" r="3.6" fill="none" stroke="currentColor" stroke-width="2"/><path d="M5 19.5c1.3-3.3 4-4.8 7-4.8s5.7 1.5 7 4.8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span><span class="pmode" id="profileMode" hidden>Auto</span><span class="ptime" id="profileTime" hidden aria-hidden="true"></span><svg class="chev" width="10" height="10" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
 </header>
-<div id="panel" role="dialog" aria-label="Agent usage"></div>
+<div id="panel" role="dialog" aria-label="Agent usage">
+  <div class="usage-head">
+    <strong>Usage</strong>
+    <div role="tablist" aria-label="Usage views" id="usageTabs">
+      <button id="overviewTab" type="button" role="tab" aria-controls="usageOverview" aria-selected="true">Overview</button>
+      <button id="tokensTab" type="button" role="tab" aria-controls="usageTokens" tabindex="-1" aria-selected="false">Token consumption</button>
+    </div>
+    <button type="button" id="usageClose" aria-label="Close usage" title="Close usage">×</button>
+  </div>
+  <section id="usageOverview" role="tabpanel" aria-labelledby="overviewTab"></section>
+  <section id="usageTokens" role="tabpanel" aria-labelledby="tokensTab" hidden>
+    <div id="tkPeriod"><strong>Rolling 30 days</strong><span id="tkCoverage"></span></div>
+    <div id="tkCards"></div>
+    <div class="tk-head">
+      <div><strong>Daily usage</strong> <span id="tkRange"></span></div>
+      <div id="tkLegend">Less <i></i><i></i><i></i><i></i><i></i> More per row <span>– &nbsp;No record</span></div>
+    </div>
+    <div id="tkScroll"><table id="tkMap" aria-label="Daily usage in UTC"></table></div>
+    <div id="tkDetail" role="status"></div>
+    <div id="tkOther"></div>
+    <div class="tk-note">Rolling 30 days from local logs · First and last days may be partial · Output includes reasoning</div>
+  </section>
+</div>
 <div id="connpanel" class="pop" role="dialog" aria-labelledby="connTitle" tabindex="-1">
   <div class="psec">
     <h3 id="connTitle">Connection</h3>
@@ -495,7 +561,18 @@ html.desk-kb .sendbar{padding-bottom:6px}
 <div id="xferpanel" role="dialog" aria-labelledby="xferTitle" tabindex="-1"></div>
 <div id="safeArea" aria-hidden="true"></div>
 <p class="vh" id="aoeLive" role="status"></p>
+<section id="connectionPrompt" aria-labelledby="connectionIssue" hidden>
+  <div role="alert">
+    <strong id="connectionIssue"></strong>
+    <p id="connectionAdvice"></p>
+  </div>
+  <div class="actions">
+    <button class="btn" type="button" id="waitForConnection">Keep waiting</button>
+    <button class="btn" type="button" id="refreshPage" aria-describedby="connectionAdvice">Refresh page</button>
+  </div>
+</section>
 <div id="stage">
+  <iframe id="browserFrame" title="Browser profiles and manual control" hidden></iframe>
   <iframe id="app" title="Agent of Empires dashboard" allow="clipboard-read; clipboard-write; fullscreen; microphone"></iframe>
   <div class="shade" id="viewerShade" hidden></div>
   <section class="viewer" id="viewer" role="dialog" aria-labelledby="viewerTitle" hidden>
@@ -522,12 +599,14 @@ html.desk-kb .sendbar{padding-bottom:6px}
 <script>/*desktop-sendbar.js*/</script>
 <script>/*desktop-channels.js*/</script>
 <script>/*desktop-transfers.js*/</script>
+<script>/*desktop-tokens.js*/</script>
 <script>
 // ---- DeskAoeLink: the dashboard's lost session WebSocket ---------------------------------
 // AoE shows a Reconnect button in its notices while a session's socket is lost. The button
 // reconnects the socket only. This watches the dashboard's document in the #app frame with one
 // MutationObserver (no polling, no network) and reports whether such a button is on screen. reconnect() presses the button in the frame's current document, found anew at that
-// moment, only when exactly one is visible. Nothing else in the dashboard is read or pressed. testdata/desktop-aoelink.test.js
+// moment, only when exactly one is visible. Dashboard-wide outages have separate notices.
+// testdata/desktop-aoelink.test.js
 // runs this script under Node.
 (function (root) {
   var SEL = 'button[data-testid="acp-reconnect"]';
@@ -555,6 +634,9 @@ html.desk-kb .sendbar{padding-bottom:6px}
     }
     function unwatch() {
       if (watched && watched.mo) { try { watched.mo.disconnect(); } catch (e) {} }
+      if (watched && watched.expired) {
+        try { watched.win.removeEventListener("aoe:token-expired", watched.expired); } catch (e) {}
+      }
       watched = null;
     }
     function watch(fd) {
@@ -566,7 +648,16 @@ html.desk-kb .sendbar{padding-bottom:6px}
         mo.observe(fd.doc.documentElement, { subtree: true, childList: true, attributes: true,
           attributeFilter: ["hidden", "aria-hidden", "inert", "disabled", "data-testid"] });
       }
-      watched = { doc: fd.doc, mo: mo };
+      watched = { doc: fd.doc, win: fd.win, mo: mo };
+      // The proxy supplies AoE credentials. A rejected request can reach the
+      // dashboard before the desktop's own next 401. Never ask for a raw token.
+      if (o.onExpired) {
+        watched.expired = function () {
+          var current = frameDoc();
+          if (current && current.doc === fd.doc) o.onExpired();
+        };
+        fd.win.addEventListener("aoe:token-expired", watched.expired);
+      }
     }
     function find() {
       var fd = frameDoc();
@@ -576,11 +667,27 @@ html.desk-kb .sendbar{padding-bottom:6px}
       for (var i = 0; i < all.length; i++) if (visible(all[i], fd.win)) list.push(all[i]);
       return { fd: fd, list: list };
     }
+    function dashboardDown(fd) {
+      if (!fd) return false;
+      var notices = fd.doc.querySelectorAll('[data-testid="live-updates-status"], [role="alert"] > span');
+      for (var i = 0; i < notices.length; i++) {
+        var n = notices[i];
+        if ((n.getAttribute("data-testid") === "live-updates-status" ||
+             /^(Daemon unreachable|Offline)\. Reconnecting/.test(n.textContent)) && visible(n, fd.win)) return true;
+      }
+      return false;
+    }
     function check() {
       // Only a single visible button is a target; with several, the user picks the pane.
       var f = find(), btn = f.list.length === 1 ? f.list[0] : null;
       var s = { lost: f.list.length > 0, count: f.list.length, busy: !!(btn && (btn.disabled || btn.getAttribute("aria-disabled") === "true")) };
-      if (!last || last.lost !== s.lost || last.count !== s.count || last.busy !== s.busy) { last = s; if (o.onChange) o.onChange(s); }
+      // During initial load the event can precede our listener. Identify only
+      // AoE's own token form. Never read the contents of the field.
+      if (o.onExpired && f.fd && visible(f.fd.doc.querySelector('form input#token[placeholder="Paste token or URL"]'), f.fd.win)) {
+        o.onExpired();
+      }
+      s.delayed = dashboardDown(f.fd);
+      if (!last || last.delayed !== s.delayed || last.lost !== s.lost || last.count !== s.count || last.busy !== s.busy) { last = s; if (o.onChange) o.onChange(s); }
       return s;
     }
     function later() {
@@ -599,7 +706,26 @@ html.desk-kb .sendbar{padding-bottom:6px}
     }
     return { check: check, later: later, reconnect: reconnect, state: function () { return last; }, stop: unwatch };
   }
-  var api = { createAoeLink: createAoeLink, SELECTOR: SEL };
+  // One reminder per outage. Repeated checks must not postpone it or undo a dismissal.
+  function createReminder(win, show) {
+    var timer = null, issue = "", dismissed = false;
+    function update(next) {
+      if (next === issue) return;
+      var previous = issue;
+      issue = next;
+      if (!next) {
+        win.clearTimeout(timer);
+        timer = null; dismissed = false; show("");
+      } else if (!previous) {
+        timer = win.setTimeout(function () {
+          timer = null;
+          if (issue && !dismissed) show(issue);
+        }, 8000);
+      } else if (timer === null && !dismissed) show(issue);
+    }
+    return { update: update, dismiss: function () { dismissed = true; show(""); } };
+  }
+  var api = { createAoeLink: createAoeLink, createReminder: createReminder, SELECTOR: SEL };
   if (typeof module === "object" && module.exports) module.exports = api; else root.DeskAoeLink = api;
 })(this);
 </script>
@@ -628,11 +754,12 @@ html.desk-kb .sendbar{padding-bottom:6px}
   // is the desktop's own: it leaves the address bar at once and never reaches the dashboard.
   var wantTransfer = T.linkTarget(location.href, location.origin);
   if (location.search) history.replaceState(history.state, "", location.pathname + location.hash);
-  // HAProxy sends a browser that opens the site's root to this page. The installed app (home
-  // screen) keeps the plain dashboard: it goes on to "/?plain", as "Full screen" does (bare,
-  // below), and HAProxy never sends a query back here. No cookie marks the app, because an
-  // installed app shares its cookies with the browser's tabs.
-  if (!wantTransfer && location.hash === "#/" && (navigator.standalone === true || matchMedia("(display-mode: standalone)").matches)) {
+  // On Windows, "Open in app" uses standalone mode too. Keep the desktop toolbar
+  // there, even for narrow windows. Other installed apps retain their plain home page.
+  var onWindows = (navigator.userAgentData && navigator.userAgentData.platform === "Windows") ||
+    /^Win/i.test(navigator.platform || "") || /\bWindows NT\b/i.test(navigator.userAgent || "");
+  if (!wantTransfer && location.hash === "#/" && !onWindows &&
+      (navigator.standalone === true || matchMedia("(display-mode: standalone)").matches)) {
     location.replace(bare(start)); return;
   }
   // "Full screen" opens the dashboard without this frame. A bare "/" would come straight back
@@ -644,6 +771,39 @@ html.desk-kb .sendbar{padding-bottom:6px}
   }
   frame.src = start;
   unframe.href = bare(start);
+  var browserFrame = document.getElementById("browserFrame");
+  var aoeTab = document.getElementById("aoeBtn"), browserTab = document.getElementById("browserBtn");
+  function selectApp(browsing, hash) {
+    var selected = browsing ? browserTab : aoeTab;
+    [aoeTab, browserTab].forEach(function (button) {
+      button.setAttribute("aria-selected", String(button === selected));
+      button.tabIndex = button === selected ? 0 : -1;
+    });
+    document.body.classList.toggle("browsing", browsing);
+    frame.inert = browsing;
+    browserFrame.hidden = !browsing;
+    if (browsing && !browserFrame.hasAttribute("src")) {
+      browserFrame.src = "/desk-api/browser" + (hash || "");
+    } else if (browserFrame.hasAttribute("src")) {
+      browserFrame.contentWindow.postMessage({browserVisible:browsing,profileHash:hash},location.origin);
+    }
+    if (browsing && viewer.isOpen()) viewer.close();
+    sendBar.sync();
+  }
+  [aoeTab,browserTab].forEach(function (button) {
+    button.onclick = function () { selectApp(button === browserTab); };
+    button.onkeydown = function (e) {
+      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+      e.preventDefault();
+      selectApp(button === aoeTab);
+      (button === aoeTab ? browserTab : aoeTab).focus();
+    };
+  });
+  window.addEventListener("message", function (e) {
+    if (e.origin !== location.origin || e.source !== browserFrame.contentWindow) return;
+    if (e.data === "browserLoginRequired") signedOut();
+    if (e.data === "returnToAoE") selectApp(false);
+  });
   // The dashboard path last mirrored into the address bar; until the frame reports its own,
   // the one asked for, so a sign-in prompt before the frame loads comes back to it.
   var last = (function (u) { return u.pathname + u.search + u.hash; })(new URL(start));
@@ -651,14 +811,15 @@ html.desk-kb .sendbar{padding-bottom:6px}
   setInterval(function () {
     try {
       var l = frame.contentWindow.location, p = l.pathname + l.search + l.hash;
-      if (p !== last && l.href !== "about:blank") {
-        last = p; unframe.href = bare(safe(l.href));
+      // A sign-in redirect in the frame must not replace the return address.
+      if (p !== last && safe(l.href) === l.href) {
+        last = p; unframe.href = bare(l.href);
         history.replaceState(history.state, "", "/desktop#" + enc(p)); // the state marks an open code panel
         followSession(sessionOf(p));
       }
       watchFrameLinks();
       var t = frame.contentDocument && frame.contentDocument.title;
-      document.title = t && t !== "Agent of Empires" ? t + " · " + base : base;
+      document.title = !browserFrame.hidden ? "Browser · " + base : t && t !== "Agent of Empires" ? t + " · " + base : base;
     } catch (e) {}
     viewer.sync();
     sendBar.sync();
@@ -668,6 +829,7 @@ html.desk-kb .sendbar{padding-bottom:6px}
   // (no reload), otherwise by loading the session page.
   function sessionPath(id) { return "/session/" + encodeURIComponent(id); }
   function openSession(id) {
+    selectApp(false);
     var path = sessionPath(id);
     closePanel();
     // The code panel goes first, with its history entry, so the session's entry follows the page's.
@@ -680,7 +842,18 @@ html.desk-kb .sendbar{padding-bottom:6px}
       } catch (e) { frame.src = path; }
     });
   }
-  function signedOut() { location.replace("/login?next=" + encodeURIComponent("/desktop#" + enc(last))); }
+  var signingIn = false;
+  function signedOut() {
+    if (signingIn) return;
+    signingIn = true;
+    // The frame may have switched sessions since the last address-bar update.
+    var path = last;
+    try {
+      var l = frame.contentWindow.location;
+      if (l.origin === location.origin && sessionOf(l.pathname)) path = l.pathname + l.search + l.hash;
+    } catch (e) {}
+    location.replace("/login?next=" + encodeURIComponent("/desktop#" + enc(path)));
+  }
 
   // ---- agent usage (desktop platform: GET /desk-api/usage) -------------------------
   var usageBtn = document.getElementById("usage"), panel = document.getElementById("panel");
@@ -932,12 +1105,21 @@ html.desk-kb .sendbar{padding-bottom:6px}
     box.appendChild(details);
   }
 
+  var overview = document.getElementById("usageOverview");
+  var tokenView = DeskTokens.create(document, function () { return report; }, renderOverview, function () {
+    closePanel();
+    usageBtn.focus({preventScroll:true});
+  });
   function renderPanel() {
-    var oldResults = panel.querySelector(".br-results"), scroll = oldResults && oldResults.scrollTop;
+    if (!tokenView.hidden()) { tokenView.refresh(); return; }
+    renderOverview();
+  }
+  function renderOverview() {
+    var oldResults = overview.querySelector(".br-results"), scroll = oldResults && oldResults.scrollTop;
     var editing = document.activeElement && document.activeElement.matches(".br-tools input");
     var caret = editing && document.activeElement.selectionStart;
-    panel.textContent = "";
-    if (!report) { panel.appendChild(el("div", "acct", "Loading usage…")); return; }
+    overview.textContent = "";
+    if (!report) { overview.appendChild(el("div", "acct", "Loading usage…")); return; }
     var head = el("div", "phead"), t = limitsChecked();
     head.appendChild(el("span", null, (t == null ? "Limits not checked yet" : "Updated " + agoShort(t)) +
       " · limits every " + every(report.schedule.limits_seconds)));
@@ -954,7 +1136,7 @@ html.desk-kb .sendbar{padding-bottom:6px}
         .catch(function () { btn.disabled = false; btn.textContent = "Refresh failed · retry"; });
     };
     head.appendChild(btn);
-    panel.appendChild(head);
+    overview.appendChild(head);
 
     // Watched models and efforts first: these are for specific demand only.
     var hot = watchedSessions();
@@ -972,7 +1154,7 @@ html.desk-kb .sendbar{padding-bottom:6px}
         if (ml) w.appendChild(ml);
       });
       w.title = "Watching " + report.watch.models.concat(report.watch.efforts.map(function (e) { return e + " effort"; })).join(", ");
-      panel.appendChild(w);
+      overview.appendChild(w);
     }
 
     var list = el("div", "accts");
@@ -990,8 +1172,8 @@ html.desk-kb .sendbar{padding-bottom:6px}
     }
     group("Subscriptions", subscriptions, "subscriptions");
     group("API", apis, "apis");
-    panel.appendChild(list);
-    var newResults = panel.querySelector(".br-results"), input = panel.querySelector(".br-tools input");
+    overview.appendChild(list);
+    var newResults = overview.querySelector(".br-results"), input = overview.querySelector(".br-tools input");
     if (newResults && scroll) newResults.scrollTop = scroll;
     if (editing && input) { input.focus({preventScroll:true}); input.setSelectionRange(caret,caret); }
   }
@@ -1129,7 +1311,7 @@ html.desk-kb .sendbar{padding-bottom:6px}
     closeMenu(); closeCode(); closeSystem(); closeDemos(); closeConn(); closeProfile(); closeFiles(); closeTransfers();
     panel.classList.toggle("open", open);
     usageBtn.setAttribute("aria-expanded", String(open));
-    if (open) { renderPanel(); if (Date.now() - loadedAt > 30000) load(); }
+    if (open) { renderPanel(); if (e.detail === 0) panel.querySelector('[aria-selected="true"]').focus(); if (Date.now() - loadedAt > 30000) load(); }
   });
   var menuToggle = document.getElementById("menuToggle"), features = document.getElementById("features");
   function closeMenu() {
@@ -1144,7 +1326,7 @@ html.desk-kb .sendbar{padding-bottom:6px}
   function closePanel() { panel.classList.remove("open"); usageBtn.setAttribute("aria-expanded", "false"); }
   document.addEventListener("click", function (e) {
     if (!features.contains(e.target)) closeMenu();
-    if (!panel.contains(e.target)) closePanel();
+    if (!panel.contains(e.target) && !e.composedPath().includes(panel)) closePanel();
     if (!codePanel.contains(e.target)) closeCode();
     if (!sysPanel.contains(e.target)) closeSystem();
     if (!demoPanel.contains(e.target)) closeDemos();
@@ -1185,19 +1367,37 @@ html.desk-kb .sendbar{padding-bottom:6px}
     if (s < 90) return s + " s ago";
     return agoShort(ms);
   }
+  var promptBox = document.getElementById("connectionPrompt"), refreshPage = document.getElementById("refreshPage");
+  var reminder = window.DeskAoeLink.createReminder(window, function (issue) {
+    promptBox.hidden = !issue;
+    if (!issue) return;
+    document.getElementById("connectionIssue").textContent = issue;
+    var offline = navigator.onLine === false;
+    refreshPage.hidden = offline;
+    document.getElementById("connectionAdvice").textContent = offline ?
+      "Check your network. The desktop will try again when you’re online." :
+      "Refresh this page to reconnect? Copy any unsent text first. Your agent may still be running.";
+  });
+  document.getElementById("waitForConnection").addEventListener("click", reminder.dismiss);
+  refreshPage.addEventListener("click", function () {
+    if (!promptBox.hidden && navigator.onLine !== false) location.reload();
+  });
   function renderConn() {
     var st = health.state, text = st === "ok" ? "Online" : st === "off" ?
       (navigator.onLine === false ? "Offline: this browser has no network" : "Not answering: the desktop server did not reply") : "Checking…";
     // The desktop's health decides the light; a lost AoE session connection turns an
     // otherwise online light amber.
-    var lost = !!(aoe && aoe.state && aoe.state.lost), light = st === "ok" && lost ? "warn" : st;
+    var lost = !!(aoe && aoe.state && aoe.state.lost), delayed = !!(aoe && aoe.state && aoe.state.delayed);
+    var light = st === "ok" && (lost || delayed) ? "warn" : st;
+    reminder.update(navigator.onLine === false ? "You’re offline" : st === "off" ? "Desktop isn’t responding" :
+      lost ? "AoE session disconnected" : delayed ? "AoE live updates delayed" : "");
     connBtn.setAttribute("data-state", light);
     connBtn.setAttribute("aria-label", "Connection: " + (st === "ok" ? "online" : st === "off" ? "offline" : "checking") +
-      (lost ? ", AoE session disconnected" : ""));
-    connBtn.title = "Connection: " + text + (lost ? " · AoE session disconnected" : "");
+      (lost ? ", AoE session disconnected" : delayed ? ", AoE live updates delayed" : ""));
+    connBtn.title = "Connection: " + text + (lost ? " · AoE session disconnected" : delayed ? " · AoE live updates delayed" : "");
     var cs = document.getElementById("connStatus");
     if (cs.textContent !== text) cs.textContent = text;
-    document.getElementById("connAoe").textContent = !lost ? "No disconnect detected" :
+    document.getElementById("connAoe").textContent = !lost ? (delayed ? "Live updates delayed" : "No disconnect detected") :
       aoe.state.count > 1 ? "Disconnected in " + aoe.state.count + " panes" :
       aoe.state.busy ? "Disconnected, reconnecting…" : "Disconnected";
     document.getElementById("connChecked").textContent = health.at ? agoLong(health.at) : "not yet";
@@ -1225,7 +1425,7 @@ html.desk-kb .sendbar{padding-bottom:6px}
     if (connPanel.classList.contains("open")) placePop(connBtn, connPanel);
   }
   aoe.link = window.DeskAoeLink.createAoeLink({
-    win: window, frame: function () { return frame; },
+    win: window, frame: function () { return frame; }, onExpired: signedOut,
     onChange: function (s) {
       if (!s.lost) aoe.pressed = 0;
       aoe.state = s; renderAoe();
@@ -1255,7 +1455,7 @@ html.desk-kb .sendbar{padding-bottom:6px}
       return r.ok ? r.json().then(function (j) { return j && j.ok ? "ok" : "off"; }, function () { return "off"; }) : "off";
     }, function () { return "off"; }).then(function (st) {
       clearTimeout(cut);
-      health.state = st; health.at = Date.now(); health.inflight = null;
+      health.state = navigator.onLine === false ? "off" : st; health.at = Date.now(); health.inflight = null;
       renderConn();
     });
     health.inflight = req;
@@ -1331,11 +1531,16 @@ html.desk-kb .sendbar{padding-bottom:6px}
   logoutDlg.addEventListener("keydown", function (e) { if (e.key === "Escape") e.stopPropagation(); });
   logoutDlg.addEventListener("cancel", function (e) { if (logoutConfirm.disabled) e.preventDefault(); });
   logoutDlg.addEventListener("close", function () { if (!logoutConfirm.disabled) profileBtn.focus(); });
+  // While down, retry faster than the normal 45-second health interval.
+  setInterval(function () {
+    if (health.state === "off" && navigator.onLine !== false && document.visibilityState !== "hidden") checkHealth();
+  }, 5000);
   addEventListener("online", checkHealth);
   addEventListener("offline", function () { health.state = "off"; health.at = Date.now(); renderConn(); });
   document.addEventListener("visibilitychange", function () {
-    if (document.visibilityState === "visible" && Date.now() - health.at > HEALTH_MS) checkHealth();
+    if (document.visibilityState === "visible") checkHealth();
   });
+  window.addEventListener("pageshow", function (e) { if (e.persisted) { signingIn = false; checkHealth(); } });
   setInterval(function () { if (document.visibilityState !== "hidden") checkHealth(); else renderConn(); }, HEALTH_MS);
   setInterval(function () { if (connPanel.classList.contains("open")) renderConn(); }, 5000);
   renderConn();
@@ -1375,7 +1580,21 @@ html.desk-kb .sendbar{padding-bottom:6px}
     sendBar.sync();
   }
   // Code view links in the dashboard (an agent's link in a conversation) open in the panel too.
+  var watchedBrowserLinks = new WeakSet();
   function watchFrameLinks() {
+    try {
+      var doc = frame.contentDocument;
+      if (doc && !watchedBrowserLinks.has(doc)) {
+        watchedBrowserLinks.add(doc);
+        doc.addEventListener("click", function (e) {
+          var link = e.target.closest && e.target.closest("a[href]");
+          if (!link || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+          if (link.origin !== location.origin || link.pathname !== "/desk-api/browser") return;
+          e.preventDefault();
+          selectApp(true, link.hash);
+        }, true);
+      }
+    } catch (e) {}
     try { W.interceptCodeLinks(frame.contentDocument, location.origin, showCode); } catch (e) {}
     // Transfer links of this site (/desktop?transfer=<id>) open File Transfers over the dashboard.
     try { T.interceptTransferLinks(frame.contentDocument, location.origin, function (id) { openTransfers(id); }); } catch (e) {}
@@ -1504,11 +1723,16 @@ html.desk-kb .sendbar{padding-bottom:6px}
 
   // ---- System (desktop platform: GET /desk-api/system) -----------------------------------
   // This machine's CPU, memory, disks and network as charts, and its top processes on demand.
-  // The panel reads only while it is open and the page is visible (see desktop-system.js).
+  // The folded control and charts share the same samples (see desktop-system.js).
   var sysBtn = document.getElementById("sysBtn"), sysPanel = document.getElementById("syspanel");
   var system = window.DeskSystem.createSystemPanel({
     doc: document, container: sysPanel, getJSON: getJSON, now: function () { return Date.now(); },
     hidden: function () { return document.visibilityState === "hidden"; },
+    onSummary: function (values) {
+      document.getElementById("sysCPU").textContent = values.cpu;
+      document.getElementById("sysMemory").textContent = values.memory;
+      sysBtn.setAttribute("aria-label", "System details, CPU " + values.cpu + ", memory used " + values.memory.replace("/", " of "));
+    },
     onClose: function () { closeSystem(true); }
   });
   // System opens under the top bar; on phones its button is in the Menu dropdown.
@@ -1525,7 +1749,7 @@ html.desk-kb .sendbar{padding-bottom:6px}
     // dropdown, the focus goes into the panel.
     if (e.detail === 0 || !shown(sysBtn)) sysPanel.focus({ preventScroll: true });
   });
-  // Closes System, which stops its reads; with back, the focus goes back to its control when
+  // Closes System and stops refreshing the process list; with back, the focus goes back to its control when
   // it was inside.
   function closeSystem(back) {
     var open = sysPanel.classList.contains("open"), inside = sysPanel.contains(document.activeElement);
@@ -1543,8 +1767,19 @@ html.desk-kb .sendbar{padding-bottom:6px}
   var demoBtn = document.getElementById("demoBtn"), demoPanel = document.getElementById("demopanel");
   var demos = window.DeskDemos.createDemoPanel({
     doc: document, container: demoPanel, fetch: function (url, init) { return fetch(url, init); },
+    onCount: function (count) {
+      var label = document.getElementById("demoCount");
+      label.textContent = "(" + count + ")";
+      label.hidden = false;
+    },
     signedOut: signedOut, onClose: function () { closeDemos(true); }
   });
+  function refreshPublishedSites() {
+    if (!document.hidden) demos.refreshCount();
+  }
+  refreshPublishedSites();
+  window.setInterval(refreshPublishedSites, 30000);
+  document.addEventListener("visibilitychange", refreshPublishedSites);
   // It opens under its button, or on phones, where the button is in the Menu dropdown, under
   // the Menu button, and follows it as File Workspaces does.
   function demoAnchor() { return shown(demoBtn) ? demoBtn : menuToggle; }
@@ -1681,7 +1916,7 @@ html.desk-kb .sendbar{padding-bottom:6px}
   // the code panel or a panel or menu of the desktop shows: a dialog on screen, or a control on
   // screen that has its menu open. A control hidden with its dropdown says nothing.
   function overlayOpen() {
-    if (viewer.isOpen()) return true;
+    if (!browserFrame.hidden || viewer.isOpen()) return true;
     var open = document.querySelectorAll('[role="dialog"], [aria-expanded="true"]');
     for (var i = 0; i < open.length; i++) if (shown(open[i])) return true;
     return false;

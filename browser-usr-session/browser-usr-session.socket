@@ -1,0 +1,10 @@
+[Unit]
+Description=Private browser control socket for the remote desktop
+[Socket]
+ListenStream=/run/browser-usr-session.sock
+# Substitute the desktop owner's Linux login before installation.
+SocketUser=@DESKTOP_USER@
+SocketMode=0600
+RemoveOnStop=yes
+[Install]
+WantedBy=sockets.target

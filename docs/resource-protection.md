@@ -149,7 +149,7 @@ deployment (`make install` and the gateways' install targets) does not rewrite t
    `/etc/systemd/system/rddwork.slice`.
 5. Move the four front services by restarting them one at a time, in the order install prints.
    - `file-gateway.service` cuts off transfers in progress. Check the File Transfers panel shows none active.
-   - `demo-gateway.service` unpublishes every demo. Check Published Sites first and republish after.
+   - `demo-gateway.service` ends visitor connections. Check Published Sites before and after the restart. Migrate sites first if upgrading an in-memory gateway.
    - `desktop-server.service` returns quickly, and HAProxy serves the plain dashboard meanwhile.
    - `aoe-dashboard.service` goes last. With AoE Channels, confirm the channels worker reconnects (see [aoe-channels.md](aoe-channels.md#verify)).
 6. Run `make check-resources`.

@@ -64,17 +64,26 @@ connections, SSO for demo apps, token sync, certificate renewal, AoE Channels an
   dashboard in a same-origin iframe. If desktop-server is down, HAProxy sends `/desktop` to the
   plain dashboard instead. A signed-in browser tab that opens the site's root (`/`) goes to
   `/desktop`, even if an older version set the `desk_plain` cookie. The dashboard in the frame
-  stays unwrapped. Both "Full screen" and the installed home-screen app open the plain
-  dashboard at `/?plain`. This keeps each window's choice independent even when they share
-  cookies. The desktop page links the dashboard's web app manifest, so the app can be
+  stays unwrapped. On Windows, "Open in app" keeps the desktop toolbar, including after a
+  reload. "Full screen" opens the plain dashboard at `/?plain`. Other installed apps keep
+  their plain home page. Each window makes this choice independently of shared cookies. The desktop page links the dashboard's web app manifest, so the app can be
   installed from it too. On phones the top bar's controls move into **Menu**, and a large Send
   button under the dashboard presses the dashboard's own send button once.
+- **Returning after sign-in.** Launch the Windows app at `https://remotedev.ws/`.
+  Opening an AoE session updates the address to `/desktop#/session/<id>`. The desktop
+  retains that address through sign-in, including when Chrome carries the fragment
+  onto the login page. When the embedded dashboard reports an expired token, the
+  desktop opens its account sign-in page. Users do not need an AoE token.
 - **Lost session connection.** When AoE shows its Reconnect button
   (`button[data-testid="acp-reconnect"]`), the connection light turns amber if the desktop
   server is online. The connection popover then offers a Reconnect shortcut that presses AoE's
   button. This reconnects the socket only and restarts or reloads nothing. If several panes are
   disconnected, the shortcut is off and you use Reconnect in the affected pane. The desktop
-  watches the dashboard with one MutationObserver and sends no requests.
+  watches the dashboard with one MutationObserver. If AoE reports a disconnect or delayed
+  updates, or the desktop health check fails, a box appears after eight seconds. **Keep waiting**
+  dismisses it until the connection recovers. **Refresh page** reloads the current page only
+  when you choose it. Copy unsent text first. While offline, the box shows network advice
+  instead. The desktop retries failed health checks every five seconds while visible and online.
 - **Usage.** One usage pill sums up all accounts at every screen width. It counts the accounts
   under 70% of their most-used weekly limit (for Kiro, monthly credits), at 70–90% and at 90% or
   more. Its tooltip and the usage panel give each account's numbers, and 5-hour session limits
@@ -91,7 +100,7 @@ connections, SSO for demo apps, token sync, certificate renewal, AoE Channels an
   [file tools](docs/file-transfers.md#from-an-agent) (see
   [The code_view_link MCP tool](#the-code_view_link-mcp-tool)).
 - **demo-gateway** serves Published Sites. It is a separate Go service on loopback, installed
-  only on hosts that serve demos. It keeps the published demos in memory and gives each its own
+  only on hosts that serve demos. It stores the published sites on disk and gives each its own
   host, `<id>.demo.<domain>` or a fixed `<environment>.demo.<domain>`. desktop-server and the
   agents' MCP tools reach it only on its private control socket. HAProxy's demo routing is in
   [haproxy/demo-setup.md](haproxy/demo-setup.md).
@@ -237,7 +246,18 @@ the aoe session's title and group. A Claude subagent's use counts for its parent
 aoe did not start (a script, `codex exec review`) is named after its working directory, with
 `via` saying what started it. Antigravity keeps no local log, so it has no `active` block.
 
-The desktop's usage panel lists, per account, every model used in the last 7 days with when it
+The **Token consumption** tab shows a daily heatmap by token type, account and model.
+Each row uses its own scale. Hover, tap or focus a cell for exact counts. A dash means
+no local record. Cache hits divide cache reads by total input including cache writes.
+Output includes reasoning. Kiro credits, Antigravity quota and Bedrock catalog status
+appear separately and do not contribute to token totals.
+
+The heatmap uses the same rolling 30 days of hourly data as **Overview**, grouped by
+UTC date. The first and last days can be partial. A restart rebuilds the report from
+the agent logs on disk. The desktop keeps no independent archive, so removing logs
+or an account can shorten the available history.
+
+The **Overview** tab lists, per account, every model used in the last 7 days with when it
 was last used, most recent first, so a model that has gone out of use sinks to the end and then
 leaves. Under that come the aoe sessions that used the account (count first), each with the
 models and effort levels it used, and one opens in the dashboard on click; runs outside aoe are
@@ -459,6 +479,11 @@ through files. Focus moves to the panel and back to the link that opened it. In 
 code view's home button closes the panel instead of loading the desktop again over itself; in
 any other frame on this site it opens the desktop in a new tab.
 
+### Browser sessions
+
+The [Browser guide](browser-usr-session/README.md) covers the toolbar, profile ownership,
+manual sign-in, persistent data and the separate `browser-usr-session` MCP server.
+
 ### The `code_view_link` MCP tool
 
 `desktop-server mcp https://remotedev.ws` is an MCP server on stdio, registered with AoE as
@@ -493,9 +518,10 @@ and verify the tools. To remove their AoE registration, run `aoe mcp remove desk
 
 ## System
 
-**System**, beside File Workspaces in the top bar (in **Menu** on phones), opens a panel of
-this machine's health under the top bar: charts of CPU, memory, disk I/O, network and disk
-space over the last 15 minutes, each filesystem's free space, and the top processes on demand.
+The top bar shows CPU usage and used/total memory in GB beside File Workspaces (in **Menu**
+on phones). Select these readings to open **System**. It shows charts of CPU, memory, disk I/O,
+network and disk space over the last 15 minutes, each filesystem's free space, and the top
+processes on demand. The detailed memory chart uses binary units (GiB).
 desktop-server reads it all itself, from Linux's `/proc` and `/sys` and `statfs`, with the
 user's own rights; nothing is installed or run for it.
 
@@ -550,9 +576,9 @@ says "Unavailable" with the reason; the others still show.
 stops, whether or not anyone watches, and keeps the last 15 minutes of them in memory (at most
 182); nothing is written to disk, so after a restart the history starts empty. Requests only
 read these samples and never take one; one that arrives before the first sample, right at
-startup, waits for it. The panel asks once when it opens and gets all 15 minutes at once, then
-every 5 seconds. Closing the panel, or a hidden page (another tab, a locked phone), stops its
-timer; shown again, it asks at once. Any number of open panels read the server's one series: a
+startup, waits for it. The toolbar and panel share one request every 5 seconds while the
+page is visible. Closing the panel stops process reads. Hiding the page pauses all system
+reads until it becomes visible again. After the initial 15 minutes of history, each
 client sends the run and the last sample number it has (`?run=…&since=…`) and gets only the
 newer ones; a different run (the server restarted) gets everything and the panel starts its
 charts over. If the wall clock is set back, no sample is served from the future: the server's
@@ -619,8 +645,9 @@ running and the agents' tools report it.
 
 ### On the desktop
 
-**Published Sites**, after System in the top bar (**Menu → Published Sites** on phones), lists
-the published sites, one row each. It reads the list from the gateway each time it opens. Each
+**Published Sites (N)**, after System in the top bar (**Menu → Sites** on phones), counts
+every published site, including offline apps. It checks on page load, every 30 seconds while
+visible, when returning to the page, when opening the menu and after unpublishing. Each
 row shows a status dot and the site's name, which opens it at its own origin in a new tab, and
 "From <session>" when aoe still has the AoE session that published it; a site whose app is not
 answering says so. The link's full address is in its tooltip, and a right-click or long press
@@ -697,18 +724,16 @@ same address.
   so its main working tree and every linked worktree count as the same project. A directory
   without Git is a project of its own. The reservation names no AoE session. No other project
   can ever publish the environment, even after it is unpublished or the gateway or the machine
-  restarts. A refused or failed publication reserves nothing.
+  restarts. A reservation, once recorded, survives a later failure to save the publication.
 - **Publishing again.** The same publication again returns the same demo. An environment
   serves one demo at a time, and while that demo's app still listens, every other publication
   of the environment is refused. After the demo is unpublished, or its app stops or restarts,
   the project can publish the environment again from any of its worktrees or AoE sessions and
-  on any port. Nothing is republished automatically, and no port is remembered.
-- **Each publication is a new demo.** It gets a fresh random id. `demo_list`,
-  `demo_unpublish` and the signed-in entry `/demo/<name>/<id>` use that id, and its grants and
-  gateway sessions belong to it. After the project publishes again, the link stays the same. A
-  browser signed in to the old demo goes through the desktop's sign-in once more, and the old id
-  unpublishes nothing. The demo is served at its environment's host only. Its id's host is not
-  an alias for it.
+  on any port. The gateway never routes to a different listener just because its port matches.
+- **Reconnecting an app.** The same session reconnecting the same name, worktree, port and
+  environment keeps its id. Changing any of those or publishing after unpublishing creates a
+  new id. The environment host stays the same. Switching listeners ends previous visitor
+  sessions and streams. The demo is served only at its environment's host.
 - **SSO callbacks.** A callback that arrives without a gateway session is a GET with the code
   in its query. It goes through the desktop's sign-in and comes back to the same path and
   query. The gateway refuses POSTs from other sites, so the `form_post` response mode does not
@@ -730,11 +755,18 @@ same address.
 
 ### What to know
 
-- The gateway keeps demos in memory. Restarting it, or the machine, unpublishes them all.
-  Deploying desktop-server (`make install`) does not restart it. Only the reservations of
-  static environments are kept on disk.
-- A demo is tied to the listener it was published with. After the app restarts, even on the
-  same port, its old link stops working: publish again for a new one.
+- Sites have no expiration time. The gateway stores them in
+  `~/.local/state/remote-dev-desktop/demo-gateway/publications.json` until the owner or
+  publishing agent unpublishes them. A gateway restart ends browser sessions. Visitor
+  sessions also end after 15 minutes. Reloading goes through the desktop sign-in again.
+- Run long-lived apps as enabled systemd user services independent of the agent. A stopped
+  app stays listed as offline. After an app or machine restart, reconnect with `demo_publish`
+  using the same session, name, root, port and environment to preserve the link.
+- For a static site with top-level assets, an enabled user service can run
+  `python3 -I /path/to/scripts/serve-published-site.py --id ID --session SESSION --port PORT index.html styles.css app.js`
+  in the published root. Specify every file to serve. The helper binds IPv4 loopback and
+  reconnects its own socket only to the matching existing publication. It cannot recreate an
+  unpublished site. Use it for ordinary sites without a static environment.
 - An app in a Docker container published on `127.0.0.1` listens through root's
   `docker-proxy`, which the gateway refuses by default. To allow such a port, set
   `DEMO_ROOT_PORTS=<port>[,<port>…]` in a drop-in for the gateway's unit
@@ -829,7 +861,8 @@ make install-demo-gateway        # demo-gateway as a systemd user service on 127
 
 It is a user service of its own, started at boot like desktop-server, with its control socket
 at `$XDG_RUNTIME_DIR/remote-dev-desktop/demo.sock`. `make install` never restarts it, so
-deploying the desktop leaves published demos alone; reinstalling the gateway unpublishes them.
+deploying the desktop leaves published demos alone. Upgrading from the older in-memory gateway
+requires migrating existing registrations before the first restart.
 Its HAProxy routing, DNS and certificate are in [haproxy/demo-setup.md](haproxy/demo-setup.md).
 
 On a host that serves [File Transfers](docs/file-transfers.md), install the file gateway once,
@@ -933,7 +966,7 @@ sudo haproxy -c -f haproxy/build/haproxy.cfg.candidate &&
 The builder checks both results rule by rule (routing, the platform backend and its health
 check, framing headers, the test listener and the maps it reads) and writes nothing unless both
 pass. Running it on its own output changes nothing. When upgrading from the old `desk_plain`
-rule, deploy the desktop page first so the installed app uses `/?plain` before HAProxy
+rule, deploy the desktop page first so apps requesting the plain view use `/?plain` before HAProxy
 stops checking the cookie. The builder preserves the `!demo_host` condition on a `--demos`
 build and rejects unknown root redirects. The test instance listens on loopback only and has its own
 session cookie (`aoe_test_sess`) and secret, so it neither accepts nor hands out the live

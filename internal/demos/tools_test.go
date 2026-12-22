@@ -145,7 +145,7 @@ func TestToolsAreListed(t *testing.T) {
 		t.Errorf("demo_publish schema = %v", schema)
 	}
 	if desc := pub["description"].(string); !strings.Contains(desc, "own login") || !strings.Contains(desc, "127.0.0.1:<port>") ||
-		!strings.Contains(desc, "a demo without an environment gets a new link") || !strings.Contains(desc, "keeps its link and gets a new id") {
+		!strings.Contains(desc, "Sites stay listed until explicitly unpublished") || !strings.Contains(desc, "in the same session to reconnect its link") {
 		t.Errorf("demo_publish description = %s", desc)
 	}
 	if desc := names["demo_unpublish"]["description"].(string); !strings.Contains(desc, "The app is not stopped") {

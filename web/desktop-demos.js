@@ -220,12 +220,25 @@
       }
     }
 
-    // Reads the list; after.message is announced once it is in.
+    // Background reads keep the last good count on failure. They never remove a
+    // confirmation or steal focus, and an interactive request takes priority.
+    var counting = false;
+    function refreshCount() {
+      if (counting || state === "loading") return;
+      counting = true;
+      return readList(true).finally(function () { counting = false; });
+    }
+
     function load(after) {
-      var mine = ++gen;
+      ++gen;
       state = "loading";
       if (typeof after !== "string") message = "";
       render();
+      return readList(false);
+    }
+
+    function readList(background) {
+      var mine = gen;
       return ask(DEMOS_URL, { cache: "no-store", credentials: "same-origin" }).then(function (r) {
         if (r.status === 401) { if (o.signedOut) o.signedOut(); throw { state: "error", text: "The sign-in has expired." }; }
         return body(r).then(function (j) {
@@ -236,12 +249,17 @@
         });
       }).then(function (list) {
         if (mine !== gen) return;
-        data = list.filter(function (d) { return d && typeof d.id === "string" && d.id; });
+        list = list.filter(function (d) { return d && typeof d.id === "string" && d.id; });
+        if (o.onCount) o.onCount(list.length);
+        if (background && (!isOpen || v.list.contains(doc.activeElement) ||
+            Array.prototype.some.call(v.list.querySelectorAll(".dconfirm"), function (c) { return !c.hidden; }) ||
+            JSON.stringify(list) === JSON.stringify(data))) return;
+        data = list;
         state = "ok";
         renderList();
         render();
       }, function (e) {
-        if (mine !== gen) return;
+        if (background || mine !== gen) return;
         data = null;
         state = e && e.state === "offline" ? "offline" : "error";
         message = e && e.text ? String(e.text) : "Could not reach the desktop platform.";
@@ -257,7 +275,7 @@
     }
     function close() { isOpen = false; }
 
-    return { open: open, close: close, isOpen: function () { return isOpen; }, reload: function () { return load(); } };
+    return { open: open, close: close, refreshCount: refreshCount, isOpen: function () { return isOpen; }, reload: function () { return load(); } };
   }
 
   return {

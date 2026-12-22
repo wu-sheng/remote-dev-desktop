@@ -162,14 +162,14 @@ func TestRegisterIsIdempotentAndKeepsDeploymentsApart(t *testing.T) {
 	must(t, rec.Code == http.StatusConflict, "one listener, two demos: %d %s", rec.Code, rec.Body)
 
 	// The app restarts: a new socket on the same port. The old demo is offline and fails
-	// closed; registering again replaces it with a new id.
+	// closed; registering again reconnects it under the same id.
 	fp.up(4000, 99)
 	ds := listDemos(t, g)
 	must(t, len(ds) == 2 && ds[0].ID == a.ID && ds[0].Status == StatusOffline && ds[1].Status == StatusRunning, "after restart: %+v", ds)
 	rec = control(g, "POST", "/demos", regBody("app", 4000, sessA, "/w/a"))
-	must(t, rec.Code == http.StatusCreated && !strings.Contains(rec.Body.String(), a.ID), "replacement: %d %s", rec.Code, rec.Body)
+	must(t, rec.Code == http.StatusOK && strings.Contains(rec.Body.String(), a.ID), "replacement: %d %s", rec.Code, rec.Body)
 	ds = listDemos(t, g)
-	must(t, len(ds) == 2 && ds[0].ID == b.ID && ds[1].ID != a.ID, "old demo still listed: %+v", ds)
+	must(t, len(ds) == 2 && ds[0].ID == b.ID && ds[1].ID == a.ID && ds[1].Status == StatusRunning, "reconnected demo: %+v", ds)
 
 	// A session may publish for itself only.
 	rec = control(g, "POST", "/demos", regBody("x", 4002, sessA, "/w/a"), SessionHeader, sessB)

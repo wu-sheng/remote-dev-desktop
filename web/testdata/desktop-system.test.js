@@ -149,6 +149,37 @@ function setup(o) {
   return t;
 }
 
+test("folded toolbar shares incremental samples with the panel and pauses in hidden tabs", async () => {
+  let values;
+  const t = setup({ onSummary: v => { values = v; } });
+  assert.equal(t.reqs.length, 1);
+  await t.answer(report([startSample(1, T0)]));
+  assert.deepEqual(values, {cpu: "—%", memory: "26/69GB"});
+  assert.equal(t.card("cpu"), null, "no charts built for the folded button");
+  t.c.fire();
+  t.panel.open();
+  assert.equal(t.reqs.length, 1, "opening during a read shares the request");
+  assert.equal(await t.answer(report([sample(2, T0 + 5000)])), "/desk-api/system?run=r1&since=1");
+  assert.deepEqual(values, {cpu: "12%", memory: "26/69GB"});
+  t.card("processes").querySelector(".sysload").click();
+  await t.fail(503);
+  t.panel.close();
+  t.c.fire();
+  await t.answer(report([sample(3, T0 + 10000, { cpu: {used: 0}, memory: {used: 5600000000, total: 16000000000} })]));
+  assert.deepEqual(values, {cpu: "0%", memory: "6/16GB"});
+  assert.equal(t.reqs.length, 0, "folded panel does not read processes");
+  t.hidden = true;
+  t.panel.visibility();
+  assert.equal(t.c.pending.size, 0);
+  t.hidden = false;
+  t.panel.visibility();
+  await t.fail(503);
+  assert.deepEqual(values, {cpu: "—%", memory: "—/—GB"});
+  t.c.fire();
+  await t.answer(report([sample(1, T0 + 15000, { cpu: {used: 99.9}, memory: null })], { run: "r2" }));
+  assert.deepEqual(values, {cpu: "100%", memory: "—/—GB"});
+});
+
 test("opening reads at once, then every 5 seconds", async () => {
   const t = setup();
   t.panel.open();

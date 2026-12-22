@@ -20,15 +20,13 @@ import (
 // common Git directory of its worktree (shared by every linked worktree of the repository), or
 // the directory itself without Git. The reservation is kept on disk, one file per environment,
 // and never ends on its own: no other project can have the environment, after unpublishing or
-// a restart either. Only the reservation persists. Which demo serves the environment, with its
-// port, listener, grants and sessions, stays in memory like any other demo's, and each
-// publication is a demo of its own with a fresh random id.
+// a restart either.
 
 // envStore keeps the reservations in dir, a directory of this user's with mode 0700: one file
 // per environment, <environment>.json, mode 0600. A file appears whole or not at all (written
 // to a temporary file, then hard-linked into place, which fails if the name exists), and one
 // that cannot be read or does not check out refuses its environment to everyone.
-type envStore struct{ dir string }
+type envStore struct{ dir, publications string }
 
 type reservation struct {
 	Environment string    `json:"environment"`
@@ -38,7 +36,7 @@ type reservation struct {
 
 // errStore marks a reservation that could not be read or written: the control API reports
 // it as 503, and nothing is published.
-var errStore = errors.New("environment reservations unavailable")
+var errStore = errors.New("gateway state unavailable")
 
 type storeError struct{ msg string }
 
@@ -81,7 +79,11 @@ func openEnvStore(stateDir string) (*envStore, error) {
 			return nil, err
 		}
 	}
-	return &envStore{dir: dir}, nil
+	root, err := os.Lstat(stateDir)
+	if err != nil || !root.IsDir() || !ownedByMe(root) || root.Mode().Perm()&0022 != 0 {
+		return nil, fmt.Errorf("unsafe gateway state directory %s", stateDir)
+	}
+	return &envStore{dir: dir, publications: filepath.Join(stateDir, "publications.json")}, nil
 }
 
 func (s *envStore) path(env string) string { return filepath.Join(s.dir, env+".json") }

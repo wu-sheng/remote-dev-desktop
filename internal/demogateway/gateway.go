@@ -14,8 +14,7 @@
 //     before it is proxied to the app on 127.0.0.1:<port>;
 //   - on a loopback host, GET /healthz for HAProxy's probes.
 //
-// Demos, grants and sessions are in memory: a restart forgets them all. Only the reservations
-// of static environments are kept on disk.
+// Publications persist until revoked. Visitor grants and sessions live only in memory.
 package demogateway
 
 import (
@@ -100,8 +99,8 @@ type Options struct {
 	// such as docker-proxy publishing a container: the operator's DEMO_ROOT_PORTS. None by
 	// default. A reserved or privileged port here is an error.
 	RootPorts []int
-	// StateDir keeps the reservations of static environments, in StateDir/environments. Empty,
-	// no environment can be published.
+	// StateDir stores publications and environment reservations. Without it, publications
+	// are in memory only and static environments are disabled.
 	StateDir string
 	Prober   Prober // reads this machine's listeners, the /proc one when nil
 	UID      int    // the user whose listeners may be demos, os.Getuid() when 0 or less
@@ -121,6 +120,7 @@ type Gateway struct {
 	rootPorts  map[int]bool
 	uid        uint32
 	probe      Prober
+	bootID     string
 	store      *envStore // nil without a StateDir
 	log        *slog.Logger
 	now        func() time.Time
@@ -223,6 +223,12 @@ func New(o Options) (*Gateway, error) {
 	if g.ttl <= 0 || g.ttl > MaxSessionTTL {
 		g.ttl = MaxSessionTTL
 	}
+	if g.store != nil {
+		if err := g.restore(); err != nil {
+			g.Close()
+			return nil, fmt.Errorf("restore publications: %w", err)
+		}
+	}
 	return g, nil
 }
 
@@ -243,7 +249,7 @@ func ParseRootPorts(s string) ([]int, error) {
 	return out, nil
 }
 
-// Run prunes expired grants and sessions until ctx ends, then revokes every demo, which
+// Run prunes expired grants and sessions until ctx ends, then drains every demo, which
 // closes the streams still proxied.
 func (g *Gateway) Run(ctx context.Context) {
 	t := time.NewTicker(30 * time.Second)
@@ -261,7 +267,7 @@ func (g *Gateway) Run(ctx context.Context) {
 	}
 }
 
-// Close revokes every demo and refuses new ones.
+// Close drains connections without unpublishing sites on disk.
 func (g *Gateway) Close() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -339,7 +345,7 @@ func (e conflictError) Is(t error) bool {
 // of the project and on any port, and one still running is a conflict. A listener another
 // demo publishes already is a conflict whichever kind either demo is, so a demo of one kind is
 // never handed back for the other.
-func (g *Gateway) register(r registration) (out Demo, created bool, err error) {
+func (g *Gateway) register(r registration, resumeID string, inode uint64) (out Demo, created bool, err error) {
 	pin, err := g.checkTarget(r.Port)
 	if err != nil {
 		return Demo{}, false, err
@@ -348,6 +354,14 @@ func (g *Gateway) register(r registration) (out Demo, created bool, err error) {
 	defer g.mu.Unlock()
 	if g.closed {
 		return Demo{}, false, errClosed
+	}
+	// Managed apps can reconnect their own socket, but can never undo an unpublish.
+	if resumeID != "" {
+		d := g.demos[resumeID]
+		if d == nil || d.Name != r.Name || d.Session != r.Session || d.Root != r.Root ||
+			d.Port != r.Port || d.Environment != r.Environment || d.project != r.Project || pin.Inode != inode {
+			return Demo{}, false, conflictError{"publication or listener no longer matches"}
+		}
 	}
 	claim := false
 	if r.Environment != "" {
@@ -362,7 +376,14 @@ func (g *Gateway) register(r registration) (out Demo, created bool, err error) {
 		identical := mine && d.Name == r.Name && d.Session == r.Session && d.Root == r.Root && d.project == r.Project
 		switch {
 		case identical && d.Port == r.Port && d.pin == pin:
-			d.SessionName, d.Branch = r.SessionName, r.Branch
+			if d.SessionName != r.SessionName || d.Branch != r.Branch {
+				next := *d
+				next.SessionName, next.Branch = r.SessionName, r.Branch
+				if err := g.saveLocked(d, &next); err != nil {
+					return Demo{}, false, err
+				}
+				d.SessionName, d.Branch = r.SessionName, r.Branch
+			}
 			return g.snapshot(d, StatusRunning), false, nil
 		case mine && g.listening(d.Port, d.pin):
 			if r.Environment != "" {
@@ -390,11 +411,28 @@ func (g *Gateway) register(r registration) (out Demo, created bool, err error) {
 		}
 		g.log.Info("environment reserved", "environment", r.Environment)
 	}
+	id := g.newIDLocked()
+	// Reconnecting the same publication preserves the URL. Revoke all visitor
+	// credentials and streams for the old socket before serving its replacement.
+	if stale != nil && stale.Name == r.Name && stale.Session == r.Session && stale.Root == r.Root && stale.Port == r.Port {
+		id = stale.ID
+	}
+	d := g.makeDemo(id, r, pin)
+	if err := g.saveLocked(stale, d); err != nil {
+		d.cancel()
+		d.transport.CloseIdleConnections()
+		return Demo{}, false, err
+	}
 	if stale != nil {
 		g.revokeLocked(stale)
 		g.log.Info("demo replaced", "demo", stale.ID, "name", stale.Name)
 	}
-	id := g.newIDLocked()
+	g.attach(d)
+	g.log.Info("demo published", "demo", id, "name", r.Name, "port", r.Port, "session", r.Session, "environment", r.Environment)
+	return g.snapshot(d, StatusRunning), stale == nil || stale.ID != id, nil
+}
+
+func (g *Gateway) makeDemo(id string, r registration, pin Socket) *demo {
 	label := id
 	if r.Environment != "" {
 		label = r.Environment
@@ -408,12 +446,14 @@ func (g *Gateway) register(r registration) (out Demo, created bool, err error) {
 		seq: g.seq, pin: pin, ctx: ctx, cancel: cancel,
 	}
 	g.buildProxy(d)
-	g.demos[id] = d
-	if r.Environment != "" {
-		g.envs[r.Environment] = d
+	return d
+}
+
+func (g *Gateway) attach(d *demo) {
+	g.demos[d.ID] = d
+	if d.Environment != "" {
+		g.envs[d.Environment] = d
 	}
-	g.log.Info("demo published", "demo", id, "name", r.Name, "port", r.Port, "session", r.Session, "environment", r.Environment)
-	return g.snapshot(d, StatusRunning), true, nil
 }
 
 // checkReservationLocked checks that r's project may publish r's environment. claim is true
@@ -440,19 +480,22 @@ func reservedConflict(res reservation) error {
 }
 
 // unregister revokes demo id. With owner set, only a demo of that session.
-func (g *Gateway) unregister(id, owner string) (found, allowed bool) {
+func (g *Gateway) unregister(id, owner string) (found, allowed bool, err error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	d := g.demos[id]
 	if d == nil {
-		return false, false
+		return false, false, nil
 	}
 	if owner != "" && owner != d.Session {
-		return true, false
+		return true, false, nil
+	}
+	if err := g.saveLocked(d, nil); err != nil {
+		return true, true, err
 	}
 	g.revokeLocked(d)
 	g.log.Info("demo revoked", "demo", id, "name", d.Name)
-	return true, true
+	return true, true, nil
 }
 
 // list reports every demo, the oldest first, each with its listener checked now.

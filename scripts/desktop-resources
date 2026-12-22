@@ -584,7 +584,7 @@ def install(host, opts):
         for unit in moves:
             print(f"  systemctl --user restart {unit}")
         notes = {"file-gateway.service": "check no file transfer is in flight first",
-                 "demo-gateway.service": "it unpublishes every published demo; check them first"}
+                 "demo-gateway.service": "it ends visitor sessions. Check published sites first and migrate any in-memory sites"}
         for unit in moves:
             if unit in notes:
                 print(f"  {unit}: {notes[unit]}")

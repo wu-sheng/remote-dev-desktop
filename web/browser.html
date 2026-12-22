@@ -1,0 +1,375 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Browser · Remote Development Desktop</title>
+<style>
+:root{color-scheme:dark;--bg:#0b0d12;--panel:#11151e;--line:#2b3340;--ink:#e9ecf1;--dim:#a3adbd;--gold:#efb55a;--green:#56ceb3}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 system-ui,sans-serif}
+button,input,select,a{font:inherit;color:inherit}
+button,input,select{border:1px solid var(--line);border-radius:7px;background:#181e29;padding:7px 12px;min-width:0}
+button{cursor:pointer}button:hover{border-color:var(--gold)}button:disabled{opacity:.5;cursor:default}
+button.primary{background:var(--gold);color:#16100a;border-color:transparent;font-weight:650}
+:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+header,nav,form,.row,footer{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header,nav{padding:10px 18px;border-bottom:1px solid var(--line);background:var(--panel)}
+header strong{font-size:16px}header a{color:var(--dim);text-decoration:none}header a:hover{color:var(--ink)}
+header b{color:var(--gold)}.grow{flex:1;min-width:0}
+h1{font-size:25px;letter-spacing:-.5px;margin:2px 0}h2{font-size:18px;margin:0}
+p{margin:6px 0 16px;color:var(--dim)}
+main{width:min(760px,94%);margin:7vh auto 0}
+.card,dialog{border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:12px;padding:20px}
+#profiles{margin-top:18px}article{margin-bottom:10px}article strong{font-size:16px;overflow-wrap:anywhere}
+article small{display:block;color:var(--dim);font-size:13px}
+#status{font-size:13px;color:var(--green)}
+#tabs{max-width:260px}#address{flex:1;min-width:190px}#url{flex:1;min-width:100px}
+body{height:100dvh;display:flex;flex-direction:column}
+#view{flex:1;min-height:0;display:flex;flex-direction:column}
+#stage{position:relative;flex:1;min-height:120px;background:#07090d}
+#screen{position:absolute;inset:0;width:100%;height:100%;display:block;background:#171d27;cursor:default;user-select:none}
+#origin{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#screen:focus{outline:1px solid var(--green);outline-offset:-1px}
+footer{padding:8px 18px;color:var(--dim);font-size:12px}
+#notice{padding:10px 18px;background:#382525;color:#ffc3b9;overflow-wrap:anywhere}
+dialog{width:min(600px,95vw)}
+#search{width:100%}#grants h3{position:sticky;top:0;background:#1c2430;margin:0;padding:6px 10px;color:var(--gold);font-size:14px}
+#grants h4{margin:8px 10px;color:var(--dim)}
+#grants label{padding:8px;border-radius:6px}#grants label:hover{background:#1b222e}
+#grants label:has(:checked){background:#18302f}
+#requests{margin:20px 0}#requests h2{margin-bottom:10px;color:var(--gold)}
+.request{border-color:#75542d;overflow-wrap:anywhere}.request p{white-space:pre-wrap}
+#selected,#resolution{color:var(--dim);font-size:12px}
+@media(max-width:600px){article .grow,footer .grow{flex-basis:100%}footer .hint{display:none}main{margin-top:18px}}
+dialog::backdrop{background:#05070ac9}#grants{overflow:auto;max-height:42vh;margin:14px auto}
+label{display:flex;align-items:center;gap:8px;padding:7px 0;overflow-wrap:anywhere}
+label input{accent-color:var(--gold)}label small{font-family:monospace;color:var(--dim)}
+[hidden]{display:none!important}
+@media(max-width:800px){header,nav{padding:9px;gap:6px}button,input,select{padding:7px 9px}#address{flex-basis:100%}#screen{width:100%}#stage{min-height:0}#identity{flex-basis:100%}}
+</style>
+</head>
+<body>
+<header><a id="desktopLink" href="/desktop" title="Return to desktop">Desktop</a><b>/</b><strong>Browser</strong>
+<span class="grow" id="identity"></span><span id="status" role="status"></span>
+<div class="row" id="actions" hidden><button id="sharing">Session access</button><button id="stop">Stop</button><button id="release" class="primary">Release control</button></div>
+</header>
+<div id="notice" role="alert" hidden></div>
+<main id="home">
+<h1>Browser profiles</h1>
+<p>Each profile keeps its own website logins on this VM. You control which AoE sessions can use it.</p>
+<section id="requests" hidden></section>
+<section class="card">
+<form id="create"><input id="name" class="grow" required maxlength="32" pattern="[a-z][a-z0-9\-]{0,31}" aria-label="Profile name" placeholder="Profile name, e.g. company" autocomplete="off"><button class="primary">Create profile</button></form>
+<small>New profiles created here are private. Use lowercase letters, numbers and hyphens.</small>
+</section>
+<div id="profiles"></div>
+<button id="refresh">Refresh</button>
+</main>
+<section id="view" hidden>
+<nav><select id="tabs" aria-label="Tabs"></select><button id="newTab" title="New tab">+</button><button id="closeTab" title="Close tab">×</button><button id="back" title="Back">←</button>
+<form id="address"><input id="url" placeholder="Enter a website address" aria-label="Website address" autocomplete="off" spellcheck="false" required><button>Go</button></form></nav>
+<div id="stage"><canvas id="screen" width="0" height="0" tabindex="0" aria-label="Remote Chromium page. Click a field to type or paste."></canvas></div>
+<footer><span class="grow" id="origin"></span><span id="resolution"></span><span class="hint">Click the page to type or paste. Release control to let authorized agents use this profile.</span></footer>
+</section>
+<dialog id="access">
+<h2 id="accessTitle">AoE session access</h2>
+<p>Selected sessions can see and operate signed-in websites after you release control. Clear all selections to make the profile private.</p>
+<input type="search" id="search" placeholder="Search sessions by name or ID" aria-label="Search sessions by name or ID" autocomplete="off">
+<div id="grants"></div><p id="empty" hidden>No matching sessions</p>
+<div class="row"><span class="grow" id="selected"></span><button id="cancel">Cancel</button><button id="save" class="primary">Save access</button></div>
+</dialog>
+<script>/*desktop-workspaces.js*/</script>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const client = crypto.randomUUID();
+let profile='', active=false, lastTabs='', generation=0, timer, chain=Promise.resolve();
+const notice = text => { $('notice').textContent=text; $('notice').hidden=!text; };
+function error(e){notice(e.message || 'Could not connect. Try again.');}
+async function post(path,body,signal){
+  const r=await fetch('/desk-api/browser/'+path,{method:'POST',cache:'no-store',credentials:'same-origin',signal,
+    headers:{'Content-Type':'application/json','X-Desk-Request':'1'},body:JSON.stringify(body)});
+  if(r.status===401) {
+    if(embedded)parent.postMessage('browserLoginRequired',location.origin);
+    else location.replace('/login?next='+encodeURIComponent(location.pathname+location.hash));
+    throw Error('Sign in again.');
+  }
+  if(!r.ok)throw Error('Browser unavailable. Try refreshing this page.');
+  return r;
+}
+async function request(op,args={},id=profile){
+  const r=await post('control',{...args,op,client,profile:id});
+  const data=await r.json();
+  if(data.error)throw Error(data.error);
+  return data;
+}
+function render(s){
+  $('status').textContent=s.allowed.length ? s.allowed.length+(s.allowed.length===1?' session authorized':' sessions authorized') : 'Private';
+  const key=JSON.stringify(s.tabs);
+  if(key===lastTabs)return;
+  lastTabs=key;
+  const current=s.tabs.find(t=>t.active);
+  $('origin').textContent=current?.origin || 'New tab';
+  if(document.activeElement!==$('url')) $('url').value=current?.origin||'';
+  $('tabs').replaceChildren(...s.tabs.map(t=>new Option((t.index+1)+' · '+(t.origin||'New tab'),t.index,false,t.active)));
+}
+const embedded=window!==parent;
+let selected=!embedded || !window.frameElement?.hidden;
+const visible=()=>selected && !document.hidden;
+const el=(tag,text,cls='')=>{const e=document.createElement(tag);e.textContent=text;e.className=cls;return e;};
+const actionButton=(label,onclick,cls='')=>{const b=el('button',label,cls);b.onclick=onclick;return b;};
+const sessionName=s=>s.title || s.branch || s.id;
+async function sessions(){
+  const r=await fetch(DeskWorkspaces.SESSIONS_URL,{cache:'no-store'});
+  if(!r.ok)throw Error('Unable to list AoE sessions.');
+  const env=await r.json();
+  if(!Array.isArray(env.sessions))throw Error('Unable to list AoE sessions.');
+  const groups=DeskWorkspaces.menuGroups(env,Date.now(),true).groups;
+  const names=new Map();
+  for(const group of groups)for(const section of group.sections)for(const s of section.sessions){
+    names.set(s.id,[group.title,section.title,sessionName(s)].filter(Boolean).join(' / '));
+  }
+  return {groups,names};
+}
+let revision=0, previous='';
+async function refresh(){
+  const rev=++revision;
+  const {profiles}=await request('list');
+  const pending=profiles.flatMap(p=>(p.pending||[]).map(r=>({...r,profile:p.profile})));
+  const names=pending.length?await sessions().then(d=>d.names).catch(()=>new Map()):new Map();
+  if(rev!==revision||active)return;
+  const key=JSON.stringify([profiles,[...names],location.hash]);
+  if(previous===key)return;
+  previous=key;
+  $('requests').replaceChildren();$('requests').hidden=!pending.length;
+  if(pending.length)$('requests').append(el('h2','Access requests ('+pending.length+')'));
+  for(const item of pending){
+    const row=el('article','','card request');
+    row.append(el('strong',item.profile),el('div',names.get(item.session)||'Unknown session'),
+      el('small',item.session+' · '+new Date(item.requested_at).toLocaleString()),el('p',item.reason));
+    const decide=async approve=>{
+      row.inert=true;
+      try{
+        await request('decide',{id:item.id,approve},item.profile);
+        notice('');await refresh();
+      }catch(e){error(e);}finally{row.inert=false;}
+    };
+    const buttons=el('div','','row');
+    buttons.append(el('small','Grants access to all logins in this profile.','grow'),
+      actionButton('Reject',()=>decide(false)),actionButton('Approve',()=>decide(true),'primary'));
+    buttons.lastChild.disabled=!names.has(item.session);
+    row.append(buttons);$('requests').append(row);
+  }
+  $('profiles').replaceChildren();
+  for(const p of profiles){
+    const row=el('article','','row card'),info=el('div','','grow');
+    const note=[p.status,p.controlled_by?'Controlled by '+p.controlled_by:'Available',
+      p.allowed.length?p.allowed.length+(p.allowed.length===1?' session authorized':' sessions authorized'):'Private'].join(' · ');
+    info.append(el('strong',p.profile),el('small',note));
+    row.append(info,actionButton('Session access',()=>access(p.profile)),
+      actionButton(p.controlled_by?'Take control':'Open',()=>start('attach',p.profile),location.hash==='#'+p.profile?'primary':''));
+    $('profiles').append(row);
+  }
+}
+async function home(){
+  active=false;generation++;stopStream();profile='';lastTabs='';
+  $('actions').hidden=$('view').hidden=true;
+  $('home').hidden=false;screenEl.width=0;$('identity').textContent=$('status').textContent='';
+  $('access').close();previous='';
+  await refresh();
+}
+async function start(op,id){
+  notice('');$('status').textContent='Connecting…';
+  $('home').inert=true;
+  try{
+    const s=await request(op,{},id);
+    profile=s.profile;active=true;generation++;
+    history.replaceState(null,'','#'+profile);
+    $('identity').textContent=profile;$('home').hidden=true;$('actions').hidden=$('view').hidden=false;
+    render(s);restart(0);$('url').focus();
+  }catch(e){error(e);$('status').textContent='';}
+  finally{$('home').inert=false;}
+}
+const screenEl=$('screen');
+let connection,cssSize,watchdog;
+function stopStream(){
+  clearTimeout(timer);clearTimeout(watchdog);
+  connection?.abort();connection=null;cssSize=null;
+}
+function restart(delay=120){
+  stopStream();
+  if(active && visible())timer=setTimeout(stream,delay);
+}
+async function stream(){
+  if(!active || !visible())return;
+  const controller=connection=new AbortController();
+  const stage=$('stage'),w=stage.clientWidth,h=stage.clientHeight;
+  const fit=Math.min(1,2560/w,1600/h);
+  const size={width:Math.max(1,Math.round(w*fit)),height:Math.max(1,Math.round(h*fit)),
+    scale:Math.max(1,Math.min(3,devicePixelRatio))};
+  const current=()=>connection===controller;
+  const timeout=()=>{clearTimeout(watchdog);watchdog=setTimeout(()=>restart(),12000);};
+  let retry=80;
+  try{
+    timeout();
+    const r=await post('stream',{...size,client,profile},controller.signal);
+    if(!r.headers.get('Content-Type')?.includes('application/octet-stream')){
+      throw Error((await r.json()).error||'Stream unavailable.');
+    }
+    const reader=r.body.getReader(),decoder=new TextDecoder();
+    let buf=new Uint8Array(4),used=0,header=true,ready=false;
+    while(current()){
+      const {done,value}=await reader.read();
+      if(done)break;
+      if(!current())return;
+      timeout();
+      for(let offset=0;offset<value.length;){
+        const count=Math.min(buf.length-used,value.length-offset);
+        buf.set(value.subarray(offset,offset+count),used);
+        used+=count;offset+=count;
+        if(used!==buf.length)continue;
+        used=0;
+        if(header){
+          const len=new DataView(buf.buffer).getUint32(0);
+          if(!len||len>16*1024*1024)throw Error('Invalid frame.');
+          buf=new Uint8Array(len);header=false;continue;
+        }
+        if(buf[0]===255){
+          const img=await createImageBitmap(new Blob([buf],{type:'image/jpeg'}));
+          if(!current()){img.close();return;}
+          if(screenEl.width!==img.width||screenEl.height!==img.height){
+            screenEl.width=img.width;screenEl.height=img.height;
+          }
+          screenEl.getContext('2d',{alpha:false}).drawImage(img,0,0);
+          img.close();cssSize=size;
+          $('resolution').textContent=screenEl.width+' × '+screenEl.height;
+          if(!ready){ready=true;notice('');}
+        }else render(JSON.parse(decoder.decode(buf)));
+        header=true;buf=new Uint8Array(4);
+      }
+    }
+  }catch(e){
+    if(!current())return;
+    if(e.message.includes('held elsewhere')){home().catch(error);error(e);return;}
+    error(e);retry=1500;
+  }finally{
+    if(current())restart(retry);
+  }
+}
+new ResizeObserver(()=>restart()).observe($('stage'));
+function visibility(){
+  restart(0);
+  if(!active&&visible())refresh().catch(error);
+}
+document.addEventListener('visibilitychange',visibility);
+window.addEventListener('resize',()=>restart());
+if(embedded){
+  $('desktopLink').textContent='AoE';
+  $('desktopLink').onclick=e=>{e.preventDefault();parent.postMessage('returnToAoE',location.origin);};
+  window.addEventListener('message',e=>{
+    if(e.origin!==location.origin || e.source!==parent || typeof e.data?.browserVisible!=='boolean')return;
+    selected=e.data.browserVisible;
+    if(!active&&/^#[a-z][a-z0-9-]{0,31}$/.test(e.data.profileHash))history.replaceState(null,'',e.data.profileHash);
+    visibility();
+  });
+}
+setInterval(()=>{if(!active&&visible()&&!$('access').open)refresh().catch(error);},5000);
+function action(op,args={}){
+  const g=generation;
+  chain=chain.then(async()=>{
+    if(!active||g!==generation)return;
+    const s=await request(op,args);
+    if(g!==generation)return;
+    if(op==='release'||op==='stop'){await home();return;}
+    render(s);notice('');
+  }).catch(error);
+}
+$('create').onsubmit=e=>{e.preventDefault();start('create',$('name').value);};
+$('refresh').onclick=()=>{notice('');home().catch(error);};
+$('release').onclick=()=>action('release');
+$('stop').onclick=()=>{if(confirm('Stop this browser? Open tabs will close. Saved site data will remain.'))action('stop');};
+$('address').onsubmit=e=>{
+  e.preventDefault();let url=$('url').value.trim();
+  if(!/^https?:\/\//i.test(url)) url='https://'+url;
+  action('navigate',{url});$('screen').focus();
+};
+$('tabs').onchange=()=>action('tab',{index:Number($('tabs').value)});
+$('newTab').onclick=()=>{action('new');$('url').value='';$('url').focus();};
+$('closeTab').onclick=()=>action('close');
+$('back').onclick=()=>action('back');
+function point(e){
+  const r=screenEl.getBoundingClientRect();
+  return {x:Math.floor(cssSize.width*(e.clientX-r.left)/r.width),y:Math.floor(cssSize.height*(e.clientY-r.top)/r.height)};
+}
+screenEl.onclick=e=>{if(!cssSize)return;screenEl.focus();action('click',point(e));};
+screenEl.addEventListener('wheel',e=>{e.preventDefault();if(cssSize)action('scroll',{...point(e),delta:Math.round(e.deltaY)});},{passive:false});
+screenEl.onkeydown=e=>{
+  if(!cssSize||e.isComposing||['Shift','Control','Alt','Meta'].includes(e.key))return;
+  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='v')return;
+  if(e.key.length===1&&!e.ctrlKey&&!e.metaKey&&!e.altKey){
+    e.preventDefault();action('insert',{text:e.key});return;
+  }
+  if(['Tab','Enter','Escape','Backspace','Delete','Home','End','PageUp','PageDown','ArrowUp','ArrowRight','ArrowDown','ArrowLeft'].includes(e.key)||
+    ((e.ctrlKey||e.metaKey)&&['a','z'].includes(e.key))){
+    e.preventDefault();action('press',{key:((e.ctrlKey||e.metaKey)?'Control+':'')+(e.shiftKey?'Shift+':'')+e.key});
+  }
+};
+screenEl.onpaste=e=>{e.preventDefault();if(cssSize)action('insert',{text:e.clipboardData.getData('text/plain')});};
+let editing;
+async function access(id){
+  const g=generation;
+  try{
+    const [s,{groups,names}]=await Promise.all([request('status',{},id),sessions()]);
+    if(g!==generation||$('access').open)return;
+    editing=s;
+    $('accessTitle').textContent='Session access · '+id;
+    $('search').value='';$('grants').replaceChildren();
+    const missing=s.allowed.filter(id=>!names.has(id)).map(id=>({id,title:'Unavailable session'}));
+    if(missing.length)groups.push({title:'Unavailable',sections:[{sessions:missing}]});
+    for(const group of groups){
+      const box=el('section','');
+      box.append(el('h3',group.title));
+      for(const section of group.sections){
+        const block=el('div','');
+        if(section.title)block.append(el('h4',section.title));
+        for(const session of section.sessions){
+          if(!/^[a-f0-9]{16}$/.test(session.id))continue;
+          const label=el('label',''),input=document.createElement('input');
+          input.type='checkbox';input.value=session.id;input.checked=s.allowed.includes(session.id);
+          label.append(input,el('span',sessionName(session),'grow'),el('small',session.id));
+          block.append(label);
+        }
+        box.append(block);
+      }
+      $('grants').append(box);
+    }
+    filter();$('access').showModal();$('search').focus();
+  }catch(e){error(e);}
+}
+function filter(){
+  const q=$('search').value.trim().toLowerCase();
+  const list=$('grants');
+  for(const label of list.querySelectorAll('label'))label.hidden=!label.textContent.toLowerCase().includes(q);
+  for(const group of list.querySelectorAll('section,div'))group.hidden=!group.querySelector('label:not([hidden])');
+  $('empty').hidden=!!list.querySelector('label:not([hidden])');
+  $('selected').textContent=list.querySelectorAll('input:checked').length+' selected';
+}
+$('search').oninput=filter;
+$('grants').onchange=filter;
+$('sharing').onclick=()=>access(profile);
+$('cancel').onclick=()=>$('access').close();
+$('save').onclick=async()=>{
+  $('save').disabled=true;
+  try{
+    const allowed=[...$('grants').querySelectorAll('input:checked')].map(v=>v.value);
+    const s=await request('access',{allowed,expected:editing.allowed},editing.profile);
+    $('access').close();notice('');
+    if(active&&profile===s.profile)render(s);else if(!active)await refresh();
+  }catch(e){$('access').close();error(e);}
+  finally{$('save').disabled=false;}
+};
+home().catch(error);
+</script>
+</body>
+</html>

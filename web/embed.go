@@ -81,9 +81,17 @@ var TransfersCSS []byte
 // transfersCSSMark is where the desktop page's style sheet takes TransfersCSS.
 const transfersCSSMark = "/*desktop-transfers.css*/"
 
+//go:embed desktop-tokens.js
+var tokensScript []byte
+
+//go:embed desktop-tokens.css
+var tokensCSS []byte
+
 // Desktop is the desktop frame page with its menu and phone controls.
 var Desktop = []byte(strings.NewReplacer(
 	scriptMark, string(DesktopScript),
+	"/*desktop-tokens.js*/", string(tokensScript),
+	"/*desktop-tokens.css*/", string(tokensCSS),
 	systemMark, string(SystemScript),
 	sendBarMark, string(SendBarScript),
 	demosMark, string(DemosScript),
@@ -125,3 +133,9 @@ func Render(page []byte, owner string) []byte {
 	}
 	return bytes.ReplaceAll(page, []byte(ownerMark), []byte(name))
 }
+
+//go:embed browser.html
+var browserPage []byte
+
+// Browser reuses the desktop sidebar grouping for profile access.
+var Browser = bytes.Replace(browserPage, []byte(scriptMark), DesktopScript, 1)

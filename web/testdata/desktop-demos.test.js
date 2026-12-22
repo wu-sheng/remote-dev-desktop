@@ -35,7 +35,7 @@ function setup() {
   doc.body.appendChild(box);
   const t = { win, doc, box, reqs: [], signedOut: 0, closed: 0 };
   t.panel = D.createDemoPanel({
-    doc, container: box,
+    doc, container: box, onCount: count => { t.count = count; },
     fetch: (url, init) => new Promise((resolve, reject) => { t.reqs.push({ url, init: init || {}, resolve, reject }); }),
     signedOut: () => { t.signedOut++; }, onClose: () => { t.closed++; },
   });
@@ -353,4 +353,33 @@ test("the menu opens under its control, inside the window and its safe areas", (
   const land = W.placeMenu({ left: 700, bottom: 44 }, { width: 844, height: 390, insets: { left: 47, right: 47, bottom: 21 } }, { maxWidth: 640 });
   assert.equal(land.left + land.width <= 844 - 47 - 8, true);
   assert.equal(land.left >= 47 + 8, true);
+});
+
+test("count includes offline sites, ignores stale reads and survives a gateway outage", async () => {
+  const t = setup();
+  t.panel.refreshCount();
+  t.panel.refreshCount();
+  assert.equal(t.reqs.length, 1);
+  await t.answer(200, { demos: fixture() });
+  assert.equal(t.count, 4);
+  t.panel.refreshCount();
+  await t.answer(503, { state: "offline" });
+  assert.equal(t.count, 4);
+  t.panel.refreshCount();
+  t.panel.open();
+  await t.answer(200, { demos: [] });
+  assert.equal(t.count, 4);
+  await t.answer(200, { demos: [demo()] });
+  assert.equal(t.count, 1);
+  t.q(".danger").click();
+  const confirm = t.q(".dconfirm");
+  t.panel.refreshCount();
+  await t.answer(200, { demos: fixture() });
+  is(t.q(".dconfirm"), confirm);
+  assert.equal(confirm.hidden, false);
+  assert.equal(t.count, 4);
+  t.panel.close();
+  t.panel.refreshCount();
+  await t.answer(200, { demos: [] });
+  assert.equal(t.count, 0);
 });

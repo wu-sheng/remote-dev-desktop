@@ -5,7 +5,7 @@
 // HAProxy proxies to its loopback listener (--listen): the site's /demo/ entry after the
 // sign-in, and everything on the demo hosts, which the gateway checks itself. desktop-server
 // and the MCP tool register demos through its control API on a private Unix socket
-// (--socket). Demos live in memory only; the reservations of static environments, which tie
+// (--socket). Published sites and the reservations of static environments, which tie
 // each environment to the project that first published it, are kept in --state-dir
 // (~/.local/state/remote-dev-desktop/demo-gateway by default).
 //
@@ -36,7 +36,7 @@ func main() {
 	listen := flag.String("listen", "127.0.0.1:8091", "loopback address HAProxy proxies demo traffic to")
 	socket := flag.String("socket", demogateway.DefaultSocketPath(), "the control API's Unix socket, for desktop-server and the MCP tool")
 	site := flag.String("site", demogateway.DefaultSite, "the desktop's origin; demos are served at https://<id>.demo.<its host>")
-	stateDir := flag.String("state-dir", demogateway.DefaultStateDir(), "where the reservations of static environments are kept, in <dir>/environments")
+	stateDir := flag.String("state-dir", demogateway.DefaultStateDir(), "where published sites and static environment reservations are kept")
 	debug := flag.Bool("debug", false, "log debug messages")
 	flag.Usage = func() {
 		fmt.Fprintf(flag.CommandLine.Output(), "Usage:\n  demo-gateway [flags]\n\nFlags:\n")

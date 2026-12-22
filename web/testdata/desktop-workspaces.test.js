@@ -786,3 +786,15 @@ test("the code view in the panel closes it by message; other windows cannot", as
   await tick();
   assert.equal(d.panel.isOpen(), false);
 });
+
+test("browser access includes old idle sessions in AoE order and excludes archived or trashed sessions", () => {
+  const env = fixture();
+  const names = () => W.menuGroups(env, NOW, true).groups.flatMap(g => g.sections.flatMap(sec => sec.sessions.map(s => s.title)));
+  const old = env.sessions.find(s => s && s.title === "Old idle");
+  assert.ok(names().indexOf(old.title) >= 0 && names().indexOf(old.title) < names().indexOf("API refactor"));
+  for (const key of ["archived_at", "trashed_at"]) {
+    old[key] = new Date(NOW).toISOString();
+    assert.ok(!names().includes(old.title));
+    delete old[key];
+  }
+});

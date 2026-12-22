@@ -37,6 +37,10 @@ function makeDoc() {
   const doc = {
     documentElement: root, activeElement: null,
     querySelectorAll(sel) {
+      if (sel === '[data-testid="live-updates-status"], [role="alert"] > span') {
+        return all(root).filter((x) => x.attrs["data-testid"] === "live-updates-status" ||
+          (x.attrs.tag === "span" && x.parentNode.attrs.role === "alert"));
+      }
       assert.strictEqual(sel, 'button[data-testid="acp-reconnect"]');
       return all(root).filter((x) => x.attrs.tag === "button" && x.attrs["data-testid"] === "acp-reconnect");
     }
@@ -64,7 +68,7 @@ const btn = (parent, extra) => el(Object.assign({ tag: "button", "data-testid": 
 
 test("no button: not lost; a visible AoE reconnect button: lost", () => {
   const t = setup();
-  assert.deepStrictEqual(t.link.check(), { lost: false, count: 0, busy: false });
+  assert.deepStrictEqual(t.link.check(), { lost: false, count: 0, busy: false, delayed: false });
   const b = btn(t.frame.contentDocument.documentElement);
   t.observers[0].cb(); t.flush();
   assert.strictEqual(t.link.state().lost, true);
@@ -108,7 +112,7 @@ test("reconnect presses exactly the one button on screen, found anew", () => {
 test("a disabled button shows busy and is not pressed", () => {
   const t = setup(), b = btn(t.frame.contentDocument.documentElement);
   b.disabled = true;
-  assert.deepStrictEqual(t.link.check(), { lost: true, count: 1, busy: true });
+  assert.deepStrictEqual(t.link.check(), { lost: true, count: 1, busy: true, delayed: false });
   assert.strictEqual(t.link.reconnect(), false);
   assert.strictEqual(b.clicks, 0);
 });
@@ -118,7 +122,7 @@ test("several visible buttons: lost, but nothing is pressed", () => {
   const p1 = el({}, r), p2 = el({}, r);
   const b1 = btn(p1), b2 = btn(p2);
   d.activeElement = el({ tag: "textarea" }, p2);
-  assert.deepStrictEqual(t.link.check(), { lost: true, count: 2, busy: false });
+  assert.deepStrictEqual(t.link.check(), { lost: true, count: 2, busy: false, delayed: false });
   assert.strictEqual(t.link.reconnect(), false);
   assert.deepStrictEqual([b1.clicks, b2.clicks], [0, 0]);
   b1.shown = false;
@@ -163,6 +167,87 @@ test("desktop.html: the shortcut sits in the connection popover under its detail
   assert.match(html, /\.conn\[data-state="warn"\]/);
   assert.match(html, /<dt>AoE session<\/dt><dd id="connAoe">/);
   assert.match(html, /Use Reconnect in the affected pane/);
-  assert.strictEqual((src.match(/data-testid=/g) || []).length, 1, "only the reconnect selector");
+  assert.equal(L.SELECTOR, 'button[data-testid="acp-reconnect"]');
   assert.doesNotMatch(src, /fetch\(|reload\(|setInterval|location\.(href|assign|replace)|activeElement/);
+});
+
+test("dashboard notices prompt even without a session reconnect button", () => {
+  const t = setup(), root = t.frame.contentDocument.documentElement;
+  const notice = el({ "data-testid": "live-updates-status" }, root);
+  assert.equal(t.link.check().delayed, true);
+  assert.equal(t.link.reconnect(), false);
+  notice.shown = false;
+  const msg = el({ tag: "span" }, el({ role: "alert" }, root));
+  msg.textContent = "Failed to save";
+  assert.equal(t.link.check().delayed, false);
+  msg.textContent = "Daemon unreachable. Reconnecting…";
+  assert.equal(t.link.check().delayed, true);
+  msg.isConnected = false;
+  assert.equal(t.link.check().delayed, false);
+});
+
+test("short drops stay quiet and a dismissed reminder stays away until recovery", () => {
+  const shown = [], pending = new Set();
+  const reminder = L.createReminder({
+    setTimeout(fn, ms) { assert.equal(ms, 8000); pending.add(fn); return fn; },
+    clearTimeout(fn) { pending.delete(fn); }
+  }, (issue) => shown.push(issue));
+  function expire() { for (const fn of pending) { pending.delete(fn); fn(); } }
+  reminder.update("session");
+  reminder.update("");
+  expire();
+  assert.deepEqual(shown.filter(Boolean), []);
+  reminder.update("session");
+  const first = [...pending][0];
+  reminder.update("session");
+  reminder.update("offline");
+  assert.deepEqual([...pending], [first]);
+  expire();
+  assert.equal(shown.at(-1), "offline");
+  reminder.update("session");
+  assert.equal(shown.at(-1), "session");
+  reminder.dismiss();
+  reminder.update("offline");
+  expire();
+  assert.equal(shown.at(-1), "");
+  reminder.update("");
+  reminder.update("session");
+  expire();
+  assert.equal(shown.at(-1), "session");
+  reminder.update("");
+  assert.equal(shown.at(-1), "");
+});
+
+test("AoE expiry signal and early token form reach the desktop only from its current frame", () => {
+  const t = setup();
+  let expired = 0;
+  const link = L.createAoeLink({win: t.win, frame: () => t.frame, onExpired: () => expired++});
+  const input = el({});
+  input.shown = false;
+  function replaceFrame(origin) {
+    const doc = makeDoc(), win = Object.assign(new EventTarget(), t.fwinFor());
+    win.location.origin = origin;
+    doc.querySelector = selector => {
+      assert.equal(selector, 'form input#token[placeholder="Paste token or URL"]');
+      return input;
+    };
+    t.frame.contentDocument = doc;
+    t.frame.contentWindow = win;
+    link.check();
+    return win;
+  }
+  const original = replaceFrame(t.win.location.origin);
+  assert.equal(expired, 0);
+  original.dispatchEvent(new Event("aoe:token-expired"));
+  assert.equal(expired, 1);
+  input.shown = true;
+  const foreign = replaceFrame("https://elsewhere.example");
+  original.dispatchEvent(new Event("aoe:token-expired"));
+  foreign.dispatchEvent(new Event("aoe:token-expired"));
+  assert.equal(expired, 1);
+  const current = replaceFrame(t.win.location.origin);
+  assert.equal(expired, 2);
+  link.stop();
+  current.dispatchEvent(new Event("aoe:token-expired"));
+  assert.equal(expired, 2);
 });

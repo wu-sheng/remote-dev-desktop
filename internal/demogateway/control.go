@@ -35,7 +35,9 @@ func DefaultSocketPath() string {
 //	                    static environment "environment" and "project" too: 201 with the new Demo,
 //	                    or 200 with the same one already published; 409 for an environment
 //	                    reserved for another project or served by a running demo, 503 when its
-//	                    reservation cannot be read or written
+//	                    reservation or the publication catalog cannot be read or written.
+//	                    With resume_id, listener_inode and X-Demo-Session, reconnect
+//	                    only the specified existing publication and socket.
 //	DELETE /demos/{id}  revoke it at once: 204. With X-Demo-Session, only that session's.
 func (g *Gateway) ControlHandler() http.Handler {
 	mux := http.NewServeMux()
@@ -69,14 +71,16 @@ func (g *Gateway) createDemo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Name        string `json:"name"`
-		Port        int    `json:"port"`
-		Session     string `json:"session"`
-		SessionName string `json:"session_name"`
-		Root        string `json:"root"`
-		Branch      string `json:"branch"`
-		Environment string `json:"environment"`
-		Project     string `json:"project"`
+		Name          string `json:"name"`
+		Port          int    `json:"port"`
+		Session       string `json:"session"`
+		SessionName   string `json:"session_name"`
+		Root          string `json:"root"`
+		Branch        string `json:"branch"`
+		Environment   string `json:"environment"`
+		Project       string `json:"project"`
+		ResumeID      string `json:"resume_id"`
+		ListenerInode uint64 `json:"listener_inode"`
 	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10))
 	dec.DisallowUnknownFields()
@@ -108,7 +112,13 @@ func (g *Gateway) createDemo(w http.ResponseWriter, r *http.Request) {
 		controlError(w, http.StatusForbidden, "a session can publish demos for itself only")
 		return
 	}
-	d, created, err := g.register(reg)
+	if in.ResumeID != "" || in.ListenerInode != 0 {
+		if !idPattern.MatchString(in.ResumeID) || in.ListenerInode == 0 || who == "" {
+			controlError(w, http.StatusBadRequest, "resume requires a publication id, listener inode and session header")
+			return
+		}
+	}
+	d, created, err := g.register(reg, in.ResumeID, in.ListenerInode)
 	switch {
 	case errors.Is(err, errConflict):
 		controlError(w, http.StatusConflict, err.Error())
@@ -129,8 +139,10 @@ func (g *Gateway) deleteDemo(w http.ResponseWriter, r *http.Request) {
 		controlError(w, http.StatusBadRequest, SessionHeader+" must be one 16-character session id")
 		return
 	}
-	found, allowed := g.unregister(r.PathValue("id"), who)
+	found, allowed, err := g.unregister(r.PathValue("id"), who)
 	switch {
+	case err != nil:
+		controlError(w, http.StatusServiceUnavailable, err.Error())
 	case !found:
 		controlError(w, http.StatusNotFound, "no such demo")
 	case !allowed:

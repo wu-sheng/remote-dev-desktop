@@ -118,7 +118,8 @@ type ModelTotals struct {
 
 // DayTotals is Totals for one UTC day.
 type DayTotals struct {
-	Day string `json:"day"`
+	Day    string            `json:"day"`
+	Models map[string]Totals `json:"models,omitempty"` // token breakdown for the daily heatmap
 	Totals
 }
 

@@ -3,10 +3,9 @@
 // processes on demand (GET /desk-api/system/processes). desktop.html carries this script
 // inline, as it does desktop-workspaces.js; the tests in testdata/ run it under Node.
 //
-// While the panel is open and the page visible, it asks for new samples every 5 seconds;
-// closed or hidden, it asks for nothing. The server samples on its own every 5 seconds from
-// its start and keeps the last 15 minutes, so the first answer brings all of them, and every
-// open panel reads the server's one series. Every chart spans that whole window.
+// The toolbar and charts share one incremental read every five seconds while visible.
+// The server samples independently and keeps the last 15 minutes. Only an open panel
+// draws charts or refreshes the optional process list.
 (function (root, factory) {
   var api = factory();
   if (typeof module === "object" && module.exports) module.exports = api;
@@ -38,6 +37,15 @@
   function formatPercent(p) {
     if (!isNum(p)) return "—";
     return (p === 0 ? "0" : p < 10 ? p.toFixed(1) : String(Math.round(p))) + "%";
+  }
+  // The toolbar uses whole percentages and decimal GB. Keep missing values distinct from zero.
+  function summary(sample) {
+    var cpu = sample && sample.cpu, mem = sample && sample.memory;
+    return {
+      cpu: cpu && isNum(cpu.used) ? Math.round(cpu.used) + "%" : "—%",
+      memory: mem && isNum(mem.used) && isNum(mem.total) && mem.total > 0 ?
+        Math.round(mem.used / 1e9) + "/" + Math.round(mem.total / 1e9) + "GB" : "—/—GB"
+    };
   }
   // "1 d 21 h", "3 h 5 min", "12 min"
   function formatDuration(sec) {
@@ -415,9 +423,8 @@
   // is the time; o.onClose() is called by the panel's Close button. o.setTimeout and
   // o.clearTimeout default to the window's.
   //
-  // One timer and at most one request each for samples and processes: open() asks at once and
-  // then every interval, close() and a hidden page stop the timer, and visibility() picks up
-  // again when the page shows. The requests only read the server's samples; it takes them.
+  // With o.onSummary the toolbar reads even when the panel is folded.
+  // A hidden page stops the timer and visibility() resumes it immediately.
   function createSystemPanel(o) {
     var doc = o.doc, box = o.container;
     var setT = o.setTimeout || setTimeout, clearT = o.clearTimeout || clearTimeout;
@@ -434,7 +441,7 @@
     function stop() { if (timer != null) { clearT(timer); timer = null; } }
     function later(ms) {
       stop();
-      if (isOpen && !hidden()) timer = setT(function () { timer = null; poll(); }, ms);
+      if ((isOpen || o.onSummary) && !hidden()) timer = setT(function () { timer = null; poll(); }, ms);
     }
     // The next poll: every interval; after failures it waits longer, up to 30 seconds.
     function nextDelay() {
@@ -448,7 +455,7 @@
     function ask(u) { return new Promise(function (resolve) { resolve(o.getJSON(u)); }); }
 
     function poll() {
-      if (!isOpen || hidden() || inflight) return;
+      if ((!isOpen && !o.onSummary) || hidden() || inflight) return;
       inflight = true;
       stop();
       ask(url()).then(function (rep) {
@@ -461,10 +468,11 @@
         failures++;
       }).then(function () {
         inflight = false;
+        if (o.onSummary) o.onSummary(summary(failures ? null : samples[samples.length - 1]));
+        later(nextDelay());
         if (!isOpen) return;
         render();
-        later(nextDelay());
-        if (!failures && procs.shown) loadProcesses(true);
+        if (!failures && !hidden() && procs.shown) loadProcesses(true);
       });
     }
 
@@ -707,16 +715,16 @@
     }
     function close() {
       isOpen = false;
-      stop();
+      if (!o.onSummary) stop();
       if (v) v.cards.forEach(function (c) { c.chart.hide(); });
     }
     // The page was hidden or shown again.
     function visibility() {
-      if (!isOpen) return;
-      if (hidden()) { stop(); if (report) render(); }
+      if (hidden()) { stop(); if (isOpen && report) render(); }
       else poll();
     }
 
+    if (o.onSummary) poll();
     return { open: open, close: close, visibility: visibility, isOpen: function () { return isOpen; },
       samples: function () { return samples.slice(); } };
   }

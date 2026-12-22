@@ -309,7 +309,8 @@ SOFTWARE.
   // section's title is null when its sessions go straight under the group's header), each with
   // the sessions active in the last hour, in aoe's order. Grouping and order come from every
   // session, so what is left is shown where aoe's sidebar shows it.
-  function menuGroups(env, now) {
+  // Browser access also needs idle sessions, preserving the same sidebar order.
+  function menuGroups(env, now, includeIdle = false) {
     var sessions = (env && Array.isArray(env.sessions) ? env.sessions : []).filter(validSession);
     var view = (env && env.sidebar_view) || {};
     var groupBy = view.group_by === "group" ? "group" : "project"; // aoe's default is by repository
@@ -323,7 +324,7 @@ SOFTWARE.
       var out = [];
       slices.forEach(function (ws) {
         ws.sessions.forEach(function (s) {
-          if (!seen.has(s.id) && recentlyActive(s, now)) { seen.add(s.id); out.push(s); }
+          if (!seen.has(s.id) && (includeIdle ? s.archived_at == null && s.trashed_at == null : recentlyActive(s, now))) { seen.add(s.id); out.push(s); }
         });
       });
       return out;

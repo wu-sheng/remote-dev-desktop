@@ -76,7 +76,7 @@ func summarize(now time.Time, unit string, sources []buckets, last time.Time) *U
 	windows := map[string]time.Duration{"5h": 5 * time.Hour, "24h": 24 * time.Hour, "7d": 7 * 24 * time.Hour, "30d": retention}
 	u := &Usage{Unit: unit, Windows: map[string]Totals{}}
 	models := map[string]*ModelTotals{}
-	days := map[string]*Totals{}
+	days := map[string]*DayTotals{}
 	// The account's log files are merged first, so a model's hour is judged by its latest
 	// record in the whole account, however the records are split between files.
 	all := buckets{}
@@ -121,10 +121,18 @@ func summarize(now time.Time, unit string, sources []buckets, last time.Time) *U
 				day := time.Unix(h, 0).UTC().Format("2006-01-02")
 				dt := days[day]
 				if dt == nil {
-					dt = &Totals{}
+					dt = &DayTotals{Day: day}
 					days[day] = dt
 				}
 				dt.add(t.Totals)
+				if unit == "tokens" {
+					if dt.Models == nil {
+						dt.Models = make(map[string]Totals)
+					}
+					sum := dt.Models[model]
+					sum.add(t.Totals)
+					dt.Models[model] = sum
+				}
 			}
 		}
 	}
@@ -145,8 +153,8 @@ func summarize(now time.Time, unit string, sources []buckets, last time.Time) *U
 		}
 		return a.Model < b.Model
 	})
-	for day, t := range days {
-		u.Daily = append(u.Daily, DayTotals{Day: day, Totals: *t})
+	for _, t := range days {
+		u.Daily = append(u.Daily, *t)
 	}
 	sort.Slice(u.Daily, func(i, j int) bool { return u.Daily[i].Day < u.Daily[j].Day })
 	if !last.IsZero() {

@@ -284,7 +284,7 @@ func (g *Gateway) exchange(w http.ResponseWriter, r *http.Request, label string)
 			redirect(w, origin+"/")
 			return
 		}
-		p := pageData{Title: "This link has expired", Message: "Open the demo again from the desktop.",
+		p := pageData{Title: "Sign in again", Message: "This one-time sign-in link is no longer valid. Reopen the site to continue.",
 			Link: g.siteOrigin + "/desktop", LinkText: "Back to the desktop"}
 		if name != "" {
 			p.Link, p.LinkText = g.siteOrigin+"/demo/"+name+"/"+id, "Open "+name+" again"

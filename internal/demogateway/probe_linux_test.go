@@ -204,7 +204,9 @@ func TestPinnedListenerOnThisMachine(t *testing.T) {
 	must(t, len(ds) == 1 && ds[0].Status == StatusOffline, "after the port was listened on anew: %+v", ds)
 	res = via(t, gw, "GET", demoHost(d.ID), "/", "Cookie", cookieHeader(cookie))
 	must(t, res.StatusCode == http.StatusServiceUnavailable && hits.Load() == 0, "replaced listener: %d, %d hits", res.StatusCode, hits.Load())
-	// Registering the same app again pins the new socket under a new id.
+	// Registering the same app again pins the new socket under the same id and revokes old cookies.
 	again := register(t, g, "real", port, sessA, "/w/a")
-	must(t, again.ID != d.ID && again.Status == StatusRunning, "re-registration: %+v", again)
+	must(t, again.ID == d.ID && again.Status == StatusRunning, "re-registration: %+v", again)
+	res = via(t, gw, "GET", demoHost(d.ID), "/", "Cookie", cookieHeader(cookie))
+	must(t, res.StatusCode != http.StatusOK && hits.Load() == 0, "previous cookie reached new app")
 }

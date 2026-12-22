@@ -172,11 +172,12 @@ func TestEnvironmentReservation(t *testing.T) {
 	code, c, _ := publishEnv(t, g, "dashboard", 4002, sessA, "/w/obs", "observability-local", projA)
 	must(t, code == http.StatusCreated && c.ID != b.ID, "republish after unpublishing: %d", code)
 
-	// A restart forgets the demos, never the reservation.
+	// A restart keeps the publication and the reservation.
 	g.Close()
 	g2, fp2, _ := envGateway(t, state)
 	fp2.up(4000, 9)
-	must(t, len(listDemos(t, g2)) == 0, "a demo survived the restart")
+	ds = listDemos(t, g2)
+	must(t, len(ds) == 1 && ds[0].ID == c.ID && ds[0].Status == StatusOffline, "restored publication: %+v", ds)
 	code, _, body = publishEnv(t, g2, "dashboard", 4000, sessB, "/w/other", "observability-local", projB)
 	must(t, code == http.StatusConflict && strings.Contains(body, "reserved for another project"), "another project after a restart: %d %s", code, body)
 	code, d, _ := publishEnv(t, g2, "dashboard", 4000, sessA, "/w/obs", "observability-local", projA)

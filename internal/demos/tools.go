@@ -74,8 +74,9 @@ func Tools(o ToolOptions) []codeview.MCPTool {
 				"or project directory the app is served from (absolute, or relative to the current directory), for the " +
 				"desktop's Published Sites menu. Publish only when the user asks to share or demo a running app, and post " +
 				"the link it returns. Publishing the same name, port, root and environment again returns the same demo. " +
-				"After the app restarts, publish again: a demo without an environment gets a new link, and one with an " +
-				"environment keeps its link and gets a new id. Publishing does not start, stop or change the app. " +
+				"Sites stay listed until explicitly unpublished, even if the app stops. Run the app as a persistent " +
+				"user service independent of the agent session. After an app restart, publish again with the same " +
+				"name, root, port and environment in the same session to reconnect its link. Publishing does not start or stop the app. " +
 				"environment is optional: only when the app needs a fixed address, such as for an SSO callback URL, give " +
 				"one lowercase DNS label (e.g. observability-local) and the demo is served at " +
 				"https://<environment>.demo.<site>/ instead of a random host. The first publication reserves the " +

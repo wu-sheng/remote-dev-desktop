@@ -129,8 +129,9 @@ Published Sites and File Transfers above the AoE dashboard, which runs in a same
 iframe. Code opens in a
 panel over the dashboard. On a phone the top bar's controls move into **Menu**, and a large
 Send button under the dashboard presses the dashboard's own send button once. A browser that
-opens `/` goes to `/desktop`. The dashboard inside the frame, the Full screen button
-(`/?plain`) and the installed home-screen app get the plain dashboard. All traffic goes to
+opens `/` goes to `/desktop`. Installed Windows apps keep the same toolbar. The dashboard
+inside the frame, the Full screen button (`/?plain`) and other installed apps at launch
+get the plain dashboard. All traffic goes to
 HAProxy over HTTPS.
 
 ### HAProxy, sign-in and routing
@@ -215,7 +216,10 @@ on request, from `/proc/<pid>/stat` and the owner of `/proc/<pid>`. See
 The demo gateway is an optional Go service, `demo-gateway.service`, on `127.0.0.1:8091`, with
 its control socket at `$XDG_RUNTIME_DIR/remote-dev-desktop/demo.sock`. Only agents publish,
 with `demo_publish`. The gateway checks that a listener of this user is on
-`127.0.0.1:<port>`, and it keeps published demos in memory.
+`127.0.0.1:<port>`, and stores published sites in `publications.json` in its state directory.
+The gateway restores a listener only when its boot ID, socket identity and current port
+policy match. Otherwise the site stays offline until the app reconnects. Visitor sessions
+and one-time grants stay in memory.
 
 Opening a demo takes these steps.
 
@@ -330,10 +334,10 @@ with it every enabled user service. Nobody needs to log in.
 | `aoe-dashboard.service` | user | boot | `systemctl --user restart aoe-dashboard.service` restarts AoE and its plugin workers. |
 | agent sessions | AoE | the user, from the dashboard | Each session starts its own MCP servers. A session started before `make install` keeps the old tools until it restarts. |
 | `desktop-server.service` | user | boot | `Restart=always`. `make install` restarts it. Usage and System history are rebuilt in memory, and the code view registry stays on disk. |
-| `demo-gateway.service` (optional) | user | boot | `Restart=always`. A restart unpublishes every demo and keeps environment reservations. `make install` leaves it running. |
+| `demo-gateway.service` (optional) | user | boot | `Restart=always`. A restart keeps publications and reservations and ends visitor sessions. `make install` leaves it running. |
 | `file-gateway.service` (optional) | user | boot | `Restart=always`. A restart keeps stored transfers and cuts off transfers in progress. `make install` leaves it running. |
 | `file-gateway cleanup` (optional) | the operator's schedule, e.g. cron | once a day | Not installed by the repository. It exits non-zero while the gateway is down. |
-| demo apps | none | the agent | After an app restarts, the agent publishes it again for a new link. |
+| demo apps | none | the agent | Use a user service for persistent apps. Reconnect a restarted app to its existing link. |
 | AoE Channels worker (optional) | AoE | `aoe serve`, while the plugin is enabled | Restarts with AoE. Running Codex and Kiro sessions then need a restart to get their tools back. |
 | `rddtests.slice` | user | `make install-test-slice` | Caps test jobs from `scripts/bounded` at 2 GiB each and 6 GiB in all. It runs no service. |
 

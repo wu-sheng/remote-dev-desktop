@@ -144,7 +144,7 @@ func TestDesktopOpensTransferLinks(t *testing.T) {
 	page := string(desktopPage)
 	link := strings.Index(page, "var wantTransfer = T.linkTarget(location.href, location.origin);")
 	strip := strings.Index(page, `if (location.search) history.replaceState(history.state, "", location.pathname + location.hash);`)
-	plain := strings.Index(page, `if (!wantTransfer && location.hash === "#/" && (navigator.standalone === true`)
+	plain := strings.Index(page, `if (!wantTransfer && location.hash === "#/" && !onWindows`)
 	if link < 0 || strip < 0 || plain < 0 {
 		t.Fatalf("the transfer link handling is missing: link %d, strip %d, standalone %d", link, strip, plain)
 	}

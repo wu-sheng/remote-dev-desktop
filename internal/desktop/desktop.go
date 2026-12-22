@@ -32,6 +32,7 @@ func (*Module) Name() string { return "desktop" }
 // Register serves GET /desktop and the Slack mode calls.
 func (m *Module) Register(mux *http.ServeMux) {
 	m.channels.register(mux)
+	registerBrowser(mux)
 	mux.HandleFunc("GET /desktop", func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("Content-Type", "text/html; charset=utf-8")

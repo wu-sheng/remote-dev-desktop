@@ -100,14 +100,17 @@ button:disabled{opacity:.6;cursor:default}
   }
   var f = document.getElementById("f"), b = document.getElementById("b"), err = document.getElementById("err");
   document.getElementById("host").textContent = location.host + " · encrypted connection";
-  var standalone = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
-  // Return only to a page on this site, never to /login or /logout. A browser tab opens the
-  // desktop frame by default; the installed iPhone app keeps the plain dashboard.
+  // Return only to a page on this site, never to /login or /logout. The desktop
+  // chooses the correct home view for browser tabs and installed apps.
   function target() {
     var t;
     try { t = new URL(params.get("next") || "/", location.origin); } catch (e) { t = new URL("/", location.origin); }
     if (t.origin !== location.origin || /^\/log(in|out)(\/|$)/.test(t.pathname)) t = new URL("/", location.origin);
-    if (t.pathname === "/" && !t.search && !standalone) return location.origin + "/desktop";
+    if (t.pathname === "/" && !t.search) return location.origin + "/desktop#/";
+    // HAProxy sees /desktop without its fragment. A browser carries the fragment
+    // onto /login?next=%2Fdesktop#/session/… when following the sign-in redirect.
+    // A desktop-initiated login already includes it inside next and takes precedence.
+    if (t.pathname === "/desktop" && !t.hash && /^#\/(?!\/)/.test(location.hash)) t.hash = location.hash;
     // The absolute URL, already checked to be on this site: a path such as "//host" must
     // never be read again as a link to another host.
     return t.href;
