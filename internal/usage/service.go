@@ -36,6 +36,7 @@ type Service struct {
 	mu       sync.RWMutex
 	accounts []*account
 	report   Report
+	bedrock  *Account // optional catalog check, independent of AoE sessions
 
 	fetches sync.WaitGroup // quota runs in flight
 }
@@ -75,7 +76,7 @@ func New(opt Options) *Service {
 	if opt.Logger == nil {
 		opt.Logger = slog.Default()
 	}
-	s := &Service{opt: opt}
+	s := &Service{opt: opt, bedrock: bedrockCatalog(opt.Home)}
 	specs, err := discoverAccounts(opt.Home, opt.AOEConfig)
 	if err != nil {
 		opt.Logger.Warn("aoe config unreadable; only default logins for now", "error", err)
@@ -108,6 +109,10 @@ func (s *Service) newAccount(spec accountSpec) *account {
 		}
 		a.codex = newCodexSource(spec.dir)
 		a.src = a.codex
+		// Keep API cards in their column even during the first log scan.
+		if q := a.codex.quota(now()); q.Billing == "api" {
+			a.quota = q
+		}
 	case "kiro":
 		a.info.Label = "Kiro"
 		a.src = newKiroSource(spec.dir)
@@ -231,6 +236,7 @@ func (s *Service) reconcile() {
 func (s *Service) scan() {
 	start := s.opt.Now()
 	s.reconcile()
+	bedrock := bedrockCatalog(s.opt.Home)
 	sessions := s.aoe.read(s.opt.AOEConfig)
 	type result struct {
 		u   *Usage
@@ -251,6 +257,7 @@ func (s *Service) scan() {
 		}
 	}
 	s.mu.Lock()
+	s.bedrock = bedrock
 	for i, a := range s.accounts {
 		r := results[i]
 		if r.u != nil {
@@ -348,15 +355,25 @@ func (s *Service) rebuildLocked() {
 		case acc.Quota == nil && a.note != "":
 			acc.Quota = &Quota{Note: a.note}
 		}
-		if acc.Quota != nil && acc.Quota.Plan != "" {
-			switch a.spec.agent {
-			case "codex":
-				acc.Label = "Codex · " + titleCase(acc.Quota.Plan)
-			case "kiro":
-				acc.Label = "Kiro · " + kiroPlanName(acc.Quota.Plan)
+		if q := acc.Quota; q != nil {
+			switch {
+			case a.spec.agent == "codex" && q.Billing == "api":
+				acc.Label = "Codex · API"
+				if strings.EqualFold(acc.Detail, "codex-api") {
+					acc.Detail = ""
+				}
+			case a.spec.agent == "codex" && q.Billing == "subscription":
+				acc.Label = "Codex · Subscription (" + titleCase(q.Plan) + ")"
+			case a.spec.agent == "codex" && q.Plan != "":
+				acc.Label = "Codex · " + titleCase(q.Plan)
+			case a.spec.agent == "kiro" && q.Plan != "":
+				acc.Label = "Kiro · " + kiroPlanName(q.Plan)
 			}
 		}
 		r.Accounts = append(r.Accounts, acc)
+	}
+	if s.bedrock != nil {
+		r.Accounts = append(r.Accounts, *s.bedrock)
 	}
 	s.report = r
 }
@@ -377,6 +394,7 @@ func (s *Service) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+platform.Prefix+"usage", func(w http.ResponseWriter, r *http.Request) {
 		platform.WriteJSON(w, http.StatusOK, s.Report())
 	})
+	mux.HandleFunc("POST "+platform.Prefix+"usage/bedrock", s.refreshBedrock)
 	mux.HandleFunc("POST "+platform.Prefix+"usage/refresh", func(w http.ResponseWriter, r *http.Request) {
 		platform.WriteJSON(w, http.StatusAccepted, map[string]any{"refreshing": nonNil(s.Refresh())})
 	})

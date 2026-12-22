@@ -199,10 +199,10 @@ does. Diffs come from `git diff` itself, so a one-line change in a large file is
 ```jsonc
 {
   "id": "codex", "agent": "codex", "tool": "codex",   // tool is the aoe tool name
-  "label": "Codex · Pro", "detail": "",               // detail: organization or account hint
+  "label": "Codex · Subscription (Pro)", "detail": "",               // detail: organization or account hint
   "quota": {                                          // the provider's plan limits
     "source": "codex session logs", "fetched_at": "…", "as_of": "…",
-    "plan": "pro", "credits": "62500",
+    "billing": "subscription", "plan": "pro", "credits": "62500",
     "windows": [{"name": "week", "headline": true, "used_percent": 99, "resets_at": "…"}],
     "note": "…", "error": "…"                         // when there is nothing to show, or a fetch failed
   },
@@ -241,8 +241,36 @@ The desktop's usage panel lists, per account, every model used in the last 7 day
 was last used, most recent first, so a model that has gone out of use sinks to the end and then
 leaves. Under that come the aoe sessions that used the account (count first), each with the
 models and effort levels it used, and one opens in the dashboard on click; runs outside aoe are
-summed up in one line. On wide screens (1200 px and up) the panel opens centered under
-the top bar with the accounts in two columns; narrower, it drops down under the usage button.
+summed up in one line. The panel spans the available screen width. At 960 px and up,
+subscriptions occupy two columns on the left and API accounts occupy the right column.
+From 700 to 959 px each group has one column. Smaller screens stack the groups.
+Each account appears once and empty groups are hidden.
+
+### Bedrock catalog check
+
+Run `AWS_REGION=us-east-1 python3 scripts/check-bedrock.py` from a shell with
+`AWS_BEARER_TOKEN_BEDROCK` or `AWS_BEDROCKS_API` set. Choose the region for your key.
+The script checks the active foundation model catalog, system inference profiles,
+and each model’s regional availability, authorization, entitlement and agreement.
+The Usage API and card list only models that pass these checks and have
+on-demand access or an active inference profile. Expand the list to search by
+provider, model, ID or access method. The full diagnostic snapshot stays local.
+The check never invokes a model or accepts agreements.
+
+The isolated personal launcher runs `bedrock check` with `BEDROCK_PERSONAL=1`,
+`AWS_PROFILE=default` and separate AWS login and configuration paths. If the
+key and login both match the account pinned in `~/.config/bedrock/account-id`,
+the check uses `~/.local/opt/bedrock/bin/aws` to read estimated active AWS credits.
+The Bedrock subtotal includes only grants that explicitly list the service.
+A missing billing session leaves the model check available.
+
+The desktop reads the last result, timestamp, model details and optional credit
+totals from `~/.local/state/remote-dev-desktop/bedrock-catalog.json` each log scan.
+Keys, account IDs and grant details stay outside the report. To enable **Check access**
+on a host with the personal launcher installed at `~/.local/bin/bedrock`, install
+`deploy/desktop-bedrock-check.service` under `~/.config/systemd/user/`, run
+`systemctl --user daemon-reload` and run `bedrock check` once. The button starts the
+one-shot unit in a login shell. **Refresh limits** leaves Bedrock unchanged.
 
 ### Watched models and efforts
 
@@ -737,8 +765,12 @@ Logs are read incrementally (every minute by default) and kept as hourly buckets
 days; accounts registered in aoe later are picked up on the next read. Limit CLIs run every
 20 minutes per account (`--quota-every`; the desktop shows when they last ran), with a clean
 environment (no aoe session variables) in a fresh private directory; failed fetches keep the last good numbers and show the error beside them.
-From the login files only the plan, rate-limit tier and organization name are decoded; tokens
-are never decoded, kept or sent.
+Codex reads only the login mode from `auth.json`. API accounts show local token usage
+and link to OpenAI Billing for the dollar balance. The desktop ignores stale subscription
+limits for these accounts. Paid ChatGPT logins show the subscription plan, Codex credits
+and the reported reset times in the browser's time zone. Claude login metadata includes
+the plan, rate-limit tier and organization name. The desktop never decodes, stores or sends
+the login tokens.
 
 ## Build and test
 

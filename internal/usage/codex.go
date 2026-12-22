@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -181,8 +182,10 @@ func (s *codexSource) line(path string, f *codexFile, line []byte) {
 	}
 	s.seen[key] = &seenEntry{file: path, at: l.Timestamp}
 	last := info.Last
+	// Codex includes cache writes in input_tokens. Separate them so the
+	// desktop can sum the three input categories without counting them twice.
 	t := Totals{
-		Input: max(0, last.Input-last.Cached), CacheRead: last.Cached, CacheWrite: last.CacheWrite,
+		Input: max(0, last.Input-last.Cached-last.CacheWrite), CacheRead: last.Cached, CacheWrite: last.CacheWrite,
 		Output: last.Output, Reasoning: last.Reasoning, Requests: 1,
 	}
 	f.b.add(l.Timestamp, f.model, t)
@@ -256,10 +259,35 @@ func (s *codexSource) recent(now time.Time) []recentEvent {
 	return evs
 }
 
+// Read only the login mode. Neither tool names nor historical quota snapshots
+// establish whether this directory is currently using an API key.
+func codexAuthMode(dir string) string {
+	path := filepath.Join(dir, "auth.json")
+	st, err := os.Lstat(path)
+	if err != nil || !st.Mode().IsRegular() || st.Size() > 1<<20 {
+		return ""
+	}
+	var auth struct {
+		Mode string `json:"auth_mode"`
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || json.Unmarshal(data, &auth) != nil {
+		return ""
+	}
+	return auth.Mode
+}
+
 // quota reports the newest rate-limit snapshot in the logs still kept. Codex only records
 // one when it is used, so a window that has reset since then is shown as unused.
 func (s *codexSource) quota(now time.Time) *Quota {
 	q := &Quota{Source: "codex session logs", FetchedAt: now}
+	mode := codexAuthMode(s.dir)
+	if mode == "apikey" {
+		// A subscription snapshot from a previous login is unrelated to API billing.
+		q.Billing = "api"
+		q.Note = "Dollar balance unavailable in Codex logs. Prepaid credits have no daily reset."
+		return q
+	}
 	var r *codexRate
 	for _, f := range s.files {
 		if f.rate != nil && !tooOld(f.rate.at, now) && (r == nil || f.rate.at.After(r.at)) {
@@ -269,6 +297,12 @@ func (s *codexSource) quota(now time.Time) *Quota {
 	if r == nil {
 		q.Error = "no rate-limit snapshot in the last 30 days of Codex sessions"
 		return q
+	}
+	if mode == "chatgpt" {
+		switch strings.ToLower(r.PlanType) {
+		case "pro", "plus", "business", "team", "enterprise", "edu", "go":
+			q.Billing = "subscription"
+		}
 	}
 	at := r.at
 	q.AsOf, q.Plan = &at, r.PlanType

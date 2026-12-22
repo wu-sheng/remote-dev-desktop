@@ -1,0 +1,11 @@
+[Unit]
+Description=Read the personal Bedrock catalog, model access and AWS credit estimates
+StartLimitIntervalSec=300
+StartLimitBurst=3
+
+[Service]
+Type=oneshot
+Slice=background.slice
+UMask=0077
+ExecStart=/bin/bash -lc 'exec "%h/.local/bin/bedrock" check'
+TimeoutStartSec=4min

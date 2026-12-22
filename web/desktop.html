@@ -166,19 +166,32 @@ iframe{flex:1;width:100%;border:0;display:block;background:var(--bg)}
 .vbar .btn{height:26px}
 .viewer iframe{min-height:0}
 /* usage panel */
-#panel{position:absolute;z-index:3;top:calc(48px + env(safe-area-inset-top));right:max(14px,env(safe-area-inset-right));width:min(460px,calc(100vw - 28px));max-height:calc(100dvh - 64px - env(safe-area-inset-top));overflow:auto;background:var(--panel);border:1px solid #262c37;border-radius:12px;box-shadow:0 24px 60px rgba(0,0,0,.5);padding:6px 0;display:none}
+#panel{position:absolute;z-index:3;top:calc(48px + env(safe-area-inset-top));left:max(12px,env(safe-area-inset-left));right:max(12px,env(safe-area-inset-right));max-height:calc(100dvh - 64px - env(safe-area-inset-top) - env(safe-area-inset-bottom));overflow:auto;background:var(--panel);border:1px solid #262c37;border-radius:12px;box-shadow:0 24px 60px rgba(0,0,0,.5);padding:6px 0;display:none}
 #panel.open{display:block}
 .acct{padding:12px 16px;border-bottom:1px solid #1b2029}
 .acct:last-of-type{border-bottom:0}
 .acct h3{display:flex;align-items:center;gap:8px;margin:0;font-size:13.5px;font-weight:650}
 .acct h3 span{margin-left:auto;font-weight:400;color:var(--muted);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:55%}
 .win{display:grid;grid-template-columns:minmax(0,1fr) 92px 44px;align-items:center;gap:10px;margin-top:8px;font-size:12.5px;color:#c4c9d3}
-.win .name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.win .name small{color:var(--muted);margin-left:6px}
+.win .name{min-width:0;display:flex;flex-wrap:wrap;align-items:baseline;column-gap:6px}
+.win .name small{color:var(--muted)}
 .bar{height:6px;border-radius:3px;background:#222834;overflow:hidden}
 .bar div{height:100%;border-radius:3px}
 .win .pct{text-align:right;font-variant-numeric:tabular-nums;font-weight:600}
 .meta{margin-top:8px;font-size:12px;color:var(--muted);line-height:1.55}
+#panel .br-state{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:10px 0;font-size:12px;color:var(--muted)}
+.br-state strong{color:var(--text)}
+.br-state .btn{margin-left:auto;font-size:12px;height:25px}
+.br-summary{margin-top:10px;border-top:1px solid var(--line);padding-top:9px;font-size:12px}
+.br-summary summary{color:var(--accent);cursor:pointer;font-weight:600}
+.br-tools{display:flex;gap:6px;margin:9px 0 6px}
+.br-tools input{border:1px solid #374253;border-radius:6px;background:#151c28;color:var(--text);padding:6px;font:inherit;min-width:0}
+.br-tools input{flex:1}
+.br-results{max-height:min(340px,40dvh);overflow:auto;overscroll-behavior:contain;margin-top:5px}
+.br-model{border-top:1px solid var(--line);padding:7px 0}
+.br-model span,.br-model code{display:block;color:var(--muted);font-size:11px;line-height:1.55}
+.br-model code{color:#bdcde0;user-select:all;overflow-wrap:anywhere}
+.acct .meta a{color:var(--accent);white-space:nowrap}
 .meta b{color:#c9cdd6;font-weight:600;font-variant-numeric:tabular-nums}
 .meta .mused{display:inline-block;max-width:100%;overflow-wrap:anywhere}
 .err{margin-top:6px;font-size:12px;color:var(--bad)}
@@ -201,11 +214,27 @@ a.sname:hover{color:var(--accent)}
 .watch .srow small{color:var(--muted);margin-left:6px}
 .smodels{margin-top:1px;color:var(--muted);font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .smodels .hot{color:var(--orange)}
-/* Wide screens: the panel opens centered under the top bar, account cards in two columns. */
-@media (min-width:1200px){
-#panel{right:auto;left:50%;transform:translateX(-50%);width:min(980px,calc(100vw - 48px))}
-#panel .accts{columns:2;column-gap:12px;padding:10px 12px 2px}
-#panel .acct{break-inside:avoid;border:1px solid #1f2530;border-radius:10px;margin-bottom:10px}
+/* Keep the API column independent of the subscription rows. */
+.acct-group{min-width:0}
+.acct-group h2{display:flex;align-items:center;gap:8px;margin:0;padding:10px 16px;font-size:13px;font-weight:650;color:var(--text);background:#191f29}
+.acct-group h2 span{font-size:11px;font-weight:500;color:var(--muted);font-variant-numeric:tabular-nums}
+@media (min-width:700px){
+#panel .accts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;padding:0 14px 2px}
+#panel .acct-group:only-child{grid-column:1/-1}
+#panel .acct-group h2{background:transparent;padding:12px 4px}
+#panel .acct-group h2:after{content:"";height:1px;background:#262c37;flex:1}
+#panel .acct{min-width:0;border:1px solid #1f2530;border-radius:10px;margin-bottom:10px}
+}
+@media (min-width:960px){
+#panel .accts{grid-template-columns:repeat(3,minmax(0,1fr));align-items:start}
+#panel .subscriptions{display:grid;grid-column:span 2;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:14px}
+#panel .subscriptions h2{grid-column:1/-1}
+}
+#panel .acct{container-type:inline-size;overflow-wrap:anywhere}
+@container (max-width:330px){
+.win{grid-template-columns:minmax(0,1fr) 22% 36px;gap:6px}
+.srow{flex-wrap:wrap;row-gap:2px}
+.srow .sname{flex-basis:120px}
 }
 /* System: this machine's health, centered under the top bar, as wide as the window allows up
    to 1400 px; its cards in one column on phones, two from 760 px, three from 1400 px. */
@@ -818,7 +847,95 @@ html.desk-kb .sendbar{padding-bottom:6px}
     return line;
   }
 
+  var brView = {open:false, search:"", started:0, previous:"", error:""};
+  function bedrockSummary(box, a) {
+    var info = a.bedrock, stamp = a.quota.as_of, models = info.models || [];
+    var ok = info.connection === "connected";
+    var stale = Date.now() - Date.parse(stamp) > 86400000;
+    var status = el("div", "br-state");
+    status.appendChild(el("i", "dot " + (!ok ? "lv-bad" : stale ? "lv-warn" : "lv-ok")));
+    status.appendChild(el("strong", null, !ok ? "Connection failed" : stale ? "Last check succeeded" : "Catalog connected"));
+    status.appendChild(el("span", null, ago(stamp)));
+    if (brView.previous !== stamp) { brView.started = 0; brView.error = ""; }
+    if (brView.started && Date.now() - brView.started > 310000) {
+      brView.started = 0;
+      brView.error = "No new result. Run bedrock check in a login shell.";
+    }
+    if (info.can_refresh) {
+      var check = el("button", "btn", brView.started ? "Checking…" : "Check access");
+      check.type = "button";
+      check.disabled = !!brView.started;
+      check.onclick = function () {
+        check.disabled = true; check.textContent = "Checking…";
+        brView.started = Date.now(); brView.previous = stamp; brView.error = "";
+        fetch("/desk-api/usage/bedrock", {method:"POST", headers:{"X-Bedrock-Check":"1"}, credentials:"same-origin"})
+          .then(function (r) { if (!r.ok) throw new Error(); })
+          .catch(function () {
+            brView.started = 0; brView.error = "Check failed to start. Run bedrock check in a login shell.";
+            renderPanel();
+          });
+      };
+      status.appendChild(check);
+    }
+    box.appendChild(status);
+    if (brView.error) box.appendChild(el("div", "err", brView.error));
+    if (!ok) return;
+    if (info.credits) {
+      var money = new Intl.NumberFormat("en-US", {style:"currency",currency:"USD"});
+      var credit = el("div","meta","Estimated AWS credits ");
+      credit.appendChild(el("b",null,money.format(info.credits.aws_usd)));
+      credit.appendChild(el("br"));
+      credit.appendChild(el("b",null,money.format(info.credits.bedrock_usd)));
+      credit.appendChild(document.createTextNode(" in grants explicitly listing Bedrock"));
+      box.appendChild(credit);
+    } else if (a.quota.profile) {
+      box.appendChild(el("div","meta","Credit estimate unavailable. Verify the personal AWS login with bedrock identity."));
+    }
+    if (!models.length) {
+      box.appendChild(el("div","meta","No models passed the latest access check."));
+      return;
+    }
+    var direct = models.filter(function (m) { return m.status === "On demand"; }).length;
+    box.appendChild(el("div","meta",direct+" on demand · "+(models.length-direct)+" via inference profile"));
+    var details = el("details","br-summary");
+    details.open = brView.open;
+    details.ontoggle = function () { if (details.isConnected) brView.open = details.open; };
+    details.appendChild(el("summary",null,models.length+(models.length === 1 ? " available model" : " available models")));
+    var tools = el("div","br-tools"), query = el("input");
+    query.type = "search"; query.placeholder = "Search available models"; query.value = brView.search;
+    query.setAttribute("aria-label","Search available Bedrock models or providers");
+    tools.appendChild(query); details.appendChild(tools);
+    var stats = el("div","meta"), results = el("div","br-results");
+    stats.setAttribute("aria-live","polite"); results.tabIndex = 0;
+    details.appendChild(stats); details.appendChild(results);
+    function showModels() {
+      brView.search = query.value;
+      var text = query.value.toLowerCase().trim();
+      var list = models.filter(function (m) {
+        return [m.name,m.id,m.provider,m.status].concat(m.profiles || []).join(" ").toLowerCase().includes(text);
+      });
+      stats.hidden = !text;
+      stats.textContent = list.length ? list.length+(list.length === 1 ? " match" : " matches") : "No available models match your search.";
+      results.textContent = "";
+      list.forEach(function (m) {
+        var line = el("div","br-model");
+        line.appendChild(el("b",null,m.name));
+        line.appendChild(el("span",null,m.provider+" · "+m.status));
+        var ids = m.status === "Inference profile" ? m.profiles : [m.id];
+        (ids || []).forEach(function (id) { line.appendChild(el("code",null,id)); });
+        results.appendChild(line);
+      });
+      results.scrollTop = 0;
+    }
+    query.oninput = showModels;
+    showModels();
+    box.appendChild(details);
+  }
+
   function renderPanel() {
+    var oldResults = panel.querySelector(".br-results"), scroll = oldResults && oldResults.scrollTop;
+    var editing = document.activeElement && document.activeElement.matches(".br-tools input");
+    var caret = editing && document.activeElement.selectionStart;
     panel.textContent = "";
     if (!report) { panel.appendChild(el("div", "acct", "Loading usage…")); return; }
     var head = el("div", "phead"), t = limitsChecked();
@@ -858,84 +975,134 @@ html.desk-kb .sendbar{padding-bottom:6px}
       panel.appendChild(w);
     }
 
-    // The account cards: one column under the button, two in a centered panel on wide screens.
     var list = el("div", "accts");
+    var subscriptions = [], apis = [];
     report.accounts.forEach(function (a) {
-      var box = el("div", "acct"), h = el("h3"), w = headline(a);
-      h.appendChild(el("i", "dot " + level(w)));
-      h.appendChild(document.createTextNode(a.label));
-      if (a.detail) h.appendChild(el("span", null, a.detail));
-      box.appendChild(h);
-      var q = a.quota;
-      ((q && q.windows) || []).forEach(function (x) {
-        var row = el("div", "win"), name = el("div", "name", x.name);
-        var when = x.resets_at ? until(x.resets_at) : (x.detail || x.resets_text || "");
-        if (when) name.appendChild(el("small", null, when));
-        name.title = x.detail || "";
-        var bar = el("div", "bar"), fill = el("div", level(x.used_percent));
-        fill.style.width = Math.min(100, x.used_percent || 0) + "%";
-        bar.appendChild(fill);
-        row.appendChild(name); row.appendChild(bar);
-        row.appendChild(el("div", "pct", x.used_percent == null ? "—" : pct(x.used_percent)));
-        box.appendChild(row);
-      });
-      var meta = [];
-      if (q && q.credits) meta.push(["Credits left ", q.credits]);
-      var u = a.usage;
-      if (u) {
-        var W = u.windows;
-        if (u.unit === "credits") {
-          meta.push(["Used ", W["5h"].credits.toFixed(1) + " cr / 5h · " + W["24h"].credits.toFixed(1) + " / 24h · " + W["7d"].credits.toFixed(1) + " / 7d"]);
-        } else {
-          meta.push(["Tokens ", num(tokens(W["5h"])) + " / 5h · " + num(tokens(W["24h"])) + " / 24h · " + num(tokens(W["7d"])) + " / 7d"]);
-          meta.push(["Output ", num(W["24h"].output) + " / 24h · " + num(W["24h"].requests) + " requests"]);
-        }
-        if (u.models_7d && u.models_7d.length) meta.push(["Models in 7 days ", modelsUsed(u.models_7d)]);
-        if (u.last_activity) meta.push(["Last used ", ago(u.last_activity)]);
-      }
-      if (q && q.as_of) meta.push(["Limits as of ", ago(q.as_of)]);
-      if (meta.length) {
-        var m = el("div", "meta");
-        meta.forEach(function (p, i) {
-          if (i) m.appendChild(el("br"));
-          m.appendChild(document.createTextNode(p[0]));
-          m.appendChild(typeof p[1] === "string" ? el("b", null, p[1]) : p[1]);
-        });
-        box.appendChild(m);
-      }
-      // Which aoe sessions used the account recently: the count, then each session, which
-      // opens in the dashboard. Runs aoe did not start are summed up in one line.
-      if (a.active) {
-        var mine = a.active.sessions.filter(function (x) { return x.id; });
-        var others = a.active.sessions.filter(function (x) { return !x.id; });
-        var sec = el("div", "sess"), head = el("div", "sess-head", "Sessions in the last " + a.active.window + " ");
-        head.appendChild(el("b", null, String(mine.length)));
-        sec.appendChild(head);
-        mine.forEach(function (x) {
-          var row = el("div", "srow"), name = sessionLink(x);
-          if (x.group) name.appendChild(el("small", null, x.group));
-          var amount = u && u.unit === "credits" ? x.credits.toFixed(1) + " cr" : num(tokens(x)) + " tokens";
-          row.appendChild(name);
-          row.appendChild(el("span", "samt", amount + " · " + ago(x.last)));
-          sec.appendChild(row);
-          var ml = modelsLine(x);
-          if (ml) sec.appendChild(ml);
-        });
-        if (others.length) {
-          var o = el("div", "sother", "+ " + others.length + (others.length === 1 ? " run" : " runs") + " outside aoe");
-          o.title = others.map(function (x) {
-            var used = usedLabels(x).join(" · ");
-            return x.name + (x.via ? " (" + x.via.replace(/^outside aoe · /, "") + ")" : "") + (used ? ": " + used : "");
-          }).join("\n");
-          sec.appendChild(o);
-        }
-        box.appendChild(sec);
-      }
-      if (q && q.note && !(q.windows && q.windows.length)) box.appendChild(el("div", "meta", q.note));
-      if (q && q.error) box.appendChild(el("div", "err", q.error));
-      list.appendChild(box);
+      (a.quota && a.quota.billing === "api" ? apis : subscriptions).push(a);
     });
+    function group(title, accounts, className) {
+      if (!accounts.length) return;
+      var col = el("section", "acct-group " + className), heading = el("h2", null, title);
+      heading.appendChild(el("span", null, String(accounts.length)));
+      col.appendChild(heading);
+      accounts.forEach(function (a) { col.appendChild(accountCard(a)); });
+      list.appendChild(col);
+    }
+    group("Subscriptions", subscriptions, "subscriptions");
+    group("API", apis, "apis");
     panel.appendChild(list);
+    var newResults = panel.querySelector(".br-results"), input = panel.querySelector(".br-tools input");
+    if (newResults && scroll) newResults.scrollTop = scroll;
+    if (editing && input) { input.focus({preventScroll:true}); input.setSelectionRange(caret,caret); }
+  }
+
+  function accountCard(a) {
+    var box = el("div", "acct"), h = el("h3"), w = headline(a);
+    h.appendChild(el("i", "dot " + level(w)));
+    h.appendChild(document.createTextNode(a.label));
+    if (a.detail) h.appendChild(el("span", null, a.detail));
+    box.appendChild(h);
+    var q = a.quota;
+    var meta = [];
+    if (a.agent === "bedrock" && q && q.profile && q.region) {
+      meta.push(["Program ", a.tool + " · Profile " + q.profile + " · Region " + q.region]);
+    }
+    ((q && q.windows) || []).forEach(function (x) {
+      if (a.agent === "codex" && x.resets_at && x.used_percent != null) {
+        var date = new Date(x.resets_at).toLocaleString(undefined, {
+          month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", timeZoneName: "short"
+        });
+        meta.push([x.name === "week" ? "Weekly " : x.name + " ",
+          pct(Math.max(0, 100 - x.used_percent)) + " left · resets " + date]);
+      }
+      var row = el("div", "win"), name = el("div", "name", x.name);
+      var when = x.resets_at ? until(x.resets_at) : (x.detail || x.resets_text || "");
+      if (when) name.appendChild(el("small", null, when));
+      name.title = x.detail || "";
+      var bar = el("div", "bar"), fill = el("div", level(x.used_percent));
+      fill.style.width = Math.min(100, x.used_percent || 0) + "%";
+      bar.appendChild(fill);
+      row.appendChild(name); row.appendChild(bar);
+      row.appendChild(el("div", "pct", x.used_percent == null ? "—" : pct(x.used_percent)));
+      box.appendChild(row);
+    });
+    if (q && q.credits) {
+      var credits = /^\d+$/.test(q.credits) ? Number(q.credits).toLocaleString() : q.credits;
+      meta.push([a.agent === "codex" ? "Codex credits left " : "Credits left ", credits]);
+    }
+    var u = a.usage;
+    if (u) {
+      var W = u.windows;
+      if (u.unit === "credits") {
+        meta.push(["Used ", W["5h"].credits.toFixed(1) + " cr / 5h · " + W["24h"].credits.toFixed(1) + " / 24h · " + W["7d"].credits.toFixed(1) + " / 7d"]);
+      } else {
+        meta.push(["Tokens ", num(tokens(W["5h"])) + " / 5h · " + num(tokens(W["24h"])) + " / 24h · " + num(tokens(W["7d"])) + " / 7d"]);
+        meta.push(["Output ", num(W["24h"].output) + " / 24h · " + num(W["24h"].requests) + (W["24h"].requests === 1 ? " request" : " requests")]);
+      }
+      if (u.models_7d && u.models_7d.length) meta.push(["Models in 7 days ", modelsUsed(u.models_7d)]);
+      if (u.last_activity) meta.push(["Last used ", ago(u.last_activity)]);
+    }
+    if (q && q.as_of) {
+      if (a.agent === "bedrock") meta.push(["Last access check ", new Date(q.as_of).toLocaleString()]);
+      else meta.push(["Limits as of ", ago(q.as_of)]);
+    }
+    if (meta.length) {
+      var m = el("div", "meta");
+      meta.forEach(function (p, i) {
+        if (i) m.appendChild(el("br"));
+        m.appendChild(document.createTextNode(p[0]));
+        m.appendChild(typeof p[1] === "string" ? el("b", null, p[1]) : p[1]);
+      });
+      box.appendChild(m);
+    }
+    if (a.bedrock) bedrockSummary(box, a);
+    // Which aoe sessions used the account recently: the count, then each session, which
+    // opens in the dashboard. Runs aoe did not start are summed up in one line.
+    if (a.active) {
+      var mine = a.active.sessions.filter(function (x) { return x.id; });
+      var others = a.active.sessions.filter(function (x) { return !x.id; });
+      var sec = el("div", "sess"), head = el("div", "sess-head", "Sessions in the last " + a.active.window + " ");
+      head.appendChild(el("b", null, String(mine.length)));
+      sec.appendChild(head);
+      mine.forEach(function (x) {
+        var row = el("div", "srow"), name = sessionLink(x);
+        if (x.group) name.appendChild(el("small", null, x.group));
+        var amount = u && u.unit === "credits" ? x.credits.toFixed(1) + " cr" : num(tokens(x)) + " tokens";
+        row.appendChild(name);
+        row.appendChild(el("span", "samt", amount + " · " + ago(x.last)));
+        sec.appendChild(row);
+        var ml = modelsLine(x);
+        if (ml) sec.appendChild(ml);
+      });
+      if (others.length) {
+        var o = el("div", "sother", "+ " + others.length + (others.length === 1 ? " run" : " runs") + " outside aoe");
+        o.title = others.map(function (x) {
+          var used = usedLabels(x).join(" · ");
+          return x.name + (x.via ? " (" + x.via.replace(/^outside aoe · /, "") + ")" : "") + (used ? ": " + used : "");
+        }).join("\n");
+        sec.appendChild(o);
+      }
+      box.appendChild(sec);
+    }
+    if (q && q.note && !(q.windows && q.windows.length)) {
+      var note = el("div", "meta", q.note);
+      if (q.billing === "api" && (a.agent === "codex" || a.agent === "bedrock")) {
+        var aws = a.agent === "bedrock";
+        var billing = el("a", null, aws ? "AWS Cost Explorer ↗" : "OpenAI Billing ↗");
+        billing.href = aws ? "https://console.aws.amazon.com/costmanagement/home#/cost-explorer" :
+          "https://platform.openai.com/settings/organization/billing/overview";
+        if (aws && q.profile) {
+          billing.title = "Use the personal AWS account in a separate browser profile";
+        }
+        billing.target = "_blank";
+        billing.rel = "noopener noreferrer";
+        note.appendChild(document.createTextNode(" "));
+        note.appendChild(billing);
+      }
+      box.appendChild(note);
+    }
+    if (q && q.error) box.appendChild(el("div", "err", q.error));
+    return box;
   }
 
   function load() {

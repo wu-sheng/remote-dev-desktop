@@ -304,3 +304,149 @@ func TestFirstLineKeepsCharactersWhole(t *testing.T) {
 		t.Fatalf("firstLine = %q", got)
 	}
 }
+
+func TestCodexAccountBillingFollowsLogin(t *testing.T) {
+	noBins(t)
+	t.Setenv("CODEX_HOME", "")
+	home := t.TempDir()
+	dir := filepath.Join(home, ".codex")
+	auth := filepath.Join(dir, "auth.json")
+	write(t, auth, `{"auth_mode":"chatgpt","tokens":{"access_token":"never-return-this"}}`)
+	write(t, filepath.Join(dir, "sessions", "rollout-a.jsonl"),
+		codexEvent("2026-12-11T07:01:00Z", 120, 100, 120, 100, 80, 20))
+	s := New(Options{Home: home, AOEConfig: filepath.Join(home, "missing.toml"), Now: func() time.Time { return now }})
+	s.scan()
+	acc := s.Report().Accounts[0]
+	if acc.Label != "Codex · Subscription (Pro)" || acc.Quota.Billing != "subscription" ||
+		acc.Quota.Credits != "62500" || len(acc.Quota.Windows) != 2 {
+		t.Fatalf("subscription: %q %+v", acc.Label, acc.Quota)
+	}
+	write(t, auth, `{"auth_mode":"apikey","OPENAI_API_KEY":"never-return-this"}`)
+	s.scan()
+	acc = s.Report().Accounts[0]
+	if acc.Label != "Codex · API" || acc.Quota.Billing != "api" || acc.Quota.Plan != "" ||
+		acc.Quota.Credits != "" || len(acc.Quota.Windows) != 0 || acc.Quota.Error != "" || acc.Quota.Note == "" {
+		t.Fatalf("API account inherited a plan or reported an error: %q %+v", acc.Label, acc.Quota)
+	}
+	if acc.Usage.Windows["24h"].Requests != 1 {
+		t.Fatal("missing local token usage")
+	}
+	data, err := json.Marshal(s.Report())
+	if err != nil || strings.Contains(string(data), "never-return-this") {
+		t.Fatal("invalid report or leaked credentials")
+	}
+}
+
+func TestCodexAPICacheWritesArePartOfInput(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "auth.json"), `{"auth_mode":"apikey"}`)
+	write(t, filepath.Join(dir, "sessions", "rollout-api.jsonl"),
+		`{"timestamp":"2026-12-11T07:01:00Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":11079,"cache_write_input_tokens":11076,"output_tokens":24,"total_tokens":11103}},"rate_limits":null}}`+"\n")
+	src := newCodexSource(dir)
+	src.scan(now)
+	if q := src.quota(now); q.Billing != "api" || q.Error != "" {
+		t.Fatalf("API login without rate limits: %+v", q)
+	}
+	u := src.usage(now).Windows["24h"]
+	if u.CacheWrite != 11076 || u.Input+u.Output+u.CacheRead+u.CacheWrite != 11103 {
+		t.Fatalf("cache writes counted twice: %+v", u)
+	}
+}
+
+func TestAPICardsAndCatalog(t *testing.T) {
+	noBins(t)
+	t.Setenv("CODEX_HOME", "")
+	home := t.TempDir()
+	cfg := filepath.Join(home, "config.toml")
+	write(t, cfg, `[session.agent_config_dir]
+codex-api = "~/.codex-api"
+[session.agent_detect_as]
+codex-api = "codex"
+`)
+	write(t, filepath.Join(home, ".codex-api", "auth.json"), `{"auth_mode":"apikey"}`)
+	s := New(Options{Home: home, AOEConfig: cfg, Now: func() time.Time { return now }})
+	accounts := s.Report().Accounts
+	if len(accounts) != 1 || accounts[0].Detail != "" || accounts[0].Label != "Codex · API" || accounts[0].Quota.Billing != "api" {
+		t.Fatalf("expected one API card without a repeated name on startup: %+v", accounts)
+	}
+	file := filepath.Join(home, ".local", "state", "remote-dev-desktop", "bedrock-catalog.json")
+	write(t, file, `{"region":"us-east-1","anthropic_models":16,"checked_at":"2026-12-11T07:00:00Z","secret":"never-include-this"}`)
+	s.scan()
+	s.scan()
+	accounts = s.Report().Accounts
+	if len(accounts) != 2 || accounts[1].Agent != "bedrock" || accounts[1].Detail != "us-east-1" ||
+		accounts[1].Quota.Billing != "api" || !strings.Contains(accounts[1].Quota.Note, "16 Anthropic") ||
+		accounts[1].Usage != nil || accounts[1].Quota.AsOf == nil || !accounts[1].Quota.AsOf.Equal(now.Add(-time.Hour)) {
+		t.Fatalf("unexpected catalog snapshot: %+v", accounts)
+	}
+	data, err := json.Marshal(s.Report())
+	if err != nil || strings.Contains(string(data), "never-include-this") {
+		t.Fatal("unexpected snapshot data in report")
+	}
+	write(t, file, `{"personal_default":true,"region":"us-east-1","anthropic_models":16,"checked_at":"2026-12-11T07:00:00Z"}`)
+	s.scan()
+	personal := s.Report().Accounts[1]
+	if personal.Detail != "Personal AWS" || personal.Tool != "bedrock" || personal.Quota.Profile != "default" || personal.Quota.Region != "us-east-1" {
+		t.Fatalf("missing personal Bedrock context: %+v", personal)
+	}
+	write(t, file, `{"region":"invalid"}`)
+	s.scan()
+	if len(s.Report().Accounts) != 1 {
+		t.Fatal("malformed catalog should be omitted")
+	}
+}
+
+func TestBedrockAccess(t *testing.T) {
+	home := t.TempDir()
+	file := filepath.Join(home, ".local/state/remote-dev-desktop/bedrock-catalog.json")
+	const base = `{"region":"us-east-1","anthropic_models":0,"checked_at":"2026-12-11T07:00:00Z","can_refresh":true,`
+	const connected = `"connection":"connected","credits":{"aws_usd":"10.00","bedrock_usd":"5.00","grant":"private"},"models":[{"name":"Model","id":"p.model","status":"Inference profile","profiles":["us.p.model"],"account":"private"}]}`
+	write(t, file, base+connected)
+	if a := bedrockCatalog(home); a.Bedrock.CanRefresh || a.Bedrock.Credits != nil {
+		t.Fatal("unexpected personal features on plain snapshot")
+	}
+	write(t, file, base+`"personal_default":true,`+connected)
+	if bedrockCatalog(home).Bedrock.CanRefresh {
+		t.Fatal("refresh needs an installed service")
+	}
+	write(t, filepath.Join(home, ".config/systemd/user/desktop-bedrock-check.service"), "")
+	a := bedrockCatalog(home)
+	b := a.Bedrock
+	if !b.CanRefresh || b.Connection != "connected" || len(b.Catalog) != 1 ||
+		b.Catalog[0].Profiles[0] != "us.p.model" || b.Credits.Bedrock != "5.00" {
+		t.Fatalf("missing status details %+v", b)
+	}
+	if data, err := json.Marshal(a); err != nil || strings.Contains(string(data), "private") {
+		t.Fatal("private fields in status")
+	}
+	write(t, file, base+`"personal_default":true,"connection":"failed"}`)
+	if b := bedrockCatalog(home).Bedrock; b.Connection != "failed" || !b.CanRefresh || b.Catalog != nil {
+		t.Fatal("failed check should still allow retry")
+	}
+	write(t, file, base+`"connection":"connected"}`)
+	if bedrockCatalog(home) != nil {
+		t.Fatal("missing model data should not indicate success")
+	}
+}
+
+func TestBedrockAvailableOnly(t *testing.T) {
+	home := t.TempDir()
+	file := filepath.Join(home, ".local/state/remote-dev-desktop/bedrock-catalog.json")
+	const prefix = `{"region":"us-east-1","anthropic_models":1,"checked_at":"2026-12-11T07:00:00Z","connection":"connected","models":[`
+	const blocked = `
+		{"id":"denied","status":"No active agreement","profiles":["us.denied"]},
+		{"id":"unknown","status":"Check incomplete"},
+		{"id":"missing","status":"Inference profile"},
+		{"id":"provisioned","status":"Provisioned only"}`
+	write(t, file, prefix+blocked+`]}`)
+	if a := bedrockCatalog(home); a == nil || a.Bedrock.Connection != "connected" || len(a.Bedrock.Catalog) != 0 {
+		t.Fatal("a connected catalog can have no available models")
+	}
+	write(t, file, prefix+blocked+`,
+		{"id":"direct","status":"On demand"},
+		{"id":"routed","status":"Inference profile","profiles":["us.routed"]}]}`)
+	models := bedrockCatalog(home).Bedrock.Catalog
+	if len(models) != 2 || models[0].ID != "direct" || models[1].ID != "routed" {
+		t.Fatalf("unexpected available models: %+v", models)
+	}
+}

@@ -14,14 +14,15 @@ type Report struct {
 
 // Account is one login of one agent, e.g. the `claude-company` Claude Code account.
 type Account struct {
-	ID     string  `json:"id"`     // unique, e.g. "claude-company"
-	Agent  string  `json:"agent"`  // claude, codex, kiro, antigravity
-	Tool   string  `json:"tool"`   // aoe tool name
-	Label  string  `json:"label"`  // display name, e.g. "Claude · Team"
-	Detail string  `json:"detail"` // organization or account hint
-	Quota  *Quota  `json:"quota,omitempty"`
-	Usage  *Usage  `json:"usage,omitempty"`
-	Active *Active `json:"active,omitempty"` // absent when the agent keeps no local log
+	ID      string         `json:"id"`     // unique, e.g. "claude-company"
+	Agent   string         `json:"agent"`  // claude, codex, kiro, antigravity, bedrock
+	Tool    string         `json:"tool"`   // aoe tool name
+	Label   string         `json:"label"`  // display name, e.g. "Claude · Team"
+	Detail  string         `json:"detail"` // organization or account hint
+	Quota   *Quota         `json:"quota,omitempty"`
+	Usage   *Usage         `json:"usage,omitempty"`
+	Active  *Active        `json:"active,omitempty"` // absent when the agent keeps no local log
+	Bedrock *BedrockStatus `json:"bedrock,omitempty"`
 }
 
 // Active lists the sessions that used an account recently.
@@ -66,6 +67,9 @@ type Quota struct {
 	// AsOf is when the provider produced the numbers, when that differs from FetchedAt
 	// (Codex only records them when it is used).
 	AsOf    *time.Time `json:"as_of,omitempty"`
+	Profile string     `json:"profile,omitempty"` // isolated AWS CLI profile, when present
+	Region  string     `json:"region,omitempty"`
+	Billing string     `json:"billing,omitempty"` // api or subscription when identified
 	Plan    string     `json:"plan,omitempty"`
 	Credits string     `json:"credits,omitempty"`
 	Windows []Window   `json:"windows,omitempty"`
