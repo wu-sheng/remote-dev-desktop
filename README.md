@@ -907,6 +907,10 @@ services out of `rddwork.slice`, then run `make remove-resources`.
 [docs/resource-protection.md](docs/resource-protection.md) has the policy and each setting.
 `scripts/check-boot.sh` runs the resource check where the protection is installed.
 
+The optional [signal guard and manager recovery](deploy/signal-guard/README.md)
+protect desktop services from accidental signals during agent cleanup. Normal
+service upgrades, explicit stops and VM reboots remain available.
+
 ### Agent registration and VM startup
 
 After installing the feature binary, register its MCP tools from the same checkout:

@@ -1,0 +1,18 @@
+[Unit]
+Description=Protect the remote desktop from accidental signals in workload processes
+Before=user@1001.service
+After=local-fs.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStartPre=/usr/bin/findmnt -n -t bpf -M /sys/fs/bpf
+ExecStart=/usr/local/libexec/rdd-signal-guard/attach /usr/local/libexec/rdd-signal-guard/guard.bpf.o /sys/fs/bpf/rdd-signals
+ExecStop=/usr/bin/unlink /sys/fs/bpf/rdd-signals
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target user@1001.service
