@@ -133,9 +133,3 @@ func Render(page []byte, owner string) []byte {
 	}
 	return bytes.ReplaceAll(page, []byte(ownerMark), []byte(name))
 }
-
-//go:embed browser.html
-var browserPage []byte
-
-// Browser reuses the desktop sidebar grouping for profile access.
-var Browser = bytes.Replace(browserPage, []byte(scriptMark), DesktopScript, 1)

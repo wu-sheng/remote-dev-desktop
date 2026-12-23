@@ -479,10 +479,11 @@ through files. Focus moves to the panel and back to the link that opened it. In 
 code view's home button closes the panel instead of loading the desktop again over itself; in
 any other frame on this site it opens the desktop in a new tab.
 
-### Browser sessions
+### Access to external services
 
-The [Browser guide](browser-usr-session/README.md) covers the toolbar, profile ownership,
-manual sign-in, persistent data and the separate `browser-usr-session` MCP server.
+Use the service's MCP connector or API from the agent session. The desktop does
+not host a remote browser or share browser sign-ins with agents. For a service
+that requires interactive authorization, complete its sign-in in your own browser.
 
 ### The `code_view_link` MCP tool
 

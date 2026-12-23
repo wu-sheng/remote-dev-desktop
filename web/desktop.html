@@ -387,13 +387,6 @@ a.sname:hover{color:var(--accent)}
 .slack[aria-busy="true"]{opacity:.8}
 #features{display:flex;align-items:center;gap:10px}
 #menuToggle{display:none}
-#appTabs{display:flex;flex:none;padding:2px;background:#090c11;border:1px solid var(--line);border-radius:8px}
-#appTabs button{font-family:inherit;font-size:12px;font-weight:600;line-height:24px;cursor:pointer;background:none;color:var(--muted);border:none;border-radius:5px;padding:0 10px}
-#appTabs button:hover{color:var(--text)}
-#appTabs [aria-selected=true]{color:var(--accent);background:#28231f;box-shadow:inset 0 0 0 1px #e3a44742}
-#appTabs button:focus-visible{outline:2px solid var(--accent)}
-#browserFrame[hidden],body.browsing #sendBar{display:none}
-body.browsing #app{position:absolute;inset:0;height:100%;visibility:hidden}
 .csec summary{cursor:pointer;padding:6px 16px;color:var(--text);font-weight:600}
 .csec details[open]{padding-bottom:6px}.csec details .codeitem{padding-left:28px}
 .csec[hidden]{display:none}
@@ -443,10 +436,6 @@ body.browsing #app{position:absolute;inset:0;height:100%;visibility:hidden}
    keyboard and the composer above it; the keyboard covers the home indicator. */
 html.desk-kb body{position:fixed;left:0;right:0;top:var(--desk-kb-top,0px);height:var(--desk-kb-h,100dvh)}
 html.desk-kb .sendbar{padding-bottom:6px}
-@media(max-width:1199px){#appTabs button{padding:0 6px}header .tag{display:none}}
-@media(max-width:480px),(min-width:701px) and (max-width:940px){header .brand{display:none}header .spacer{min-width:0}header{gap:5px;padding-inline:6px}}
-@media(min-width:701px) and (max-width:860px){#unframe{display:none}}
-@media(max-width:379px){#appTabs button{padding-inline:4px}header{gap:3px}#menuToggle{padding-inline:5px}}
 /*desktop-transfers.css*/
 /*desktop-tokens.css*/
 </style>
@@ -457,10 +446,6 @@ html.desk-kb .sendbar{padding-bottom:6px}
     <svg width="24" height="24" viewBox="0 0 34 34" aria-hidden="true"><rect x="1" y="1" width="32" height="32" rx="9" fill="#151922" stroke="#2c3340"/><path d="M9.5 12.5l5 4.5-5 4.5" fill="none" stroke="#e3a447" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><path d="M17 22h7.5" stroke="#e8eaef" stroke-width="2.4" stroke-linecap="round"/><circle cx="25.5" cy="10" r="2.6" fill="#3fbfa9"/></svg>
     <b><span class="full"><!--owner-->Remote Development Desktop</span><span class="short"><!--owner-->Desktop</span><span class="tiny">Desktop</span></b>
     <span class="tag">AI agent workstation</span>
-  </div>
-  <div id="appTabs" role="tablist" aria-label="Desktop apps">
-    <button id="aoeBtn" type="button" role="tab" aria-selected="true" aria-controls="app">AoE</button>
-    <button id="browserBtn" type="button" role="tab" aria-selected="false" aria-controls="browserFrame" tabindex="-1">Browser</button>
   </div>
   <div class="spacer"></div>
   <button id="menuToggle" class="btn" type="button" aria-controls="features" aria-expanded="false">Menu ▾</button>
@@ -572,7 +557,6 @@ html.desk-kb .sendbar{padding-bottom:6px}
   </div>
 </section>
 <div id="stage">
-  <iframe id="browserFrame" title="Browser profiles and manual control" hidden></iframe>
   <iframe id="app" title="Agent of Empires dashboard" allow="clipboard-read; clipboard-write; fullscreen; microphone"></iframe>
   <div class="shade" id="viewerShade" hidden></div>
   <section class="viewer" id="viewer" role="dialog" aria-labelledby="viewerTitle" hidden>
@@ -771,39 +755,6 @@ html.desk-kb .sendbar{padding-bottom:6px}
   }
   frame.src = start;
   unframe.href = bare(start);
-  var browserFrame = document.getElementById("browserFrame");
-  var aoeTab = document.getElementById("aoeBtn"), browserTab = document.getElementById("browserBtn");
-  function selectApp(browsing, hash) {
-    var selected = browsing ? browserTab : aoeTab;
-    [aoeTab, browserTab].forEach(function (button) {
-      button.setAttribute("aria-selected", String(button === selected));
-      button.tabIndex = button === selected ? 0 : -1;
-    });
-    document.body.classList.toggle("browsing", browsing);
-    frame.inert = browsing;
-    browserFrame.hidden = !browsing;
-    if (browsing && !browserFrame.hasAttribute("src")) {
-      browserFrame.src = "/desk-api/browser" + (hash || "");
-    } else if (browserFrame.hasAttribute("src")) {
-      browserFrame.contentWindow.postMessage({browserVisible:browsing,profileHash:hash},location.origin);
-    }
-    if (browsing && viewer.isOpen()) viewer.close();
-    sendBar.sync();
-  }
-  [aoeTab,browserTab].forEach(function (button) {
-    button.onclick = function () { selectApp(button === browserTab); };
-    button.onkeydown = function (e) {
-      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
-      e.preventDefault();
-      selectApp(button === aoeTab);
-      (button === aoeTab ? browserTab : aoeTab).focus();
-    };
-  });
-  window.addEventListener("message", function (e) {
-    if (e.origin !== location.origin || e.source !== browserFrame.contentWindow) return;
-    if (e.data === "browserLoginRequired") signedOut();
-    if (e.data === "returnToAoE") selectApp(false);
-  });
   // The dashboard path last mirrored into the address bar; until the frame reports its own,
   // the one asked for, so a sign-in prompt before the frame loads comes back to it.
   var last = (function (u) { return u.pathname + u.search + u.hash; })(new URL(start));
@@ -819,7 +770,7 @@ html.desk-kb .sendbar{padding-bottom:6px}
       }
       watchFrameLinks();
       var t = frame.contentDocument && frame.contentDocument.title;
-      document.title = !browserFrame.hidden ? "Browser · " + base : t && t !== "Agent of Empires" ? t + " · " + base : base;
+      document.title = t && t !== "Agent of Empires" ? t + " · " + base : base;
     } catch (e) {}
     viewer.sync();
     sendBar.sync();
@@ -829,7 +780,6 @@ html.desk-kb .sendbar{padding-bottom:6px}
   // (no reload), otherwise by loading the session page.
   function sessionPath(id) { return "/session/" + encodeURIComponent(id); }
   function openSession(id) {
-    selectApp(false);
     var path = sessionPath(id);
     closePanel();
     // The code panel goes first, with its history entry, so the session's entry follows the page's.
@@ -1580,21 +1530,7 @@ html.desk-kb .sendbar{padding-bottom:6px}
     sendBar.sync();
   }
   // Code view links in the dashboard (an agent's link in a conversation) open in the panel too.
-  var watchedBrowserLinks = new WeakSet();
   function watchFrameLinks() {
-    try {
-      var doc = frame.contentDocument;
-      if (doc && !watchedBrowserLinks.has(doc)) {
-        watchedBrowserLinks.add(doc);
-        doc.addEventListener("click", function (e) {
-          var link = e.target.closest && e.target.closest("a[href]");
-          if (!link || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
-          if (link.origin !== location.origin || link.pathname !== "/desk-api/browser") return;
-          e.preventDefault();
-          selectApp(true, link.hash);
-        }, true);
-      }
-    } catch (e) {}
     try { W.interceptCodeLinks(frame.contentDocument, location.origin, showCode); } catch (e) {}
     // Transfer links of this site (/desktop?transfer=<id>) open File Transfers over the dashboard.
     try { T.interceptTransferLinks(frame.contentDocument, location.origin, function (id) { openTransfers(id); }); } catch (e) {}
@@ -1916,7 +1852,7 @@ html.desk-kb .sendbar{padding-bottom:6px}
   // the code panel or a panel or menu of the desktop shows: a dialog on screen, or a control on
   // screen that has its menu open. A control hidden with its dropdown says nothing.
   function overlayOpen() {
-    if (!browserFrame.hidden || viewer.isOpen()) return true;
+    if (viewer.isOpen()) return true;
     var open = document.querySelectorAll('[role="dialog"], [aria-expanded="true"]');
     for (var i = 0; i < open.length; i++) if (shown(open[i])) return true;
     return false;

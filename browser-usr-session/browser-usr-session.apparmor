@@ -1,8 +1,0 @@
-# Match Ubuntu's Chrome policy for the root-installed, dedicated browser executable.
-# Permit Chromium's sandbox to create user namespaces on Ubuntu.
-abi <abi/5.0>,
-include <tunables/global>
-profile browser-usr-chromium /usr/local/lib/browser-usr-session/chrome/chrome flags=(unconfined) {
-  userns,
-  @{exec_path} mr,
-}
