@@ -259,7 +259,11 @@ func TestMaintenanceGuidance(t *testing.T) {
 		if !ok || !strings.Contains(init["instructions"].(string), guide) {
 			t.Fatal("context guidance missing from initialization")
 		}
-		for _, key := range []string{"adding", "updates", "stabilized", "conflicts", "retiring", "human review", "Never self-approve", "Unattended"} {
+		for _, key := range []string{
+			"principle", "historical evidence", "merge or approval", "current code",
+			"features, components and versions", "conflicts", "prior reasoning", "what changed",
+			"adding", "updates", "stabilized", "retiring", "human review", "Never self-approve", "Unattended",
+		} {
 			if !strings.Contains(guide, key) {
 				t.Errorf("missing %q", key)
 			}

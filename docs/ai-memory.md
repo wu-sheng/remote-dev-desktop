@@ -52,6 +52,14 @@ Keep handoffs under 8 KiB. Include scope, evidence, unresolved issues and the ne
 
 On an installed host, `make upgrade-ai-memory-service` replaces only the Go executable and restarts the memory API. Refresh older agent sessions to rediscover the tool list.
 
+## Learning from previous reviews
+
+Keep each reusable lesson in a single record. Lead with the engineering principle and the risk it addresses. Identify the affected components, features, versions, exceptions and a way to test the claim. Link to the relevant discussion, decision or code revision for provenance. Keep PR numbers, merge state and acceptance history out of the rule itself. A merged change documents a choice under particular constraints. It may have been a temporary workaround or one of several valid implementations.
+
+For example, a past fix may have added a lock to protect a shared queue. The durable question is which operations must be atomic and which threads own the data. When another component switches to a single writer, check callbacks, shutdown paths and ownership transfers before carrying the old lock requirement forward. Ask for a concurrency test and relevant performance measurements.
+
+When current evidence conflicts with an earlier conclusion, cite that conclusion and its reasoning. Identify the changed assumption, compare current implementations and supported consumers, and discuss whether to retain, narrow, replace or retire the guidance. A new feature can need a different rule while older deployments still rely on the original contract. Preserve both scopes when appropriate. Update existing guidance in place and use Git history for earlier wording.
+
 ## When to ask about memory changes
 
 The MCP server sends maintenance guidance at initialization and repeats it in the `maintenance` field of every `memory_context` result. Read the repository’s `architecture.md` when present. It gives a starting point for any task. Verify its pinned snapshot against the branch and applicable root and nested instructions.
