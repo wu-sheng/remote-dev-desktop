@@ -77,7 +77,37 @@
     }
     return "No local usage data";
   }
-  function create(doc,getReport,onOverview,close) {
+  // Use the tab controls as the source of truth for both order and page visibility.
+  function bindTabs(doc, onChange) {
+    const tabs = Array.from(doc.getElementById("usageTabs").querySelectorAll('[role="tab"]'));
+    function choose(selected) {
+      tabs.forEach(tab => {
+        const active = tab === selected;
+        tab.tabIndex = active ? 0 : -1;
+        tab.setAttribute("aria-selected", String(active));
+        doc.getElementById(tab.getAttribute("aria-controls")).hidden = !active;
+      });
+      doc.getElementById("panel").scrollTop = 0;
+      onChange();
+    }
+    tabs.forEach((tab, i) => {
+      tab.onclick = () => choose(tab);
+      tab.onkeydown = e => {
+        let next;
+        switch (e.key) {
+          case "Home": next = 0; break;
+          case "End": next = tabs.length - 1; break;
+          case "ArrowLeft": next = (i + tabs.length - 1) % tabs.length; break;
+          case "ArrowRight": next = (i + 1) % tabs.length; break;
+          default: return;
+        }
+        e.preventDefault();
+        tabs[next].focus();
+        choose(tabs[next]);
+      };
+    });
+  }
+  function create(doc,getReport) {
     const $=id=>doc.getElementById(id);
     function el(tag,text,cls) {
       const n=doc.createElement(tag);
@@ -85,24 +115,6 @@
       if(cls)n.className=cls;
       return n;
     }
-    const tabs=[$("overviewTab"),$("tokensTab")], page=$("usageTokens");
-    function choose(i){
-      tabs.forEach((b,j)=>{b.tabIndex=i===j?0:-1;b.setAttribute("aria-selected",String(i===j));});
-      $("usageOverview").hidden=i!==0;
-      page.hidden=i!==1;
-      $("panel").scrollTop=0;
-      if(i===1)refresh(true);else onOverview();
-    }
-    tabs.forEach((b,i)=>{
-      b.onclick=()=>choose(i);
-      b.onkeydown=e=>{
-        if(!["ArrowLeft","ArrowRight","Home","End"].includes(e.key))return;
-        e.preventDefault();
-        const next=e.key==="Home"?0:e.key==="End"?1:1-i;
-        choose(next);tabs[next].focus();
-      };
-    });
-    $("usageClose").onclick=close;
     const map = $("tkMap"), scroll = $("tkScroll"), detail = $("tkDetail");
     function cards({all, hit, days}) {
       const today = all.days.get(days.at(-1));
@@ -229,7 +241,7 @@
         $("tkOther").append(item);
       }
     }
-    return {hidden:()=>page.hidden,refresh};
+    return {refresh};
   }
-  return {create, summarize, total, status, coverage};
+  return {bindTabs, create, summarize, total, status, coverage};
 });

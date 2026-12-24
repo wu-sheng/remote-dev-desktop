@@ -30,7 +30,7 @@ Scope filters guide retrieval. They do not provide access control. Clients decid
 
 ## Memory on the desktop
 
-**Memory** in the desktop's top bar (**Menu → Memory** on phones) shows the approved records, by project and task. Open a record for its full text, its version, where it applies and its source links. Tick records to ask only about those.
+**Agents → Unified Memory** on the desktop (**Menu → Agents → Unified Memory** on phones) shows the approved records, by project and task. Open a record for its full text, its version, where it applies and its source links. Tick records to ask only about those.
 
 Type a question and choose an agent beside the prompt. A question is a read-only search. desktop-server reads the matching approved records in full and gives them to the chosen agent in a restricted run. The answer cites the records it used, and a citation opens the record. The view warns when an answer cites nothing, and when you open a cited record that has changed since.
 

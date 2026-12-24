@@ -153,10 +153,9 @@ flowchart TB
 
 ### Browser, on a computer or a phone
 
-A browser opens `/desktop`. The page has a top bar with Usage, File Workspaces, File Transfers,
-Memory, System and Published Sites above the AoE dashboard, which runs in a same-origin
-iframe. Code opens in a
-panel over the dashboard. On a phone the top bar's controls move into **Menu**, and a large
+A browser opens `/desktop`. The page has a top bar with Agents, Files, System and Published Sites
+above the AoE dashboard, which runs in a same-origin iframe. Code opens in a panel over
+the dashboard. On a phone the top bar's controls move into **Menu**, and a large
 Send button under the dashboard presses the dashboard's own send button once. A browser that
 opens `/` goes to `/desktop`. Installed Windows apps keep the same toolbar. The dashboard
 inside the frame, the Full screen button (`/?plain`) and other installed apps at launch
@@ -226,6 +225,10 @@ registry is `~/.local/state/desktop-server/code-view-roots.json`, mode 600. See
 [Code view](../README.md#code-view).
 
 ### Usage
+
+The **Agents** panel groups **Overview**, **Token consumption** and
+**[Unified Memory](#memory-view)**. The first two tabs share a usage report. The desktop
+loads memory only when its tab opens, independently of usage polling.
 
 desktop-server reads each agent's local logs every minute and keeps hourly totals for 30 days
 in memory. Every 20 minutes per account it runs the agent's own CLI for plan limits
@@ -317,8 +320,9 @@ installation, review, schedules and recovery.
 
 ### Memory view
 
-The Memory view is the desktop's page for the shared memory. A host has it once this version of
-desktop-server is installed. Where the memory service is not running, it says so.
+Open **Agents → Unified Memory** to browse shared memory. On phones, start in **Menu**.
+Switching tabs keeps the draft, scope, running question and conversation in the page.
+The tab displays a message if the memory service is unavailable.
 
 | Part | What it does | What it cannot do |
 | --- | --- | --- |

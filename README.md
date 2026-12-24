@@ -6,7 +6,7 @@ agents (Claude Code, Codex, Kiro, Antigravity) run under
 a sign-in page in front of the aoe web dashboard and wraps the dashboard in a frame with a top
 bar. A platform server, desktop-server, feeds the top bar's features.
 
-- **Usage** shows the token, credit and plan-limit usage of every agent account aoe has
+- **Agents** shows the token, credit and plan-limit usage of every agent account aoe has
   registered on the machine, in one call.
 - **File Workspaces** and the **code view** show the agents' worktrees, read-only.
 - **System** charts the machine's CPU, memory, disks and network over the last 15 minutes.
@@ -17,7 +17,7 @@ bar. A platform server, desktop-server, feeds the top bar's features.
   uploads, which no agent is told about (copy a folder's or file's path to give it to an
   agent).
 
-An optional [engineering memory service](docs/ai-memory.md) shares approved guidance and searchable scheduler runbooks with AoE agents. **[Memory](docs/ai-memory.md#memory-on-the-desktop)** in the top bar browses it and answers questions about it.
+An optional [engineering memory service](docs/ai-memory.md) shares approved guidance and searchable scheduler runbooks with AoE agents. Open **Agents → [Unified Memory](docs/ai-memory.md#memory-on-the-desktop)** to browse the records and ask questions.
 
 It works in a desktop browser, on a phone and as an installed home-screen app.
 
@@ -61,10 +61,9 @@ connections, SSO for demo apps, token sync, certificate renewal, AoE Channels an
   own session. A demo app can also require its own login.
 - **`/login`** is a static page HAProxy serves itself, so signing in works even when
   desktop-server is down.
-- **`/desktop`** is the desktop frame. desktop-server serves it. Its top bar (usage, File
-  Workspaces, File Transfers, Memory, System, Published Sites, Slack mode, connection, full screen, log
-  out) sits above the
-  dashboard in a same-origin iframe. If desktop-server is down, HAProxy sends `/desktop` to the
+- **`/desktop`** is the desktop frame. desktop-server serves it. Its top bar (Agents, Files, System,
+  Published Sites, Slack mode, connection, full screen, log out) sits above the dashboard
+  in a same-origin iframe. If desktop-server is down, HAProxy sends `/desktop` to the
   plain dashboard instead. A signed-in browser tab that opens the site's root (`/`) goes to
   `/desktop`, even if an older version set the `desk_plain` cookie. The dashboard in the frame
   stays unwrapped. On Windows, "Open in app" keeps the desktop toolbar, including after a
@@ -87,9 +86,10 @@ connections, SSO for demo apps, token sync, certificate renewal, AoE Channels an
   dismisses it until the connection recovers. **Refresh page** reloads the current page only
   when you choose it. Copy unsent text first. While offline, the box shows network advice
   instead. The desktop retries failed health checks every five seconds while visible and online.
-- **Usage.** One usage pill sums up all accounts at every screen width. It counts the accounts
+- **Agents** groups **Overview**, **Token consumption** and **Unified Memory**.
+  The toolbar button sums up all accounts at every screen width. It counts the accounts
   under 70% of their most-used weekly limit (for Kiro, monthly credits), at 70–90% and at 90% or
-  more. Its tooltip and the usage panel give each account's numbers, and 5-hour session limits
+  more. Its tooltip and the Agents panel give each account's numbers, and 5-hour session limits
   are in the panel.
 - **File Workspaces** lists the code of the sessions active in the last hour, and code links in
   the dashboard's conversations open there too. Code opens in a panel over the dashboard (see
@@ -310,8 +310,8 @@ one-shot unit in a login shell. **Refresh limits** leaves Bedrock unchanged.
 
 Some models and effort levels are for specific demand only. desktop-server flags every session
 that used one in the last 15 minutes (`watched`); the desktop lists those sessions at the top of
-the usage panel, shows the watched models and efforts in orange in every session's list, and
-rings the usage button in orange while there are any. The watch list is
+the Agents panel, shows the watched models and efforts in orange in every session's list, and
+rings the Agents button in orange while there are any. The watch list is
 set by flags: `--watch-models` takes glob patterns over model ids, matched case-insensitively
 with `.` and `-` alike (default `*fable-5*`: Fable 5, 5.1 and 5.2), and `--watch-efforts` takes
 effort levels (default `ultra`). Claude Code records the effort on each transcript line and Codex
@@ -424,9 +424,9 @@ click away. The tabs, search and scopes live in the files panel, which widens wi
 
 ### On the desktop
 
-The toolbar has **Usage**, **File Workspaces** and **System** (see [System](#system)). On
-phones, **Menu** opens these controls.
-Usage shows green, yellow and red account counts in one button. Code is reached through File
+The toolbar has **Agents**, **Files**, **System** and **Published Sites**. On phones,
+open **Menu** for these controls and **Menu → Agents → Unified Memory** for shared records.
+The Agents button shows green, yellow and red account counts. Code is reached through File
 Workspaces, a dropdown, and through code links in the dashboard's conversations.
 
 **File Workspaces** opens directly under its button, its left edge on the button's when it

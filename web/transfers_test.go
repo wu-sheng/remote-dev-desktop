@@ -78,7 +78,7 @@ func TestDesktopHasFilesAndFileTransfers(t *testing.T) {
 	for _, m := range ids {
 		order = append(order, m[1])
 	}
-	if got, want := strings.Join(order, " "), "usage filesBtn codeBtn xferBtn memBtn sysBtn demoBtn"; got != want {
+	if got, want := strings.Join(order, " "), "usage filesBtn codeBtn xferBtn sysBtn demoBtn"; got != want {
 		t.Errorf("the top bar's tools are %q, want %q", got, want)
 	}
 	for id, attrs := range map[string][]string{

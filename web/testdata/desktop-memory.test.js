@@ -190,7 +190,7 @@ async function setup(o) {
   o = o || {};
   const win = new Window({ path: "/desktop" }), doc = win.document, box = doc.createElement("div");
   doc.body.appendChild(box);
-  const t = { win, doc, box, reads: [], sent: [], opened: [], signedOut: 0, closed: 0, stored: Object.assign({}, o.stored) };
+  const t = { win, doc, box, reads: [], sent: [], opened: [], signedOut: 0, stored: Object.assign({}, o.stored) };
   const reply = (status, body) => ({ status, ok: status < 300, json: () => body === undefined ? Promise.reject(new Error("no body")) : Promise.resolve(body) });
   const fixtures = Object.assign({
     "/desk-api/memory": { records: RECORDS, last_sync: "2026-12-24T12:00:00Z" },
@@ -213,7 +213,7 @@ async function setup(o) {
       const f = fixtures[url];
       return Promise.resolve(f === undefined ? reply(404, { error: "none" }) : typeof f === "number" ? reply(f, { error: "The shared memory service is not running." }) : reply(200, f));
     },
-    signedOut: () => { t.signedOut++; }, onClose: () => { t.closed++; }, openSession: (id) => t.opened.push(id),
+    signedOut: () => { t.signedOut++; }, openSession: (id) => t.opened.push(id),
   });
   t.q = (s) => box.querySelector(s);
   t.qa = (s) => box.querySelectorAll(s);
@@ -445,6 +445,12 @@ test("History shows approved paths and push times and never sends a prompt", asy
   assert.match(history.textContent, /Updated/);
   assert.doesNotMatch(history.textContent, /Confidential/);
   assert.equal(history.querySelector("a").href, "https://github.com/org/backups/commit/" + hash);
+  const filter = history.querySelector("input");
+  filter.value = "retries";
+  filter.dispatchEvent(makeEvent("input"));
+  await t.panel.open();
+  assert.equal(t.reads.filter(url => url.endsWith("/history")).length, 2);
+  assert.equal(history.querySelector("input").value, "retries");
   await t.press(RECORDS[0].path, history);
   await t.press("Back");
   assert.equal(history.hidden, false);

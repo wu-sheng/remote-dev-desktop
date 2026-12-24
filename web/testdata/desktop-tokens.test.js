@@ -48,3 +48,37 @@ test("credits, quotas and catalog status are independent of token totals", () =>
   assert.match(status(data.other[0]),/0% used/);
   assert.match(status(data.other[1]),/2 models/);
 });
+
+test("Agents tabs show a single page and support click, wraparound and Home/End", () => {
+  const pages = {panel: {scrollTop: 300}};
+  let focused, changes = 0;
+  const tabs = ["usageOverview", "usageTokens", "mempanel"].map(id => {
+    pages[id] = {};
+    return {
+      getAttribute: name => name === "aria-controls" ? id : undefined,
+      setAttribute(name, value) { this[name] = value; },
+      focus() { focused = this; }
+    };
+  });
+  pages.usageTabs = {querySelectorAll: () => tabs};
+  require("../desktop-tokens.js").bindTabs({getElementById: id => pages[id]}, () => changes++);
+  function check(index) {
+    assert.deepEqual(tabs.filter(t => t.tabIndex === 0), [tabs[index]]);
+    assert.deepEqual(tabs.filter(t => t["aria-selected"] === "true"), [tabs[index]]);
+    assert.deepEqual(tabs.filter(t => !pages[t.getAttribute("aria-controls")].hidden), [tabs[index]]);
+    assert.equal(pages.panel.scrollTop, 0);
+  }
+  tabs[2].onclick();
+  check(2);
+  let active = 2;
+  for (const [key, index] of [["ArrowRight",0],["ArrowLeft",2],["Home",0],["ArrowRight",1],["End",2]]) {
+    let prevented = false;
+    tabs[active].onkeydown({key, preventDefault() { prevented = true; }});
+    assert.ok(prevented);
+    assert.equal(focused, tabs[index]);
+    check(index);
+    active = index;
+  }
+  tabs[2].onkeydown({key:"Tab"});
+  assert.equal(changes, 6);
+});

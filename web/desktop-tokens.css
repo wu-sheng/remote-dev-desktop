@@ -4,6 +4,7 @@
 .usage-head{position:sticky;top:0;z-index:4;background:#121620;border-bottom:1px solid #2c3340;padding:0 16px;gap:24px;margin-bottom:6px}
 .usage-head strong{font-size:15px}
 #usageTabs{gap:18px}
+#tokensTab .label-short{display:none}
 .usage-head button{appearance:none;cursor:pointer;border:none;background:none;color:inherit;font:inherit}
 #usageTabs button{font-size:13px;color:#a7afbf;font-weight:550;min-height:46px;border-bottom:2px solid transparent;padding:0 3px}
 #usageTabs button[aria-selected=true]{color:var(--accent);border-bottom-color:currentColor}
@@ -54,6 +55,7 @@
 @media(max-width:760px){
  .usage-head{padding:0 8px;gap:10px}.usage-head strong{display:none}
  #usageTabs{gap:10px}
+ #usageClose{flex:none}
  #usageTokens{padding:6px 9px}
  #tkCards{grid-template-columns:repeat(2,1fr);gap:6px}
  #tkCards div{padding:8px}
@@ -62,4 +64,14 @@
  #tkMap{min-width:calc(210px + var(--day-width))}
  #tkDetail{font-size:11px}
  #tkMap tr:not(.tk-group) th:first-child{width:126px;font-size:11px}
+}
+@media(max-width:700px){
+ #panel{left:max(6px,env(safe-area-inset-left));right:max(6px,env(safe-area-inset-right));border-radius:10px}
+}
+@media(max-width:440px){
+ .usage-head{gap:4px;padding:0 4px}
+ #usageTabs{gap:6px}
+ #usageTabs button{padding:0 2px}
+ #tokensTab .label-wide{display:none}
+ #tokensTab .label-short{display:inline}
 }

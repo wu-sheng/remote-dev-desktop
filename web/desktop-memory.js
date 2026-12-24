@@ -418,8 +418,7 @@
 
     function build() {
       v = {};
-      var head = el(doc, "div", "mhdr"), title = el(doc, "h2", null, "Memory");
-      title.id = "memTitle";
+      var head = el(doc, "div", "mhdr");
       v.sync = el(doc, "span", "msync");
       v.tabs = el(doc, "div", "mtabs");
       v.tabs.setAttribute("role", "group");
@@ -431,12 +430,10 @@
       v.toHistory = button(doc, "btn", "History");
       v.toHistory.addEventListener("click", function () { show("history"); loadHistory(); });
       add(v.tabs, v.toAsk, v.toList, v.toHistory);
-      var refresh = button(doc, "btn", "Refresh"), close = button(doc, "btn", "Close");
+      var refresh = button(doc, "btn", "Refresh");
       refresh.title = "Read the records and agents again";
-      close.title = "Close Memory (Esc)";
-      refresh.addEventListener("click", function () { load(); if (st.view === "history") loadHistory(); });
-      close.addEventListener("click", function () { if (o.onClose) o.onClose(); });
-      add(head, title, v.sync, v.tabs, add(el(doc, "div", "mhbtns"), refresh, close));
+      refresh.addEventListener("click", reload);
+      add(head, v.tabs, v.sync, refresh);
 
       var side = el(doc, "section", "mside");
       side.setAttribute("aria-label", "Approved records");
@@ -518,7 +515,10 @@
 
     // The history comes from approved backup commits. Opening this page never
     // sends the current prompt, agent or conversation to the server.
-    var historyGen = 0;
+    var historyGen = 0, historyFilter = "";
+    function reload() {
+      return st.view === "history" ? Promise.all([load(), loadHistory()]) : load();
+    }
     function loadHistory() {
       var mine = ++historyGen;
       v.history.replaceChildren(el(doc, "p", "msub", "Loading backup history…"));
@@ -530,12 +530,13 @@
         filter.type = "search";
         filter.placeholder = "Filter by record or commit";
         filter.setAttribute("aria-label", filter.placeholder);
-        filter.value = "";
+        filter.value = historyFilter;
         add(heading, el(doc, "h3", null, "Approved changes"), filter);
         var list = el(doc, "div", "mhistory-list");
         v.history.replaceChildren(heading, el(doc, "p", "msub", "Latest 100 backups across all projects. Searches and drafts are excluded. Times are local."), list);
         function draw() {
           list.replaceChildren();
+          historyFilter = filter.value;
           var term = filter.value.trim().toLowerCase();
           (feed.events || []).forEach(function (e) {
             if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(e.commit)) return;
@@ -929,8 +930,7 @@
     }
 
     return {
-      open: function () { if (!v) { build(); renderAgents(); show("ask"); renderPlan(); } return load(); },
-      focus: function () { if (v) (st.view === "history" ? v.toHistory : v.text).focus(); },
+      open: function () { if (!v) { build(); renderAgents(); show("ask"); renderPlan(); } return reload(); },
       // For the tests: what the panel holds, and the parts a test drives.
       state: st, send: send
     };
