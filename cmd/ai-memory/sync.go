@@ -65,7 +65,7 @@ func sources() (map[string]string, map[string]string, error) {
 
 // Keep one complete file per approved record. Never add an entire
 // directory, and never interpret a missing database row as a Git deletion.
-func backup(docs, previous map[string]string) error {
+func backup(docs, previous map[string]string, removals ...proposal) error {
 	root, err := os.OpenRoot("backup")
 	if err != nil {
 		return err
@@ -111,6 +111,27 @@ func backup(docs, previous map[string]string) error {
 		if _, err = git(append([]string{"add", "-f", "--"}, changed...)...); err != nil {
 			return err
 		}
+	}
+	for _, p := range removals {
+		if p.Action != "remove" || p.validate() != nil {
+			return errors.New("invalid backup removal")
+		}
+		if _, ok := docs[p.Path]; ok {
+			return errors.New("cannot remove a live record")
+		}
+		old, exists := previous[p.Path]
+		if !exists {
+			continue // A prior attempt committed the removal before a failed push.
+		}
+		if pointID(old) != p.Base {
+			return errors.New("backup version differs from approved removal")
+		}
+		if err := root.Remove(p.Path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		changed = append(changed, p.Path)
+	}
+	if len(changed) > 0 {
 		if _, err = git(append([]string{"-c", "user.name=AI Memory", "-c", "user.email=ai-memory@localhost", "commit", "--only", "-m", "Back up approved memory records", "--"}, changed...)...); err != nil {
 			return err
 		}
@@ -187,10 +208,15 @@ func (s *service) sync() error {
 		if err != nil {
 			return err
 		}
-		if err = backup(docs, previous); err != nil {
+		// Commit and push explicit removals first so the next bootstrap
+		// cannot restore them. Keep the approval until both stores agree.
+		if err = backup(docs, previous, approved.removals...); err != nil {
 			return err
 		}
-		for _, path := range approved {
+		if err = s.db.removeApproved(approved.removals); err != nil {
+			return err
+		}
+		for _, path := range approved.files {
 			if err = os.Remove(path); err != nil {
 				return err
 			}
@@ -247,14 +273,19 @@ func (s *service) refresh() {
 	}
 }
 
+type approvedBatch struct {
+	files    []string
+	removals []proposal
+}
+
 // Reject stale or competing edits independently of unrelated approved records.
 // A retry after a successful write but failed push is idempotent.
-func applyApproved(docs map[string]string, save func([]document) error) ([]string, error) {
+func applyApproved(docs map[string]string, save func([]document) error) (approvedBatch, error) {
 	entries, err := os.ReadDir("state/approved")
 	if err != nil {
-		return nil, err
+		return approvedBatch{}, err
 	}
-	var applied []string
+	var applied approvedBatch
 	var batch []document
 	counts := map[string]int{}
 	candidates := map[string]proposal{}
@@ -265,11 +296,11 @@ func applyApproved(docs map[string]string, save func([]document) error) ([]strin
 		path := filepath.Join("state/approved", entry.Name())
 		data, err := os.ReadFile(path)
 		if err != nil {
-			return nil, err
+			return approvedBatch{}, err
 		}
 		var p proposal
-		if json.Unmarshal(data, &p) != nil || entry.Name() != pointID(string(data))+".json" || validateDocument(p.document) != nil {
-			return nil, fmt.Errorf("invalid approval %s", entry.Name())
+		if json.Unmarshal(data, &p) != nil || entry.Name() != pointID(string(data))+".json" || p.validate() != nil {
+			return approvedBatch{}, fmt.Errorf("invalid approval %s", entry.Name())
 		}
 		candidates[path] = p
 		counts[p.Path]++
@@ -282,24 +313,29 @@ func applyApproved(docs map[string]string, save func([]document) error) ([]strin
 		}
 		if p.Text != prev && (p.Base != base || counts[p.Path] > 1 || schedulePath(p.Path) && !exists && !canAddSchedule(p.Path, docs)) {
 			if err := os.MkdirAll("state/conflicts", 0700); err != nil {
-				return nil, err
+				return approvedBatch{}, err
 			}
 			if err := os.Rename(path, filepath.Join("state/conflicts", filepath.Base(path))); err != nil {
-				return nil, err
+				return approvedBatch{}, err
 			}
 			log.Printf("approval needs review: %s", filepath.Base(path))
 			continue
 		}
-		if prev != p.Text {
+		if p.Action == "remove" {
+			applied.removals = append(applied.removals, p)
+		} else if prev != p.Text {
 			batch = append(batch, p.document)
 		}
-		applied = append(applied, path)
+		applied.files = append(applied.files, path)
 	}
 	if err = save(batch); err != nil {
-		return nil, err
+		return approvedBatch{}, err
 	}
 	for _, d := range batch {
 		docs[d.Path] = d.Text
+	}
+	for _, p := range applied.removals {
+		delete(docs, p.Path)
 	}
 	return applied, nil
 }

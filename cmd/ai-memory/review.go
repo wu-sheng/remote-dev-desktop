@@ -59,7 +59,11 @@ func (h *reviews) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fail(503, "memory not ready")
 		return
 	}
-	if !knowledgePath(e.Path) || validateDocument(document{e.Path, e.Text}) != nil {
+	p := proposal{document: document{e.Path, e.Text}, Base: e.Base}
+	if e.Action == "remove" {
+		p.Action = e.Action
+	}
+	if !knowledgePath(e.Path) || p.validate() != nil {
 		fail(400, "invalid knowledge document or scope")
 		return
 	}
@@ -67,7 +71,7 @@ func (h *reviews) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fail(409, err.Error()+". Refresh and review again.")
 		return
 	}
-	data, err := json.MarshalIndent(proposal{document{e.Path, e.Text}, e.Base}, "", "  ")
+	data, err := json.MarshalIndent(p, "", "  ")
 	if err != nil {
 		fail(400, "invalid edit")
 		return
@@ -107,7 +111,7 @@ func (h *reviews) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Use the same content-addressed proposal and conflict checks as host review.
 	id := pointID(string(data))
 	pending := "state/pending/" + id + ".json"
-	if _, err = propose(arguments{Path: e.Path, Text: e.Text, Base: e.Base}); err == nil {
+	if _, err = propose(arguments{Path: e.Path, Text: e.Text, Base: e.Base, Action: p.Action}); err == nil {
 		var actual []byte
 		actual, err = os.ReadFile(pending)
 		if err == nil && sha256.Sum256(actual) != digest {

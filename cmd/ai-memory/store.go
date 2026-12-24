@@ -114,6 +114,20 @@ func (db database) saveAll(docs []document) error {
 	return db.call("PUT", records+"/points?wait=true", object{"points": points}, nil)
 }
 
+func (db database) removeApproved(removals []proposal) error {
+	if len(removals) == 0 {
+		return nil
+	}
+	ids := make([]string, 0, len(removals))
+	for _, p := range removals {
+		if p.Action != "remove" || p.validate() != nil {
+			return errors.New("invalid record removal")
+		}
+		ids = append(ids, pointID(p.Path))
+	}
+	return db.call("POST", records+"/points/delete?wait=true", object{"points": ids}, nil)
+}
+
 func (db database) documents() (map[string]string, error) {
 	docs := map[string]string{}
 	var offset any

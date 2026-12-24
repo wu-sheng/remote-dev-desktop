@@ -16,6 +16,7 @@ type Edit struct {
 	Base   string `json:"base"`
 }
 
+// Retired identifies old, already published placeholder records.
 const Retired = "# Retired\n\nRemoved from active guidance by the maintainer. See the backup history for prior versions.\n"
 
 var knowledge = regexp.MustCompile(`^knowledge/(global|[a-zA-Z0-9][a-zA-Z0-9_.-]{0,99}/[a-zA-Z0-9][a-zA-Z0-9_.-]{0,99})/[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}\.md$`)
@@ -23,7 +24,7 @@ var knowledge = regexp.MustCompile(`^knowledge/(global|[a-zA-Z0-9][a-zA-Z0-9_.-]
 // Validate checks the operation against the actual source. An empty source means absent.
 func (e Edit) Validate(previous, version string) error {
 	if !knowledge.MatchString(e.Path) || len(e.Text) > 65536 || !utf8.ValidString(e.Text) ||
-		strings.TrimSpace(e.Text) == "" || strings.ContainsAny(e.Text, "\x00\r\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069") {
+		(e.Action != "remove" && strings.TrimSpace(e.Text) == "") || strings.ContainsAny(e.Text, "\x00\r\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069") {
 		return errors.New("expected one knowledge path and plain UTF-8 Markdown up to 64 KiB")
 	}
 	switch e.Action {
@@ -38,8 +39,8 @@ func (e Edit) Validate(previous, version string) error {
 	default:
 		return errors.New("unknown operation")
 	}
-	if (e.Action == "remove") != (e.Text == Retired) {
-		return errors.New("invalid retirement note")
+	if e.Action == "remove" && e.Text != "" || e.Text == Retired {
+		return errors.New("a deletion must have empty text and no placeholder")
 	}
 	return nil
 }

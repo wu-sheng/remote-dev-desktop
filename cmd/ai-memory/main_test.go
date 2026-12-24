@@ -181,6 +181,24 @@ func TestDisposableQdrant(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(docs, restored) {
 		t.Fatal(restored, err)
 	}
+	removal := proposal{document: document{Path: d.Path}, Action: "remove", Base: pointID(d.Text)}
+	delete(restored, d.Path)
+	if err = backup(restored, stored, removal); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err = db.removeApproved([]proposal{removal}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	current, err := db.documents()
+	if err != nil || !reflect.DeepEqual(restored, current) {
+		t.Fatal(current, err)
+	}
+	_, knowledge, err := sources()
+	if _, exists := knowledge[d.Path]; err != nil || exists {
+		t.Fatal("would restore deleted record", err)
+	}
 }
 func mustCWD(t *testing.T) string {
 	t.Helper()

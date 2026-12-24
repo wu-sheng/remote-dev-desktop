@@ -35,6 +35,7 @@
     ["audit", new RegExp("^(?:re-?)?audit\\s+(?:the|this|these|that|those|our|my|all|every|each|whether|knowledge|memory|for|it|them|[\\w.-]+/[\\w./-]+)(?=\\W|$)", "i")],
     ["audit", /^(?:run|do|start|perform|give\s+me|i\s+want|i\s+need|i(?:['’]d|\s+would)\s+like)\s+(?:an?|another)\s+(?:[\w-]+\s+){0,2}audit\b(?!\s+(?:logs?|trails?|reports?|results?|findings?|schedules?|polic(?:y|ies)|records?)\b)/i],
     ["draft", /^(?:add|delete|remove|retire|forget|remember|save|change|replace|update|edit|revise|drop|create)\s+(?:(?:this|that|it|these|those|a|an|the|my|our|new|to|knowledge\/|memory|rule|guidance|record)\b|.+\b(?:rule|record|guidance|memory|principle)s?\b(?!\s+for\b))/i],
+    ["draft", /^(?:this|that|it|these|those)\s+(?:should|must|needs? to) be (?:removed|deleted|updated|changed|added|retired)\b/i],
     ["draft", /^(?:the |this |that |our )?.{0,100}\b(?:rule|record|guidance|memory|principle)s?\s+(?:should|must|needs? to) be (?:removed|deleted|updated|changed|added|retired)\b/i],
     ["draft", /^(?:improve|rewrite|revise|tighten|reword|shorten|simplify|merge|update|edit|fix|draft|polish|propose)\s+(?:the|this|these|that|those|our|my|an?|new|better|clearer)\s+(?:.*\s)?(?:drafts?|records?|guidance|rules?|documents?|docs?|wording|sections?|proposals?|principles?|runbooks?|text|change)\b/i],
     ["check", new RegExp("^" + CHECK + "\\s+(?:(?:" + DET + "|[\\w./-]+['’]s)\\s+){0,3}" + CODE, "i")],
@@ -134,7 +135,7 @@
     if (/^\/\s*new$/i.test(String(st.text || "").trim())) {
       return { kind: "reset", targets: [], button: "New chat", note: "Clear this conversation and selected records. Keep the agent, project and task." };
     }
-    if (!String(st.text || "").trim()) { plan.note = "A question is a read-only search of approved memory."; plan.kind = "empty"; return plan; }
+    if (!String(st.text || "").trim()) { plan.note = "Ask a question or request an addition, update or deletion. Changes need your confirmation."; plan.kind = "empty"; return plan; }
     if (st.text.length > MAX_QUESTION) return block("Shorten the prompt to " + MAX_QUESTION + " characters.");
     if (!agent) return block("Choose an agent.");
     if (want.apart) {
@@ -171,7 +172,7 @@
       plan.button = "Compare";
       var out = plan.targets.filter(function (n) { return !byName[n].search; });
       if (out.length) return block(joined(out) + " can’t be limited to reading memory, so it can’t take part in a read-only comparison.");
-      plan.note = "Asks " + joined(plan.targets) + " separately, read-only, about " + where + ". None sees another’s answer.";
+      plan.note = "Asks " + joined(plan.targets) + " separately about " + where + ". None sees another’s answer.";
       return plan;
     }
     if (!agent.search) {
@@ -181,7 +182,7 @@
       plan.note = "Finds matching records without asking an agent: " + st.agent + " can’t be limited to reading memory. Choose another agent for an answer.";
       return plan;
     }
-    plan.note = "Read-only search of " + where + " with " + st.agent + "." + shares;
+    plan.note = "Search " + where + " with " + st.agent + "." + shares;
     return plan;
   }
 
@@ -389,7 +390,7 @@
       }).join("");
     }
     var old = a.slice(start, a.length - end), next = b.slice(start, b.length - end);
-    return "--- " + (before ? "a/" + path : "/dev/null") + "\n+++ b/" + path + "\n" +
+    return "--- " + (before ? "a/" + path : "/dev/null") + "\n+++ " + (after ? "b/" + path : "/dev/null") + "\n" +
       "@@ -" + (start + (old.length ? 1 : 0)) + "," + old.length + " +" + (start + (next.length ? 1 : 0)) + "," + next.length + " @@\n" +
       lines("-", old) + lines("+", next);
   }
@@ -494,7 +495,7 @@
       v.text.setAttribute("rows", "3");
       v.text.setAttribute("aria-label", "Prompt");
       v.text.setAttribute("aria-describedby", "memPlan");
-      v.text.placeholder = "Ask about shared memory or type /new";
+      v.text.placeholder = "Search memory or describe a change";
       v.text.value = "";
       v.text.addEventListener("input", renderPlan);
       // Enter sends with a keyboard; on touch devices, and while an input method composes, it
@@ -712,7 +713,7 @@
       show("record");
       st.record = path;
       v.record.replaceChildren();
-      var back = button(doc, "btn", "Back"), ask = button(doc, "btn", "Ask about this record");
+      var back = button(doc, "btn", "Back"), ask = button(doc, "btn", "Ask or edit in chat");
       back.addEventListener("click", leaveRecord);
       ask.addEventListener("click", function () { if (st.selected.indexOf(path) < 0) toggle(path, true); show("ask"); v.text.focus(); });
       var body = el(doc, "div", "mtextbody");
@@ -885,7 +886,7 @@
 
     function search(agent, s, apart) {
       var scoped = s.paths.length ? count(s.paths.length, "selected record") : s.repo || "all projects";
-      var t = entry(agent, s.text, (s.draft ? "draft · " : "read-only search · ") + scoped + (apart ? " · on its own" : "") +
+      var t = entry(agent, s.text, (s.draft ? "draft · " : "search · ") + scoped + (apart ? " · on its own" : "") +
         (s.shared.length ? " · shared " + count(s.shared.length, "earlier answer") : ""));
       var ctl = typeof AbortController === "function" ? new AbortController() : null, stopped = false;
       var stop = button(doc, "btn", "Stop");
@@ -959,7 +960,7 @@
       t.answer += "\nUnpublished draft: " + JSON.stringify(edit);
       add(box, el(doc, "strong", null, verb + " · " + edit.path),
         el(doc, "pre", "mdiff", changeDiff(edit.path, draft.previous, edit.text)), note, actions);
-      if (edit.action === "remove") note.textContent = "Removes this record from active guidance and keeps a retirement note in the backup.";
+      if (edit.action === "remove") note.textContent = "Deletes the entire record from shared memory and the current private backup. Git history remains.";
       t.body.appendChild(box);
       add(actions, review, cancel);
       var discarded = false;
@@ -984,8 +985,10 @@
           if (discarded || st.thread.indexOf(t) < 0) return;
           if (!r.ticket || r.previous !== draft.previous) return failed(new Error("Source changed. Ask for a fresh draft."));
           note.className = "mwarn";
-          note.textContent = "Publish this exact change to shared memory and its private GitHub backup? Review expires in 10 minutes.";
-          var confirm = button(doc, "btn prime", "Confirm " + edit.action);
+          note.textContent = edit.action === "remove"
+            ? "Delete this entire record from shared memory and the current GitHub backup? Git history remains. Review expires in 10 minutes."
+            : "Publish this exact change to shared memory and its private GitHub backup? Review expires in 10 minutes.";
+          var confirm = button(doc, "btn prime", edit.action === "remove" ? "Confirm deletion" : "Confirm " + edit.action);
           actions.replaceChildren(confirm, cancel);
           confirm.addEventListener("click", function () {
             if (discarded || confirm.disabled || st.thread.indexOf(t) < 0) return;

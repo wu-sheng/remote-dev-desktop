@@ -105,7 +105,7 @@ const plan = (text, o) => M.planFor(Object.assign({ text, agents: AGENTS, agent:
 test("the plan names what will happen before it does", () => {
   let p = plan("What is the retry rule?", { repo: "org/api", shared: 1 });
   assert.deepEqual([p.kind, p.targets, p.button], ["search", ["claude"], "Search"]);
-  assert.equal(p.note, "Read-only search of approved memory for org/api with claude. Shares 1 earlier answer with it.");
+  assert.equal(p.note, "Search approved memory for org/api with claude. Shares 1 earlier answer with it.");
   p = plan("Check the retry rule against the code", { project: "/w/api" });
   assert.deepEqual([p.kind, p.targets, p.button, p.blocked], ["work", ["claude"], "Start session", ""]);
   assert.match(p.note, /AoE session with claude in api to check the code\. It can use tools, with permission prompts on\./);
@@ -253,7 +253,7 @@ test("a question goes to the server's read-only search with its scope", async ()
   assert.equal(t.sent[0].init.headers["X-Desk-Request"], "1");
   assert.deepEqual(t.sent[0].body, { conversation: true, agent: "claude", question: "What is the rule?", repo: "org/api" });
   await t.sent[0].answer(200, ANSWER);
-  assert.match(t.last().textContent, /claude · read-only search · org\/api · m/);
+  assert.match(t.last().textContent, /claude · search · org\/api · m/);
   assert.deepEqual(t.last().querySelectorAll(".msources small").map((x) => x.textContent), [RECORDS[0].path, RECORDS[1].path + " · read, not cited"]);
   t.last().querySelector(".mcite").click();
   await tick(10);
@@ -519,10 +519,29 @@ test("language can request a draft but only separate review and confirm clicks q
   assert.match(t.q(".mdraft").textContent,/queued for the next sync/);
 });
 
+test("a whole-record deletion needs an explicit review and confirmation", async () => {
+  assert.match(plan("").note, /addition, update or deletion/);
+  assert.equal(plan("Should this be removed?").kind, "search");
+  assert.equal(plan("This should be removed?").kind, "search");
+  const t = await setup();
+  await t.send("Example\nknowledge/global/example.md\n\nthis should be removed totally.");
+  assert.equal(t.sent[0].body.draft, true);
+  const edit = {action:"remove",path:RECORDS[0].path,base:"v1",text:""};
+  await t.sent[0].answer(200,{...ANSWER,preview:{...edit, previous:"old\n"}});
+  assert.match(t.q(".mdiff").textContent,/\+\+\+ \/dev\/null\n.*\n-old\n/);
+  await t.press("Review change");
+  await t.sent[1].answer(200,{ticket:"ticket",previous:"old\n"});
+  assert.equal(t.sent.length,2);
+  assert.match(t.q(".mdraft").textContent,/Git history remains/);
+  await t.press("Confirm deletion");
+  assert.deepEqual(t.sent[2].body, {edit,ticket:"ticket",confirm:true});
+  await t.sent[2].answer(202,{queued:"pending-sync"});
+});
+
 test("discard, stale and mismatched previews never confirm",async () => {
   const t = await setup();
   await t.send("remove this rule");
-  await t.sent[0].answer(200,{...ANSWER, preview:{action:"remove",path:RECORDS[0].path,base:"v1",previous:"old",text:"retired"}});
+  await t.sent[0].answer(200,{...ANSWER, preview:{action:"remove",path:RECORDS[0].path,base:"v1",previous:"old",text:""}});
   await t.press("Review change");
   await t.sent[1].answer(200,{ticket:"unused",previous:"other"});
   assert.match(t.q(".mdraft").textContent,/Source changed/);

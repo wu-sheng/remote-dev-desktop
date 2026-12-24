@@ -115,7 +115,7 @@ func TestScheduleApprovals(t *testing.T) {
 		return nil
 	})
 	conflicts, _ := os.ReadDir("state/conflicts")
-	if err != nil || len(got) != 1 || len(conflicts) != 3 || docs[path] != "Instructions for "+path || docs["cleanup/RUNBOOK.md"] != "newer" {
+	if err != nil || len(got.files) != 1 || len(conflicts) != 3 || docs[path] != "Instructions for "+path || docs["cleanup/RUNBOOK.md"] != "newer" {
 		t.Fatal(got, err)
 	}
 	if err = backup(docs, nil); err != nil {

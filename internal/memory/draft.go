@@ -35,9 +35,6 @@ func preview(answer string, q Question, records []Record) (*Preview, error) {
 			break
 		}
 	}
-	if p.Action == "remove" {
-		p.Text = memorychange.Retired
-	}
 	if p.Action == "add" && (len(q.Paths) > 0 || q.Repo != "" && !strings.HasPrefix(strings.ToLower(p.Path), "knowledge/"+strings.ToLower(q.Repo)+"/")) {
 		return nil, &inputError{"clear the selection and choose the target project before adding a new record"}
 	}

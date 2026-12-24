@@ -66,20 +66,57 @@ func TestSignedInReview(t *testing.T) {
 	for _, e := range []memorychange.Edit{
 		edit,
 		{Path: "knowledge/org/api/new.md", Action: "add", Base: "new", Text: "new rule"},
-		{Path: path, Action: "remove", Base: pointID("new"), Text: memorychange.Retired},
+		{Path: path, Action: "remove", Base: pointID("new")},
 	} {
 		k := prep(e)
 		confirm(e, k, 202)
 		confirm(e, k, 409)
 		files, err := applyApproved(s.docs, func([]document) error { return nil })
-		if err != nil || len(files) != 1 || s.docs[e.Path] != e.Text {
+		if err != nil || len(files.files) != 1 || s.docs[e.Path] != e.Text {
 			t.Fatal(files, s.docs, err)
 		}
-		if err = os.Remove(files[0]); err != nil {
+		if err = os.Remove(files.files[0]); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if slices.Contains(selected(s.docs, arguments{}), path) {
+	if _, exists := s.docs[path]; exists || slices.Contains(selected(s.docs, arguments{}), path) {
 		t.Fatal("retired guidance is still active")
+	}
+}
+
+func TestRemovalRequiresApprovalAndExactBase(t *testing.T) {
+	fixture(t)
+	const path = "knowledge/global/review.md"
+	s := &service{docs: map[string]string{path: "old", "cleanup/RUNBOOK.md": "job"}, revision: "r"}
+	for _, a := range []arguments{
+		{Path: path, Action: "remove"},
+		{Path: path, Action: "remove", Base: pointID("stale")},
+		{Path: path, Base: pointID("old")},
+		{Path: path, Action: "remove", Base: pointID("old"), Text: "placeholder"},
+		{Path: "knowledge/global/absent.md", Action: "remove", Base: "new"},
+		{Path: "cleanup/RUNBOOK.md", Action: "remove", Base: pointID("job")},
+	} {
+		if _, err := s.call("memory_propose", a); err == nil {
+			t.Fatal("invalid deletion accepted", a)
+		}
+	}
+	if _, err := s.call("memory_propose", arguments{Path: path, Action: "remove", Base: pointID("old")}); err != nil {
+		t.Fatal(err)
+	}
+	files, err := os.ReadDir("state/pending")
+	if err != nil || len(files) != 1 || s.docs[path] != "old" {
+		t.Fatal("expected a pending proposal only", files, err)
+	}
+	file := files[0].Name()
+	if err = os.Rename("state/pending/"+file, "state/approved/"+file); err != nil {
+		t.Fatal(err)
+	}
+	s.docs[path] = "changed"
+	batch, err := applyApproved(s.docs, func([]document) error { return nil })
+	if err != nil || len(batch.removals) != 0 || s.docs[path] != "changed" {
+		t.Fatal("stale removal applied", batch, err)
+	}
+	if _, err = os.Stat("state/conflicts/" + file); err != nil {
+		t.Fatal(err)
 	}
 }

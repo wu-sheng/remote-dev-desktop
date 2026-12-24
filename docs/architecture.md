@@ -373,6 +373,12 @@ sequenceDiagram
   end
 ```
 
+**Deletion.** A whole-record deletion requires explicit review of the path and version
+with an empty replacement. Only approved knowledge deletions can remove a backup file.
+The service pushes the deletion before removing the Qdrant point so a restart cannot
+restore it from Git. It keeps the approval for retry until both steps succeed and
+rebuilds the search index. Missing rows alone never trigger deletion.
+
 **History.** The desktop reads `memory_history` on demand. The service selects the latest
 100 approved export commits on its local copy of the remote main branch. It returns commit IDs,
 timestamps and changed record paths. Direct edits to scripts, unpushed commits, drafts, searches,

@@ -64,3 +64,48 @@ func TestHistoryDoesNotInferPushFromFetch(t *testing.T) {
 		t.Fatal(entries, err)
 	}
 }
+
+func TestOnlyReviewedDeletionChangesBackup(t *testing.T) {
+	fixture(t)
+	const path = "knowledge/global/demo.md"
+	stored := map[string]string{path: "old", "knowledge/global/keep.md": "other"}
+	if err := backup(stored, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := backup(nil, stored); err != nil {
+		t.Fatal(err)
+	}
+	_, docs, err := sources()
+	if err != nil || docs[path] != "old" {
+		t.Fatal("missing row caused deletion", docs, err)
+	}
+	p := proposal{document: document{Path: path}, Base: pointID("wrong"), Action: "remove"}
+	if err = backup(nil, docs, p); err == nil {
+		t.Fatal("removed different backup version")
+	}
+	p.Base = pointID("old")
+	if _, err = git("remote", "set-url", "--push", "origin", "../offline.git"); err != nil {
+		t.Fatal(err)
+	}
+	if err = backup(nil, docs, p); err == nil {
+		t.Fatal("failed push expected")
+	}
+	_, docs, err = sources()
+	if _, ok := docs[path]; err != nil || ok || docs["knowledge/global/keep.md"] != "other" {
+		t.Fatal("wrong local backup after deletion", docs, err)
+	}
+	if _, err = git("remote", "set-url", "--push", "origin", "../remote.git"); err != nil {
+		t.Fatal(err)
+	}
+	if err = backup(nil, docs, p); err != nil {
+		t.Fatal(err)
+	}
+	data, err := backupHistory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := data["events"].([]historyEntry)
+	if len(events) != 2 || len(events[0].Changes) != 1 || events[0].Changes[0] != (recordChange{path, "Removed"}) || events[0].Synced == nil {
+		t.Fatal(events)
+	}
+}
