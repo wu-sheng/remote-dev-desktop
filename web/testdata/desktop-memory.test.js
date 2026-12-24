@@ -1,6 +1,6 @@
 // Tests of the desktop's Memory view (../desktop-memory.js): what a prompt asks for, what the
 // page says sending will do, that changing the agent sends nothing, that earlier answers are
-// shared only on request, whole records and citations, and how work becomes an aoe session.
+// bounded by scope, whole records and citations, and how work becomes an aoe session.
 // Everything runs on fixtures and a fake DOM: nothing is fetched, no agent runs.
 // Run: node --test web/testdata/*.test.js
 "use strict";
@@ -88,7 +88,7 @@ test("independent answers need an explicit request and named agents", () => {
   assert.deepEqual(M.intentOf("Did claude and codex review rules change?", NAMES).apart, false);
 });
 
-test("the previous answer is shared only when the prompt asks for it", () => {
+test("a reference to just the last answer narrows the context", () => {
   for (const p of ["Use the previous answer and shorten it", "Is your last answer still right?", "Expand on the answer above"]) assert.equal(M.wantsPrevious(p), true, p);
   for (const p of ["And the exceptions?", "What was the previous rule?", "Ignore the previous answer", "Answer without the last answer", ""]) assert.equal(M.wantsPrevious(p), false, p);
 });
@@ -251,7 +251,7 @@ test("a question goes to the server's read-only search with its scope", async ()
   assert.equal(t.sent.length, 1);
   assert.equal(t.sent[0].url, "/desk-api/memory/ask");
   assert.equal(t.sent[0].init.headers["X-Desk-Request"], "1");
-  assert.deepEqual(t.sent[0].body, { agent: "claude", question: "What is the rule?", repo: "org/api" });
+  assert.deepEqual(t.sent[0].body, { conversation: true, agent: "claude", question: "What is the rule?", repo: "org/api" });
   await t.sent[0].answer(200, ANSWER);
   assert.match(t.last().textContent, /claude · read-only search · org\/api · m/);
   assert.deepEqual(t.last().querySelectorAll(".msources small").map((x) => x.textContent), [RECORDS[0].path, RECORDS[1].path + " · read, not cited"]);
@@ -274,7 +274,8 @@ test("a question after an audit is a search again", async () => {
     await t.send(q);
     const s = t.sent[t.sent.length - 1];
     assert.equal(s.url, "/desk-api/memory/ask", q);
-    assert.deepEqual(s.body, { agent: "claude", question: q }, "and it carries nothing of the audit");
+    assert.equal(s.body.question, q);
+    assert.ok((s.body.shared || []).every(turn => turn.answer === ANSWER.answer), "only answers from this chat");
     await s.answer(200, ANSWER);
   }
 });
@@ -293,37 +294,35 @@ test("switching the agent sends nothing and keeps the page", async () => {
   assert.equal(t.q(".mthread").textContent, thread);
   assert.deepEqual(t.panel.state.selected, [RECORDS[0].path]);
   assert.equal(t.stored["desk.memoryAgent"], "claude-company");
-  // The other account gets the prompt and the selection, and nothing of the first answer.
+  // Changing the record selection prevents automatic reuse of the broader answer.
   await t.press("Search");
-  assert.deepEqual(t.sent[1].body, { agent: "claude-company", question: "Half-written follow-up", paths: [RECORDS[0].path] });
+  assert.deepEqual(t.sent[1].body, { conversation: true, agent: "claude-company", question: "Half-written follow-up", paths: [RECORDS[0].path] });
 });
 
-test("an earlier answer goes along once, when it is shared or asked for", async () => {
+test("context follows the conversation automatically and can be narrowed", async () => {
   const t = await setup();
   await t.send("First question");
   await t.sent[0].answer(200, ANSWER);
   await t.pick(".magent", "claude-company");
   t.type("Second question");
-  await t.press("Share with next prompt");
   assert.match(t.q(".mplan").textContent, /with claude-company\. Shares 1 earlier answer with it\./);
-  assert.match(t.q(".mchips").textContent, /Answer from claude/);
+  assert.match(t.q(".mchips").textContent, /Answer 1 · claude/);
   await t.press("Search");
-  assert.deepEqual(t.sent[1].body.shared, [{ agent: "claude", question: "First question", answer: ANSWER.answer }]);
+  assert.deepEqual(t.sent[1].body.shared, [{ agent: "claude", question: "First question", answer: ANSWER.answer, paths: [RECORDS[0].path] }]);
   await t.sent[1].answer(200, Object.assign({}, ANSWER, { agent: "claude-company", answer: "Second [1]." }));
   await t.send("Third question");
-  assert.equal("shared" in t.sent[2].body, false, "sharing is for one prompt");
+  assert.equal(t.sent[2].body.shared.length, 2);
   await t.sent[2].drop();
   t.type("Shorten the previous answer");
   assert.match(t.q(".mplan").textContent, /Shares 1 earlier answer/);
   await t.press("Search");
-  assert.deepEqual(t.sent[3].body.shared, [{ agent: "claude-company", question: "Second question", answer: "Second [1]." }]);
+  assert.deepEqual(t.sent[3].body.shared, [{ agent: "claude-company", question: "Second question", answer: "Second [1].", paths: [RECORDS[0].path] }]);
 });
 
 test("independent answers are asked for apart, and never share", async () => {
   const t = await setup();
   await t.send("First question");
   await t.sent[0].answer(200, ANSWER);
-  await t.press("Share with next prompt");
   await t.send("Ask claude and claude-company what the retry rule is");
   assert.deepEqual(t.sent.slice(1).map((s) => [s.url, s.body.agent, "shared" in s.body]),
     [["/desk-api/memory/ask", "claude", false], ["/desk-api/memory/ask", "claude-company", false]]);
@@ -466,4 +465,69 @@ test("Chinese directives are explicit and questions remain read-only", () => {
   assert.equal(M.intentOf("请审计这些记录", NAMES).kind, "audit");
   assert.equal(M.intentOf("核对最新代码", NAMES).kind, "check");
   assert.equal(M.intentOf("帮我完善这条规则", NAMES).kind, "draft");
+});
+
+test("automatic context is bounded and /new or / new starts fresh without a request", async () => {
+  const t = await setup();
+  for (let i=0; i<5; ++i) {
+    await t.send("Turn "+i);
+    await t.sent[i].answer(200, ANSWER);
+  }
+  assert.deepEqual(t.sent[4].body.shared.map(x=>x.question), ["Turn 1","Turn 2","Turn 3"]);
+  await t.press("Exclude from context");
+  await t.send("Another question");
+  assert.equal(t.sent[5].body.shared.at(-1).question, "Turn 3");
+  await t.send("/new");
+  assert.ok(t.sent[5].init.signal.aborted);
+  assert.equal(t.qa(".mentry").length, 0);
+  assert.equal(t.sent.length, 6);
+  await t.send("Fresh question");
+  assert.equal(t.sent[6].body.shared, undefined);
+  await t.sent[6].answer(200, ANSWER);
+  await t.send("/ new");
+  assert.equal(t.qa(".mentry").length, 0);
+  assert.equal(t.sent.length, 7);
+});
+
+test("language can request a draft but only separate review and confirm clicks queue it", async () => {
+  for (const text of ["Add a new rule", "The archive-exclusion rule should be removed.", "Update this rule", "删除这条规则"]) {
+    assert.equal(plan(text).kind, "draft");
+  }
+  const t = await setup();
+  const edit = {action:"update",path:RECORDS[0].path,base:"v1",text:"# Retry\nNew <img>\n"};
+  const previous = "# Retry\nOld\n";
+  await t.send("Update the retry rule");
+  assert.equal(t.sent[0].url, "/desk-api/memory/ask");
+  assert.equal(t.sent[0].body.draft,true);
+  await t.sent[0].answer(200, {...ANSWER, preview:{...edit, previous}});
+  assert.match(t.q(".mdiff").textContent, /-Old\n\+New <img>/);
+  assert.equal(t.qa(".mdiff img").length,0);
+  assert.equal(t.sent.length,1);
+  await t.send("yes");
+  assert.equal(t.sent[1].url, "/desk-api/memory/ask");
+  assert.match(t.sent[1].body.shared[0].answer,/Unpublished draft/);
+  await t.sent[1].answer(200,ANSWER);
+  await t.press("Review change");
+  assert.equal(t.sent[2].url,"/memory-review/prepare");
+  assert.deepEqual(t.sent[2].body,{edit});
+  await t.sent[2].answer(200,{ticket:"one-use",previous});
+  assert.equal(t.sent.length,3);
+  await t.press("Confirm update");
+  assert.equal(t.sent[3].url,"/memory-review/confirm");
+  assert.deepEqual(t.sent[3].body,{edit, ticket:"one-use", confirm:true});
+  await t.sent[3].answer(202,{queued:"pending-sync"});
+  assert.match(t.q(".mdraft").textContent,/queued for the next sync/);
+});
+
+test("discard, stale and mismatched previews never confirm",async () => {
+  const t = await setup();
+  await t.send("remove this rule");
+  await t.sent[0].answer(200,{...ANSWER, preview:{action:"remove",path:RECORDS[0].path,base:"v1",previous:"old",text:"retired"}});
+  await t.press("Review change");
+  await t.sent[1].answer(200,{ticket:"unused",previous:"other"});
+  assert.match(t.q(".mdraft").textContent,/Source changed/);
+  await t.press("Discard draft");
+  await t.send("What next?");
+  assert.equal(t.sent[2].body.shared,undefined);
+  assert.equal(t.sent.length,3);
 });

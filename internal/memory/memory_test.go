@@ -624,3 +624,36 @@ func TestCompareStaleRevisionDoesNotDispatch(t *testing.T) {
 		t.Fatal(msg)
 	}
 }
+
+func TestConversationDraftOnlyUsesReadTools(t *testing.T) {
+	g := newRig(t)
+	const path = "knowledge/global/retries.md"
+	g.found = nil // Only the prior citation identifies this follow-up target.
+	g.put("out", initLine+resultLine(`{"action":"update","path":"knowledge/global/retries.md","text":"# Retry\nNew guidance."}`))
+	a, msg, _ := g.ask(`{"agent":"claude","conversation":true,"draft":true,"question":"Change that","shared":[{"agent":"claude","question":"Retry rule?","answer":"earlier","paths":["knowledge/global/retries.md"]}]}`)
+	if msg != "" || a.Preview == nil || a.Preview.Base != version(g.docs[path]) || a.Preview.Previous != g.docs[path] || !strings.Contains(g.got("stdin"), "Drafts permitted") {
+		t.Fatalf("%+v %s", a, msg)
+	}
+	if !strings.Contains(g.args[1]["query"], "Retry rule?") {
+		t.Fatal(g.args)
+	}
+	for _, raw := range []string{
+		`{"action":"remove","path":"knowledge/org/other/unknown.md"}`,
+		`{"action":"add","path":"knowledge/global/retries.md","text":"duplicate"}`,
+		`{"action":"add","path":"knowledge/org/other/wrong.md","text":"outside"}`,
+		`{"action":"add","path":"cleanup/RUNBOOK.md","text":"not knowledge"}`,
+		`{"action":"add","path":"knowledge/../../file.md","text":"bad"}`,
+	} {
+		g.put("out", initLine+resultLine(raw))
+		if a, msg, _ := g.ask(`{"agent":"claude","conversation":true,"repo":"org/api","question":"Update"}`); msg == "" || a.Preview != nil {
+			t.Fatal("accepted", raw)
+		}
+	}
+	g.found = nil
+	g.put("out", initLine+resultLine(`{"action":"add","path":"knowledge/global/fresh.md","text":"# Fresh"}`))
+	a, msg, _ = g.ask(`{"agent":"claude","conversation":true,"draft":true,"question":"Add a rule"}`)
+	if msg != "" || a.Preview == nil || a.Preview.Base != "new" {
+		t.Fatalf("%+v %s", a, msg)
+	}
+	g.onlyRead(t)
+}

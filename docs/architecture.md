@@ -98,7 +98,8 @@ flowchart TB
   apps -.->|"token exchange"| sso
   worker -.->|"outbound WebSocket, HTTPS"| slack
   desk -.->|"ai-memory.sock, four read tools"| memsvc
-  desk -.->|"question and approved records"| ask
+  haproxy -.->|"signed-in human review, separate Unix socket"| memsvc
+  desk -.->|"question, bounded context and approved records"| ask
   ask -.->|"model request, chosen login"| providers
   agents -.->|"stdio"| memmcp
   memmcp -.->|"ai-memory.sock, read, propose, hand off"| memsvc
@@ -301,7 +302,7 @@ use. `ai-memory-qdrant.service` stores the approved records with their search in
 Agents reach the service through `ai-memory mcp`, a stdio adapter that each session starts. It
 offers read tools (`memory_context`, `memory_read`, `memory_search`, `memory_history`), short handoffs between
 agents (`memory_handoff`, `memory_resume`) and `memory_propose`. A proposal is a file in
-`/var/lib/ai-memory/state/pending`. It changes nothing until a human moves it to `approved`.
+`/var/lib/ai-memory/state/pending`. It changes nothing until human approval moves it to `approved`.
 
 Every five minutes the service
 
@@ -326,9 +327,9 @@ The tab displays a message if the memory service is unavailable.
 
 | Part | What it does | What it cannot do |
 | --- | --- | --- |
-| Page (`web/desktop-memory.js`) | shows approved records, their sources and their versions, keeps the prompt and the conversation in the page's memory, and starts AoE sessions with the browser's sign-in | see the Qdrant key, or call the memory service itself |
+| Page (`web/desktop-memory.js`) | shows approved records, their sources and their versions, keeps the prompt and the conversation in the page's memory, and starts AoE sessions with the browser's sign-in | see the Qdrant key or access the agent socket |
 | `memory` module in desktop-server | reads approved records over the socket, picks the records for a question and runs the chosen agent once | call `memory_propose` or `memory_handoff`, or start an AoE session |
-| Selected reader, one process per question | turns the records it is given into an answer with citations | run an ordinary workspace session or call the memory service |
+| Selected reader, one process per question | returns a cited answer or suggested knowledge edit | run an ordinary workspace session or call the memory service |
 | AoE session | does work that needs tools, such as checking code | publish a memory change, which needs a human |
 
 **Browsing.** The page calls `GET /desk-api/memory` with an optional project and task, and
@@ -357,10 +358,16 @@ sequenceDiagram
     D->>C: question and numbered records on stdin
     C-->>D: stream of events and final text
     Note over D: Reject unexpected tool activity
-    D-->>P: answer, sources with versions, uncited or unknown citations
+    D-->>P: cited answer or proposed knowledge diff
+  end
+  opt Human reviews a draft through HAProxy
+    P->>M: POST /memory-review/prepare via review socket
+    M-->>P: checked old text and one-use ticket
+    P->>M: POST /memory-review/confirm on explicit click
+    M-->>P: queue ID, publication follows sync
   end
   rect rgba(127,127,127,0.12)
-    Note over P,A: An explicit request to check code, audit or draft
+    Note over P,A: An explicit request to check code or audit
     P->>A: POST /api/sessions (agent, project, prompt, yolo_mode false)
     A-->>P: session, opened in the dashboard
   end
@@ -377,7 +384,7 @@ The header reports freshness separately. No additional database or user activity
 **Read-only questions.** The server gathers full approved records and checks their
 versions against the catalog. A comparison pins the visible catalog revision. Refresh after
 a version conflict. Each reader receives its question on stdin. The server rejects tool activity
-in the event stream and returns only text and citation metadata.
+in the event stream and returns text with citations or a validated edit preview. The desktop binds edits to paths and versions it read.
 
 - Claude Code runs in a fresh directory with tools, plugins, MCP servers, hooks and session
   persistence disabled. Its startup event must report empty tool and MCP lists.
@@ -394,8 +401,9 @@ in the event stream and returns only text and citation metadata.
 **Choosing and switching agents.** The picker lists the agents AoE has here.
 
 - Switching sends nothing. The prompt, the selected records and the conversation stay on screen.
-- The new agent gets the next prompt, the scope and the records. It gets an earlier answer only
-  when the user presses **Share with next prompt** or asks for it in the prompt.
+- The next prompt carries up to three recent exchanges in the same project, task and selection.
+  The page shows the included turns before sending to the selected login. Each can be excluded.
+  `/new` clears the conversation and selection. Independent comparisons and AoE sessions start fresh.
 - Each AoE agent keeps its own login and config directory. Where AoE's config could send an
   agent to another account, provider or command than the one desktop-server works out, the agent
   answers no questions.
@@ -406,7 +414,7 @@ in the event stream and returns only text and citation metadata.
 - A prompt can ask two or three named agents for independent answers. Each gets the same question
   in a run of its own, without the others' answers.
 
-**Work.** An explicit request to check code, audit or draft starts an ordinary AoE session with
+**Work.** An explicit request to check code or audit starts an ordinary AoE session with
 the chosen agent, through AoE's own API and the browser's sign-in. The page asks for AoE's
 permission prompts and never approves a project's hooks. The session has the rights that the
 agent has in AoE, so an agent whose AoE command approves every tool still does so. The page says
@@ -417,8 +425,7 @@ through `memory_propose` and waits for a human like any other proposal.
 
 None of this is built. Each point needs a decision or an interface that does not exist yet.
 
-- **Listing or approving proposals.** The memory service has no call that lists pending
-  proposals, and approval is a file move by a human on the host.
+- **Reviewing arbitrary pending proposals or schedules.** These still require host review.
 - **Keeping the conversation.** It is gone when the page is closed or reloaded.
 - **General intent recognition.** The page recognizes explicit English requests and common Chinese directives. Unclear prompts fall back to search.
 
@@ -503,6 +510,7 @@ with it every enabled user service. Nobody needs to log in.
 | `demo-gateway.service` (optional) | user | boot | `Restart=always`. A restart keeps publications and reservations and ends visitor sessions. `make install` leaves it running. |
 | `file-gateway.service` (optional) | user | boot | `Restart=always`. A restart keeps stored transfers and cuts off transfers in progress. `make install` leaves it running. |
 | `file-gateway cleanup` (optional) | the operator's schedule, e.g. cron | once a day | Not installed by the repository. It exits non-zero while the gateway is down. |
+| `ai-memory-review.socket` (optional) | system | with ai-memory | `make install-memory-review` installs the dedicated HAProxy socket and service dependency. |
 | `ai-memory.socket`, `ai-memory.service`, `ai-memory-qdrant.service` (optional) | system | boot | Installed by `make install-ai-memory`. `make install` leaves them running. Approved records are in Qdrant and in the private backup. Pending proposals are on this host only. |
 | Restricted reader for a Memory question (optional) | desktop-server | each question | At most three at a time, four minutes each. It ends with its question, or when the browser stops waiting. |
 | demo apps | none | the agent | Use a user service for persistent apps. Reconnect a restarted app to its existing link. |

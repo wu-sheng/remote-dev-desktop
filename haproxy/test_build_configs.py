@@ -123,13 +123,15 @@ backend desk_platform
 """
 
 
-def build(config, demos=False, out=None):
+def build(config, demos=False, out=None, review=False):
     """Run the builder on config; return (candidate, test config). With out= the files are
     kept in that directory (its maps, login and certs are referenced by the test config)."""
     def run(outdir):
         args = [sys.executable, "-I", str(BUILDER), str(outdir), "$6$testsalt$testhash"]
         if demos:
             args.append("--demos")
+        if review:
+            args.append("--memory-review")
         subprocess.run(args, input=config, text=True, check=True, capture_output=True)
         return (outdir / "haproxy.cfg.candidate").read_text(), (outdir / "haproxy.cfg.test").read_text()
     if out is not None:
@@ -145,6 +147,17 @@ def frontend(cfg):
 
 
 class BuildConfigs(unittest.TestCase):
+    def test_review_is_signed_in_isolated_and_disabled_for_test_passwords(self):
+        live, test = build(REAL, demos=True, review=True)
+        self.assertIn("use_backend memory_review if has_cookie { path /memory-review/prepare /memory-review/confirm }", live)
+        self.assertIn("backend memory_review\n    http-request del-header Authorization\n    http-request del-header Cookie\n    server review /ai-memory-review.sock", live)
+        self.assertNotIn("ai-memory-review.sock", test)
+        self.assertIn("http-request deny deny_status 403", test)
+        self.assertEqual(build(live, demos=True)[0], live)
+        with self.assertRaises(subprocess.CalledProcessError):
+            build(live.replace("if has_cookie { path /memory-review", "if { path /memory-review"), demos=True)
+
+
     def test_routes_the_code_view_to_the_platform(self):
         cand, test = build(LIVE)
         for cfg in (cand, test):

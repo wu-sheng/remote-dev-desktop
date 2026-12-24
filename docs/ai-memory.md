@@ -34,18 +34,27 @@ Scope filters guide retrieval. They do not provide access control. Clients decid
 
 Type a question and choose an agent beside the prompt. A question is a read-only search. desktop-server reads the matching approved records in full and gives them to the chosen agent in a restricted run. The answer cites the records it used, and a citation opens the record. The view warns when an answer cites nothing, and when you open a cited record that has changed since.
 
-To have code checked, records audited, or a draft written or improved, say so in the prompt, for example "Check the retry rule against the current code". The line under the prompt then says that sending it starts an AoE session, with which agent and in which project. For two or three independent answers, name the agents, for example "Ask claude and claude-company what the retry rule is".
+To have code checked or records audited, say so in the prompt, for example "Check the retry rule against the current code". The line under the prompt then says that sending it starts an AoE session, with which agent and in which project. For two or three independent answers, name the agents, for example "Ask claude and claude-company what the retry rule is".
 
 - Changing the agent sends nothing and keeps the prompt, the selected records and the conversation on screen.
-- An agent sees an earlier answer only when you press **Share with next prompt** or refer to the previous answer in the prompt.
+- Follow-ups include up to three recent answers from the same project, task and record selection, newest first within a 30,000-byte budget. Earlier turns are reference material. The desktop re-reads cited sources in scope. Context follows a change of agent on the next send, including across logins. Use **Exclude from context** to omit an answer. Independent comparisons and separate AoE work sessions receive no automatic context.
+- Send `/new` or `/ new` to clear the chat, selected records and open drafts. This keeps the agent, project and task. It cancels outstanding reader requests. It cannot undo a confirmed change or stop a separate AoE session.
 - Agents marked **sessions only** cannot be limited to reading. With one of them selected, a question lists the matching records and asks no agent.
-- The view cannot stage, approve or publish a change, or list pending proposals. Agents stage changes with `memory_propose` in a session, and [a human reviews them](#review-and-backup).
+- Describe one knowledge change in ordinary language. For example, ask to add a rule, update the guidance just discussed or remove a clause. Select the exact record if the target is unclear. Clear the selection to add a new document. The agent can propose a draft or ask for clarification. Refine the draft in chat or discard it.
+- Check the path and diff. **Review change** validates the base against the current source. Only the separate **Confirm** button queues that exact edit. Typing “yes” cannot publish. Confirmation expires after ten minutes. Check **History** after the next successful sync. A conflict needs a fresh review.
+- Removing part of a document updates it. Removing a whole record replaces it with a retirement note and excludes it from discovery and search. Its path and earlier versions stay in the private backup. Schedule definitions and proposals from other agents use [host review](#review-and-backup).
 
 Open **History** to see approved changes and GitHub sync events across all projects. Filter by record path or commit, open a path for its current contents or follow the commit link for the historical diff. The list covers up to 100 export commits. Times use your local timezone. When a push timestamp has expired from Git's reflog, the commit time remains available. History excludes searches, answers and work sessions.
 
 For Codex, Kiro and Antigravity readers, install Bubblewrap at `/usr/bin/bwrap` and enable its normal Linux user namespaces. The reader needs a file-based login under the selected account. Unsupported profiles stay available for work sessions where AoE supports them. To test a specific login with a synthetic question that uses its quota, set `TEST_MEMORY_READERS` to the selected agent name and run `scripts/bounded /usr/local/go/bin/go test -count=1 -run TestInstalledReader ./internal/memory/`.
 
 The view uses `memory_context`, `memory_read`, `memory_search` and `memory_history` over the same socket as `ai-memory mcp`. Each question uses the quota of the login it runs with. [The architecture](architecture.md#memory-view) describes the limits and how they are enforced.
+
+### Enable browser confirmation
+
+The optional review route assumes the HAProxy session cookie checks and the `/var/lib/haproxy` chroot from this deployment. Every signed-in desktop user can confirm knowledge edits. Enable it only for a trusted desktop. After installing ai-memory, run `make install-memory-review` and install the desktop with `make install`. The service requires the new systemd socket on subsequent boots. Use the [proxy deployment procedure](../README.md#deploy) with `--memory-review` and retain `--demos` on demo hosts. The test listener refuses publication even with its test password. Without the review route the desktop can still show drafts.
+
+Only the proxy connects to the separate review socket. Both POST requests require a valid signed-in cookie at the proxy and the desktop's exact HTTPS origin, same-origin fetch metadata, JSON and `X-Desk-Request: 1` at the service. The first returns a short-lived ticket bound to one proposal digest and the current source. The second consumes that ticket, verifies the edit again and moves the matching proposal into the approved queue. The normal sync checks versions and competing edits. MCP and the loopback desktop API have no approval operation.
 
 ## Shared context and task handoffs
 

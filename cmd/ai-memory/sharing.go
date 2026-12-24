@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/wu-sheng/remote-dev-desktop/internal/memorychange"
 )
 
 // Scope is a single optional metadata line on approved Markdown. A restricted
@@ -77,6 +79,10 @@ func selected(docs map[string]string, a arguments) []string {
 			} else if a.Task == "" && (a.Repo == "" || path == "repositories.csv") {
 				paths = append(paths, path)
 			}
+			continue
+		}
+		// Retire the record from discovery and search, keeping its history and version.
+		if body == memorychange.Retired {
 			continue
 		}
 		s, err := parseScope(body)

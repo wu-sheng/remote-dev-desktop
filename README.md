@@ -17,7 +17,7 @@ bar. A platform server, desktop-server, feeds the top bar's features.
   uploads, which no agent is told about (copy a folder's or file's path to give it to an
   agent).
 
-An optional [engineering memory service](docs/ai-memory.md) shares approved guidance and searchable scheduler runbooks with AoE agents. Open **Agents → [Unified Memory](docs/ai-memory.md#memory-on-the-desktop)** to browse the records and ask questions.
+An optional [engineering memory service](docs/ai-memory.md) shares approved guidance and searchable scheduler runbooks with AoE agents. Open **Agents → [Unified Memory](docs/ai-memory.md#memory-on-the-desktop)** to browse records, ask follow-ups and review suggested edits. Use `/new` to start fresh.
 
 It works in a desktop browser, on a phone and as an installed home-screen app.
 
@@ -191,7 +191,7 @@ All calls need a signed-in session (HAProxy returns 401 otherwise).
 | `GET /desk-api/memory/history` | approved changes and backup events for the latest 100 export commits. Search and session activity is excluded |
 | `GET /desk-api/memory/agents` | which of aoe's agents can answer a read-only question: `{"agents": [{"name", "search", "reason", "unattended"}]}` |
 | `POST /desk-api/memory/search` | matching passages without an agent, for `{"query", "repo", "task"}`: `{"passages": [{"path", "text"}]}` |
-| `POST /desk-api/memory/ask` | one read-only question to one agent (see [Memory view](docs/architecture.md#memory-view)). It sends blank lines while the agent works, then `{"agent", "model", "answer", "sources", "unknown", "omitted", "shared", "revision"}` or `{"error"}`. Both POST calls need `X-Desk-Request: 1` and the site's own `Origin` |
+| `POST /desk-api/memory/ask` | one read-only question to one agent (see [Memory view](docs/architecture.md#memory-view)). It sends blank lines while the agent works, then `{"agent", "model", "answer", "sources", "unknown", "omitted", "shared", "revision"}` or `{"error"}`. A conversational response can also contain a proposed knowledge edit in `preview`. Both POST calls need `X-Desk-Request: 1` and the site's own `Origin` |
 
 The code view calls are read-only (GET only). A root that is gone answers `410` with
 `"state": "gone"`, one whose directory was replaced `410` with `"state": "replaced"`.
@@ -1067,9 +1067,11 @@ The formats omit client addresses, paths, query strings, headers and message bod
   mistakes between sessions. It is not a boundary against a process of the same user (see
   [Trust boundary](docs/file-transfers.md#trust-boundary)).
 - Memory reads approved records only, through a client limited to the service's four read
-  tools. The Qdrant key and the backup's deploy key stay with the `ai-memory` account. A question
+  tools. [Signed-in knowledge review](docs/ai-memory.md#enable-browser-confirmation) uses a separate
+  optional proxy socket. A human confirms the exact diff before it enters the approved queue.
+  The Qdrant key and the backup's deploy key stay with the `ai-memory` account. A question
   uses a restricted CLI. Claude Code must report no tools or MCP servers. Codex, Kiro and
-  Antigravity require Linux Bubblewrap and run with an isolated filesystem and shared networking. The prompt and the records go to that agent's own provider only. They are passed on
+  Antigravity require Linux Bubblewrap and run with an isolated filesystem and shared networking. The prompt, recent context and records go to the selected provider. They are passed on
   stdin, so they are not in the process list, and the desktop excludes them from History. Records and answers are shown as text, and
   an answer gets no links. Sessions for explicit work are started by the browser through AoE's
   API, and AoE's own permissions apply to them (see

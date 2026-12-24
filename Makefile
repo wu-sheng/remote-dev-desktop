@@ -151,3 +151,14 @@ upgrade-ai-memory-service: build-ai-memory
 	sudo -n mv /opt/ai-memory/ai-memory.new /opt/ai-memory/ai-memory
 	sudo -n systemctl restart ai-memory.service
 	$(RUN) python3 scripts/register-ai-memory.py
+
+# Optional signed-in reviews on HAProxy hosts. Use after the base memory installation.
+.PHONY: install-memory-review
+install-memory-review: build-ai-memory
+	test -d /var/lib/haproxy
+	sudo -n install -m644 deploy/ai-memory/ai-memory-review.socket /etc/systemd/system/
+	sudo -n install -Dm644 deploy/ai-memory/review.conf /etc/systemd/system/ai-memory.service.d/review.conf
+	sudo -n install -m755 bin/ai-memory /opt/ai-memory/ai-memory.new
+	sudo -n mv /opt/ai-memory/ai-memory.new /opt/ai-memory/ai-memory
+	sudo -n systemctl daemon-reload
+	sudo -n systemctl restart ai-memory.service

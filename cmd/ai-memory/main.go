@@ -224,18 +224,40 @@ func serve() error {
 		return errors.New("invalid Qdrant credential")
 	}
 	s := &service{cache: scheduleCache, db: database{"http://127.0.0.1:6333", token, &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, slots: make(chan struct{}, 2)}
-	if os.Getenv("LISTEN_FDS") != "1" {
+	// systemd can pass the optional human-review socket in either order.
+	names := strings.Split(os.Getenv("LISTEN_FDNAMES"), ":")
+	if os.Getenv("LISTEN_FDS") != fmt.Sprint(len(names)) || len(names) > 2 {
 		return errors.New("start via ai-memory.socket")
 	}
-	f := os.NewFile(3, "ai-memory.socket")
-	listener, err := net.FileListener(f)
-	f.Close()
-	if err != nil {
-		return err
+	var agent, review net.Listener
+	for i, name := range names {
+		f := os.NewFile(uintptr(3+i), name)
+		l, err := net.FileListener(f)
+		f.Close()
+		if err != nil {
+			return err
+		}
+		switch l.Addr().String() {
+		case socket:
+			agent = l
+		case "/var/lib/haproxy/ai-memory-review.sock":
+			review = l
+		default:
+			return errors.New("unexpected memory socket")
+		}
+	}
+	if agent == nil {
+		return errors.New("missing ai-memory.socket")
 	}
 	go s.refresh()
-	srv := http.Server{Handler: s, ReadTimeout: 15 * time.Second, WriteTimeout: 150 * time.Second, IdleTimeout: 60 * time.Second}
-	return srv.Serve(listener)
+	serve := func(l net.Listener, handler http.Handler) error {
+		srv := http.Server{Handler: handler, ReadTimeout: 15 * time.Second, WriteTimeout: 150 * time.Second, IdleTimeout: 60 * time.Second}
+		return srv.Serve(l)
+	}
+	if review != nil {
+		go func() { log.Fatal(serve(review, &reviews{service: s})) }()
+	}
+	return serve(agent, s)
 }
 
 func stdio() error {

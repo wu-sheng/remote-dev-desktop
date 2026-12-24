@@ -35,7 +35,7 @@ func TestDesktopHasUnifiedMemory(t *testing.T) {
 	}
 }
 
-// The page's script can only ask and search through the desktop's memory API, and start work
+// Reads use the desktop API. Human reviews use only two dedicated routes. Work starts
 // through aoe's. It builds no HTML from text, and never asks aoe to approve hooks or to run an
 // agent without its permission prompts.
 func TestMemoryScriptKeepsItsLimits(t *testing.T) {
@@ -47,7 +47,7 @@ func TestMemoryScriptKeepsItsLimits(t *testing.T) {
 			to = append(to, p[1])
 		}
 	}
-	if got := strings.Join(to, " | "); got != `API + "/ask" | API + "/search"` {
+	if got := strings.Join(to, " | "); got != `API + "/ask" | "/memory-review/prepare" | "/memory-review/confirm" | API + "/search"` {
 		t.Errorf("the page posts to %s", got)
 	}
 	if n := strings.Count(script, `method: "POST"`); n != 2 {

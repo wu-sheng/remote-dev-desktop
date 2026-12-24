@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build the HAProxy configs for the login page, the desktop frame, the code view and the platform.
 
-Usage: sudo cat /etc/haproxy/haproxy.cfg | python3 -I build-configs.py <out-dir> <test-password-hash> [--demos]
+Usage: sudo cat /etc/haproxy/haproxy.cfg | python3 -I build-configs.py <out-dir> <test-password-hash> [--demos] [--memory-review]
 
 Reads the live config on stdin and writes to <out-dir> (created private, files mode 600:
 they hold the password hash and session secrets):
@@ -14,6 +14,9 @@ they hold the password hash and session secrets):
                          to the live domain, the first name in the host allowlist, so aoe
                          accepts the test port; it proxies to the same aoe and
                          desktop-server as the live config
+
+--memory-review enables the two signed-in review requests on a separate socket
+inside HAProxy's /var/lib/haproxy chroot. The test instance cannot approve changes.
 
 --demos is an opt-in that adds routing for the demo gateway (a separate service on
 127.0.0.1:8091, see haproxy/demo-setup.md). Without it the output is exactly what it was.
@@ -44,16 +47,19 @@ import sys
 os.umask(0o077)
 argv = sys.argv[1:]
 demos = False
+review = False
 positional = []
 for arg in argv:
     if arg == "--demos":
         demos = True
+    elif arg == "--memory-review":
+        review = True
     elif arg.startswith("--"):
         sys.exit(f"build-configs: unknown option {arg}")
     else:
         positional.append(arg)
 if len(positional) != 2:
-    sys.exit("usage: build-configs.py <out-dir> <test-password-hash> [--demos]")
+    sys.exit("usage: build-configs.py <out-dir> <test-password-hash> [--demos] [--memory-review]")
 out = pathlib.Path(positional[0])
 if out.is_symlink():
     sys.exit(f"build-configs: {out} is a symlink; give a real directory")
@@ -312,7 +318,13 @@ def frames(line):
     return line.lower().startswith(FRAME_RULES)
 
 
-def verify(text, demos=False):
+REVIEW_ROUTE = "use_backend memory_review if has_cookie { path /memory-review/prepare /memory-review/confirm }"
+REVIEW_SOCKET = "server review /ai-memory-review.sock"
+REVIEW_TEST = "http-request deny deny_status 403"
+REVIEW_HEADERS = ["http-request del-header Authorization", "http-request del-header Cookie"]
+
+
+def verify(text, demos=False, testing=False):
     """The routing and header rules this script is responsible for, as HAProxy will see them."""
     sec = sections(text)
     fe, aoe, desk = sec.get("frontend aoe_https"), sec.get("backend aoe_dashboard"), sec.get("backend desk_platform")
@@ -321,6 +333,13 @@ def verify(text, demos=False):
                  "use_backend desk_platform if desk_path", "default_backend aoe_dashboard"):
         check(fe.count(rule) == 1, f"frontend needs exactly one '{rule}'")
     uses = [l for l in fe if l.startswith("use_backend ")]
+    if review:
+        check(fe.count("acl has_cookie var(txn.has_cookie) -m str 1") == 1,
+              "memory review requires the desktop session cookie check")
+        check(uses[-1] == REVIEW_ROUTE and uses.count(REVIEW_ROUTE) == 1,
+              "memory review needs its own signed-in route after the other tools")
+        check(sec.get("backend memory_review") == REVIEW_HEADERS + [REVIEW_TEST if testing else REVIEW_SOCKET],
+              "unexpected memory review backend")
     if demos:
         check(uses[:2] == ["use_backend demo_gateway if demo_host", "use_backend demo_gateway if !demo_host demo_path"],
               "the demo gateway must be the frontend's first two use_backends")
@@ -471,7 +490,8 @@ s = once(s, anchor, anchor + "    acl desk_path path /desktop\n    acl desk_path
 anchor = "    acl desk_path path_beg /desk-api/\n"
 s = once(s, anchor, anchor + "    acl desk_path path_beg /code-view/\n")
 anchor = "    default_backend aoe_dashboard\n"
-s = once(s, anchor, "    use_backend desk_platform if desk_path\n" + anchor)
+if "    use_backend desk_platform if desk_path\n" not in s:
+    s = once(s, anchor, "    use_backend desk_platform if desk_path\n" + anchor)
 if "\nbackend desk_platform\n" not in s:
     s = s.rstrip("\n") + (
         "\n\nbackend desk_platform\n"
@@ -520,6 +540,14 @@ def add_logging(text, demos):
 
 if demos:
     s = add_demos(s)
+# Preserve an existing review route when upgrading an installed desktop.
+if review or "backend memory_review" in s:
+    review = True
+    if "backend memory_review" not in s:
+        anchor = "    default_backend aoe_dashboard\n"
+        s = once(s, anchor, "    " + REVIEW_ROUTE + "\n" + anchor)
+        s = s.rstrip("\n") + "\n\nbackend memory_review\n" + "".join(
+            "    " + line + "\n" for line in REVIEW_HEADERS + [REVIEW_SOCKET])
 s = add_logging(s, demos)
 live = verify(s, demos)
 
@@ -559,7 +587,9 @@ t = t.replace(first_use.group(0) + "\n",
               f"    http-request set-header Host {domain}{host_guard}\n"
               f"    http-request set-header Origin https://{domain} if {{ req.hdr(origin) -m str https://{domain}:18443 }}{origin_guard}\n"
               + first_use.group(0) + "\n", 1)
-test = verify(t, demos)
+if review:
+    t = t.replace(REVIEW_SOCKET, REVIEW_TEST)
+test = verify(t, demos, testing=True)
 binds = [l for sec in test.values() for l in sec if l.startswith("bind ")]
 check(binds and all(l.startswith("bind 127.0.0.1:18443 ") for l in binds), "the test instance must listen on 127.0.0.1:18443 only")
 check(any(h.startswith("userlist ") for h in test), "the test instance lost its userlist")

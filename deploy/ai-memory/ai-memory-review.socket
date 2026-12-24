@@ -1,0 +1,13 @@
+[Unit]
+Description=Signed-in knowledge review through the HAProxy chroot
+
+[Socket]
+ListenStream=/var/lib/haproxy/ai-memory-review.sock
+SocketUser=root
+SocketGroup=haproxy
+SocketMode=0660
+Service=ai-memory.service
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

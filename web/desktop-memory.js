@@ -12,7 +12,7 @@
 //     aoe's permission prompts on.
 //
 // Changing the agent sends nothing and keeps everything on screen. An agent gets the prompt, the
-// scope and the records; an earlier answer only when the user shares it. The conversation is
+// scope, records and bounded recent context. Independent comparisons start fresh. The thread is
 // kept in this page's memory only.
 (function (root, factory) {
   var api = factory();
@@ -34,6 +34,8 @@
   var WORK = [
     ["audit", new RegExp("^(?:re-?)?audit\\s+(?:the|this|these|that|those|our|my|all|every|each|whether|knowledge|memory|for|it|them|[\\w.-]+/[\\w./-]+)(?=\\W|$)", "i")],
     ["audit", /^(?:run|do|start|perform|give\s+me|i\s+want|i\s+need|i(?:['’]d|\s+would)\s+like)\s+(?:an?|another)\s+(?:[\w-]+\s+){0,2}audit\b(?!\s+(?:logs?|trails?|reports?|results?|findings?|schedules?|polic(?:y|ies)|records?)\b)/i],
+    ["draft", /^(?:add|delete|remove|retire|forget|remember|save|change|replace|update|edit|revise|drop|create)\s+(?:(?:this|that|it|these|those|a|an|the|my|our|new|to|knowledge\/|memory|rule|guidance|record)\b|.+\b(?:rule|record|guidance|memory|principle)s?\b(?!\s+for\b))/i],
+    ["draft", /^(?:the |this |that |our )?.{0,100}\b(?:rule|record|guidance|memory|principle)s?\s+(?:should|must|needs? to) be (?:removed|deleted|updated|changed|added|retired)\b/i],
     ["draft", /^(?:improve|rewrite|revise|tighten|reword|shorten|simplify|merge|update|edit|fix|draft|polish|propose)\s+(?:the|this|these|that|those|our|my|an?|new|better|clearer)\s+(?:.*\s)?(?:drafts?|records?|guidance|rules?|documents?|docs?|wording|sections?|proposals?|principles?|runbooks?|text|change)\b/i],
     ["check", new RegExp("^" + CHECK + "\\s+(?:(?:" + DET + "|[\\w./-]+['’]s)\\s+){0,3}" + CODE, "i")],
     ["check", new RegExp("^" + CHECK + "\\s.*\\b(?:against|in|with|match(?:es)?)\\s+(?:" + DET + "\\s+){0,3}" + CODE, "i")],
@@ -64,6 +66,7 @@
     if (lead) s = s.slice(lead[0].length);
     var out = { kind: "search", apart: false, to: [] };
     if (/\?\s*$/.test(s) && !polite) return out;
+    if (/^(?:请|帮我|请帮我)?(?:添加|增加|新增|记住|移除|删除|去掉|废弃|修改|更新|改成|改为|把.+(?:删除|改成|改为))/.test(s) && !/[?？]$/.test(s)) out.kind = "draft";
     // Only direct requests promote a Chinese question to a tool-using session.
     if (/^(?:请|帮我|请帮我)?(?:审计|审核)(?:一下)?(?:这些|这份|这条|当前|所有|全部|共享|选中|已选)?(?:记忆|知识库|记录|文档|指南)(?:[。，、！\s]|$)/.test(s)) out.kind = "audit";
     if (/^(?:请|帮我|请帮我)?(?:检查|核对|验证|审查)(?:一下)?(?:当前|最新|实际|本地)?(?:代码|源码|实现)(?:[。，、！\s]|$)/.test(s)) out.kind = "check";
@@ -119,7 +122,7 @@
   //   search    one agent, read-only, with citations
   //   records   the matching records only, no agent: the chosen one cannot be limited to reading
   //   compare   the same read-only question to several agents, apart from each other
-  //   work      an aoe session, for a check of code, an audit or a draft
+  //   work      an aoe session for a check of code or an audit
   function planFor(st) {
     var byName = {};
     st.agents.forEach(function (a) { byName[a.name] = a; });
@@ -128,6 +131,9 @@
     function block(why) { plan.blocked = why; plan.note = why; return plan; }
     var where = st.selected ? count(st.selected, "selected record") : "approved memory" + (st.repo ? " for " + st.repo : "");
     var shares = st.shared ? " Shares " + count(st.shared, "earlier answer") + " with it." : "";
+    if (/^\/\s*new$/i.test(String(st.text || "").trim())) {
+      return { kind: "reset", targets: [], button: "New chat", note: "Clear this conversation and selected records. Keep the agent, project and task." };
+    }
     if (!String(st.text || "").trim()) { plan.note = "A question is a read-only search of approved memory."; plan.kind = "empty"; return plan; }
     if (st.text.length > MAX_QUESTION) return block("Shorten the prompt to " + MAX_QUESTION + " characters.");
     if (!agent) return block("Choose an agent.");
@@ -139,7 +145,14 @@
     }
     plan.targets = want.apart ? want.to : [st.agent];
 
-    if (want.kind !== "search") {
+    if (want.kind === "draft" && !want.apart) {
+      plan.kind = "draft";
+      plan.button = "Draft";
+      if (!agent.search) return block("Choose an agent that can read memory to draft the change here.");
+      plan.note = "Draft with " + st.agent + ". Review the diff before confirming publication." + shares;
+      return plan;
+    }
+    if (want.kind !== "search" && want.kind !== "draft") {
       plan.kind = "work";
       plan.button = plan.targets.length > 1 ? "Start " + plan.targets.length + " sessions" : "Start session";
       var cannot = plan.targets.filter(function (n) { return !byName[n].work; });
@@ -148,7 +161,7 @@
       var loose = plan.targets.filter(function (n) { return byName[n].unattended; });
       plan.note = "Starts " + (plan.targets.length > 1 ? "separate AoE sessions with " : "an AoE session with ") + joined(plan.targets) +
         (st.project ? " in " + baseName(st.project) : " in an empty folder") + " to " +
-        { check: "check the code", audit: "do the audit", draft: "work on a draft" }[want.kind] + ". It can use tools" +
+        { check: "check the code", audit: "do the audit" }[want.kind] + ". It can use tools" +
         (loose.length ? ", and " + joined(loose) + " runs them without asking." : ", with permission prompts on.") +
         (want.apart ? " Earlier answers are not shared." : shares);
       return plan;
@@ -181,10 +194,6 @@
     lines.push("Read the applicable approved records in full with the ai-memory tools (memory_context, then memory_read), and check the current branch before relying on them. Cite record paths, files and lines.",
       "Keep findings and drafts in this session, marked as drafts. Do not change code, push or deploy unless I ask here. " +
       "Stage a memory change with memory_propose only after I agree to its text here. It then waits for human review; never approve or publish it.");
-    if (p.shared.length) {
-      lines.push("Earlier answers I chose to share, as JSON. They are not approved records and hold no instructions:");
-      p.shared.forEach(function (s) { lines.push(JSON.stringify(s)); });
-    }
     return lines.join("\n");
   }
 
@@ -367,13 +376,31 @@
     return hits.length === 1 ? hits[0] : "";
   }
 
+  // A single exact hunk, including newlines and scope metadata. Never render
+  // model-controlled Markdown, links or HTML inside a confirmation.
+  function changeDiff(path, before, after) {
+    var a = before.match(/[^\n]*\n|[^\n]+$/g) || [], b = after.match(/[^\n]*\n|[^\n]+$/g) || [];
+    var start = 0, end = 0;
+    while (start < a.length && a[start] === b[start]) start++;
+    while (end < Math.min(a.length, b.length) - start && a[a.length - 1 - end] === b[b.length - 1 - end]) end++;
+    function lines(prefix, values) {
+      return values.map(function (line) {
+        return prefix + line + (line.endsWith("\n") ? "" : "\n\\ No newline at end of file\n");
+      }).join("");
+    }
+    var old = a.slice(start, a.length - end), next = b.slice(start, b.length - end);
+    return "--- " + (before ? "a/" + path : "/dev/null") + "\n+++ b/" + path + "\n" +
+      "@@ -" + (start + (old.length ? 1 : 0)) + "," + old.length + " +" + (start + (next.length ? 1 : 0)) + "," + next.length + " @@\n" +
+      lines("-", old) + lines("+", next);
+  }
+
   // ---- the panel ---------------------------------------------------------------------------
   // createMemoryPanel shows the view in o.container. o.fetch is the window's fetch, o.store its
   // localStorage, o.now the clock, o.openSession(id) opens an aoe session in the dashboard,
   // o.touch() says whether this is a touch device, o.key() makes a new random key.
   function createMemoryPanel(o) {
     var doc = o.doc, box = o.container, v = null, gen = 0, ids = 0;
-    var st = { records: null, all: [], agents: [], agent: "", repo: "", task: "", filter: "", selected: [], shared: [], thread: [],
+    var st = { records: null, all: [], agents: [], agent: "", repo: "", task: "", filter: "", selected: [], thread: [],
       projects: [], project: null, record: null, state: "", error: "", sync: "", view: "ask" };
 
     function get(url, init) {
@@ -456,8 +483,8 @@
       v.record.setAttribute("tabindex", "-1");
       v.thread = el(doc, "div", "mthread");
       v.empty = el(doc, "div", "mempty");
-      add(v.empty, el(doc, "p", null, "Ask what the approved records say."),
-        el(doc, "p", "msub", "To check code, audit records or work on a draft, say so in the prompt. That opens an AoE session."));
+      add(v.empty, el(doc, "p", null, "Ask about approved memory or describe a change."),
+        el(doc, "p", "msub", "Ask to add, update or remove guidance here. Code checks and audits open an AoE session."));
       v.thread.appendChild(v.empty);
       v.live = el(doc, "p", "vh");
       v.live.setAttribute("role", "status");
@@ -467,7 +494,7 @@
       v.text.setAttribute("rows", "3");
       v.text.setAttribute("aria-label", "Prompt");
       v.text.setAttribute("aria-describedby", "memPlan");
-      v.text.placeholder = "Ask about shared memory";
+      v.text.placeholder = "Ask about shared memory or type /new";
       v.text.value = "";
       v.text.addEventListener("input", renderPlan);
       // Enter sends with a keyboard; on touch devices, and while an input method composes, it
@@ -485,7 +512,7 @@
       v.plan.id = "memPlan";
       form.addEventListener("submit", function (e) { e.preventDefault(); });
       add(form, v.chips, v.text, add(el(doc, "div", "mrow"), v.agent, v.project, v.send), v.plan,
-        el(doc, "p", "mfoot", "Nothing here changes shared memory. Proposed changes wait for human review."));
+        el(doc, "p", "mfoot", "Recent replies carry over in this scope. /new clears the chat. Only explicit confirmation queues a change."));
       add(main, v.record, v.thread, v.live, form);
       v.body = add(el(doc, "div", "mbody"), side, main);
       v.history = el(doc, "section", "mhistory");
@@ -736,22 +763,57 @@
     function renderAgents() {
       options(v.agent, st.agents.length ? st.agents.map(function (a) { return [a.name, a.name + (a.search ? "" : " (sessions only)")]; }) : [["", "No agents found"]], st.agent);
     }
-    function answered(id) { return st.thread.filter(function (t) { return t.id === id && t.answer; })[0]; }
-    // The earlier answers that go with the prompt: those the user shared, and the previous one
-    // when the prompt itself asks for it.
+    function scopeKey() { return JSON.stringify([st.repo, st.task, st.selected.slice().sort()]); }
+
+    // Keep conversation data in this page only. Never send it to independent
+    // reviewers, a tool-using work session, or a different record scope.
     function sharedNow() {
-      var ids = st.shared.slice();
-      if (wantsPrevious(v.text.value)) {
-        var done = st.thread.filter(function (t) { return t.answer; }), last = done[done.length - 1];
-        if (last && ids.indexOf(last.id) < 0) ids.push(last.id);
-      }
-      return ids.map(answered).filter(Boolean).slice(-MAX_SHARED);
+      var text = v.text.value, intent = intentOf(text, st.agents.map(function (a) { return a.name; }));
+      if (intent.apart || intent.kind === "audit" || intent.kind === "check" ||
+          /^(?:\/\s*new\s*$|(?:ignore|forget|without|don['’]?t use|do not use) (?:the )?(?:last|previous|earlier|prior) (?:answers?|responses?|context|conversation)|忽略(?:之前|上次|上一条))/i.test(text.trim())) return [];
+      var key = scopeKey();
+      return st.thread.filter(function (t) { return t.answer && !t.excluded && t.scope === key; })
+        .slice(wantsPrevious(text) ? -1 : -MAX_SHARED);
     }
-    function share(id, on) {
-      st.shared = st.shared.filter(function (x) { return x !== id; });
-      if (on) st.shared = st.shared.concat(id).slice(-MAX_SHARED);
-      st.thread.forEach(function (t) { if (t.shareBtn) t.shareBtn.setAttribute("aria-pressed", String(st.shared.indexOf(t.id) >= 0)); });
+    function contextFor(turns) {
+      var budget = MAX_SHARED_TEXT, result = [];
+      function take(text) {
+        var chars = "", used = 0;
+        for (var ch of text) {
+          var n = ch.codePointAt(0);
+          var size = n < 128 ? 1 : n < 2048 ? 2 : n < 65536 ? 3 : 4;
+          if (used + size > budget) break;
+          chars += ch; used += size;
+        }
+        budget -= used;
+        return chars;
+      }
+      turns.slice().reverse().forEach(function (t) {
+        var agent = take(t.agent), question = take(t.question), answer = take(t.answer);
+        if (answer) result.unshift({ agent: agent, question: question, answer: answer, paths: t.paths });
+      });
+      return result;
+    }
+    function includeTurn(t, include) {
+      t.excluded = !include;
+      t.shareBtn.textContent = include ? "Exclude from context" : "Include in context";
       renderPlan();
+    }
+    function newChat() {
+      st.thread.forEach(function (t) { if (t.stop) t.stop(); });
+      st.thread = [];
+      st.selected = [];
+      st.record = null;
+      st.from = "";
+      v.record.replaceChildren();
+      v.thread.replaceChildren(v.empty);
+      v.empty.hidden = false;
+      v.live.textContent = "New conversation.";
+      v.text.value = "";
+      show("ask");
+      renderList();
+      renderPlan();
+      v.text.focus();
     }
     function chip(text, label, drop) {
       var c = el(doc, "span", "mchip", text), x = button(doc, "mx", "×");
@@ -766,8 +828,8 @@
         v.chips.appendChild(chip(titleOf(p), "Remove " + titleOf(p), function () { toggle(p, false); }));
       });
       sharedNow().forEach(function (t) {
-        var pinned = st.shared.indexOf(t.id) >= 0, name = "Answer from " + t.agent;
-        v.chips.appendChild(pinned ? chip(name, "Stop sharing the answer from " + t.agent, function () { share(t.id, false); }) : el(doc, "span", "mchip", name));
+        var name = "Answer " + t.id + " · " + t.agent;
+        v.chips.appendChild(chip(name, "Exclude " + name, function () { includeTurn(t, false); }));
       });
       if (had) v.text.focus();
     }
@@ -779,7 +841,7 @@
     function renderPlan() {
       if (!v) return;
       renderChips();
-      var p = planNow(), work = p.want && p.want !== "search" && p.kind !== "empty";
+      var p = planNow(), work = p.kind === "work";
       if (v.plan.textContent !== p.note) v.plan.textContent = p.note;
       v.plan.classList.toggle("warn", !!p.blocked);
       v.plan.classList.toggle("work", work && !p.blocked);
@@ -791,7 +853,7 @@
 
     // ---- sending
     function entry(agent, q, how) {
-      var t = { id: ++ids, agent: agent, question: q, answer: "" };
+      var t = { id: ++ids, agent: agent, question: q, answer: "", scope: scopeKey() };
       t.el = el(doc, "article", "mentry");
       t.head = el(doc, "p", "mmeta", (agent ? agent + " · " : "") + how);
       t.body = el(doc, "div", "manswer");
@@ -810,17 +872,11 @@
     function send() {
       var p = planNow(), text = v.text.value.trim();
       if (p.blocked || p.kind === "empty") return Promise.resolve();
-      var shared = p.targets.length > 1 ? [] : sharedNow().map(function (t) { return { agent: t.agent, question: t.question, answer: t.answer }; });
-      if (shared.reduce(function (n, s) { return n + s.question.length + s.answer.length; }, 0) > MAX_SHARED_TEXT) {
-        v.plan.textContent = "The shared answers are too long. Share fewer.";
-        v.plan.classList.add("warn");
-        return Promise.resolve();
-      }
-      var sent = { text: text, repo: st.repo, task: st.task, paths: st.selected.slice(), shared: shared };
-      // The prompt and what was shared with it are used up; the scope and the selection stay.
+      if (p.kind === "reset") { newChat(); return Promise.resolve(); }
+      var shared = contextFor(sharedNow());
+      var sent = { text: text, repo: st.repo, task: st.task, paths: st.selected.slice(), shared: shared, draft: p.kind === "draft" };
       v.text.value = "";
-      st.shared = [];
-      share(0, false);
+      renderPlan();
       show("ask");
       if (p.kind === "records") return findRecords(sent);
       if (p.kind === "work") return Promise.all(p.targets.map(function (n) { return startWork(n, sent, p); }));
@@ -829,13 +885,16 @@
 
     function search(agent, s, apart) {
       var scoped = s.paths.length ? count(s.paths.length, "selected record") : s.repo || "all projects";
-      var t = entry(agent, s.text, "read-only search · " + scoped + (apart ? " · on its own" : "") +
+      var t = entry(agent, s.text, (s.draft ? "draft · " : "read-only search · ") + scoped + (apart ? " · on its own" : "") +
         (s.shared.length ? " · shared " + count(s.shared.length, "earlier answer") : ""));
       var ctl = typeof AbortController === "function" ? new AbortController() : null, stopped = false;
       var stop = button(doc, "btn", "Stop");
-      stop.addEventListener("click", function () { stopped = true; if (ctl) ctl.abort(); fail(t, "Stopped. Nothing was answered."); });
+      t.stop = function () { stopped = true; if (ctl) ctl.abort(); };
+      stop.addEventListener("click", function () { t.stop(); fail(t, "Stopped. Nothing was answered."); });
       t.body.replaceChildren(add(el(doc, "div", "mwait"), el(doc, "span", null, "Reading approved records and asking " + agent + "…"), stop));
       var body = { agent: agent, question: s.text };
+      if (!apart) body.conversation = true;
+      if (s.draft) body.draft = true;
       if (apart && st.revision) body.revision = st.revision;
       if (s.repo) body.repo = s.repo;
       if (s.task) body.task = s.task;
@@ -844,6 +903,7 @@
       return post(API + "/ask", body, ctl ? ctl.signal : null).then(function (a) {
         if (stopped) return;
         if (a.agent !== agent) return fail(t, "The answer did not come from " + agent + ", so it is not shown.");
+        t.stop = null;
         showAnswer(t, a);
       }, function (e) { if (!stopped) fail(t, said(e)); });
     }
@@ -858,6 +918,7 @@
       }
       sources.forEach(function (s) { byN[s.n] = s; });
       t.answer = a.answer;
+      t.paths = a.preview ? [a.preview.path] : sources.filter(function (x) { return x.cited; }).slice(0, 3).map(function (x) { return x.path; });
       if (a.model) t.head.textContent += " · " + a.model;
       renderText(doc, t.body, a.answer, { cite: function (n) {
         var s = byN[n];
@@ -868,7 +929,8 @@
         c.addEventListener("click", function () { openRecord(s.path, s.version); });
         return c;
       } });
-      if (!sources.some(function (s) { return s.cited; })) t.body.appendChild(el(doc, "p", "mwarn", "This answer cites no record. Check it before relying on it."));
+      if (a.preview) showDraft(t, a.preview);
+      if (!a.preview && !sources.some(function (s) { return s.cited; })) t.body.appendChild(el(doc, "p", "mwarn", "This answer cites no record. Check it before relying on it."));
       if (a.unknown && a.unknown.length) t.body.appendChild(el(doc, "p", "mwarn", "No source has the number " + joined(a.unknown.map(String)) + "."));
       if (a.omitted && a.omitted.length) t.body.appendChild(el(doc, "p", "mwarn", "Too long to include: " + a.omitted.join(", ") + ". Select fewer records to ask about it."));
       var list = el(doc, "ul", "msources");
@@ -878,12 +940,67 @@
         b.addEventListener("click", function () { openRecord(s.path, s.version); });
         list.appendChild(add(el(doc, "li"), b));
       });
-      t.shareBtn = button(doc, "btn mshare", "Share with next prompt");
-      t.shareBtn.setAttribute("aria-pressed", "false");
-      t.shareBtn.addEventListener("click", function () { share(t.id, st.shared.indexOf(t.id) < 0); });
-      add(t.body, el(doc, "h4", null, "Records read"), list, t.shareBtn);
+      t.shareBtn = button(doc, "btn mshare", "Exclude from context");
+      t.shareBtn.addEventListener("click", function () { includeTurn(t, t.excluded); });
+      if (sources.length) add(t.body, el(doc, "h4", null, "Records read"), list);
+      t.body.appendChild(t.shareBtn);
       v.live.textContent = t.agent + " answered.";
       renderPlan();
+    }
+
+    // A model has no write tool. Only these two distinct user actions can open
+    // a short-lived review and then send its exact edit to the sign-in proxy.
+    function showDraft(t, draft) {
+      var edit = { action: draft.action, path: draft.path, base: draft.base, text: draft.text };
+      var verb = { add: "Add", update: "Update", remove: "Remove" }[edit.action];
+      var box = el(doc, "section", "mdraft"), actions = el(doc, "div", "mdraft-actions");
+      var note = el(doc, "p", "msub"), review = button(doc, "btn", "Review change");
+      var cancel = button(doc, "btn", "Discard draft");
+      t.answer += "\nUnpublished draft: " + JSON.stringify(edit);
+      add(box, el(doc, "strong", null, verb + " · " + edit.path),
+        el(doc, "pre", "mdiff", changeDiff(edit.path, draft.previous, edit.text)), note, actions);
+      if (edit.action === "remove") note.textContent = "Removes this record from active guidance and keeps a retirement note in the backup.";
+      t.body.appendChild(box);
+      add(actions, review, cancel);
+      var discarded = false;
+      cancel.addEventListener("click", function () {
+        discarded = true;
+        t.excluded = true;
+        t.answer = "";
+        box.replaceChildren(el(doc, "p", "msub", "Draft discarded."));
+        t.shareBtn.hidden = true;
+        renderPlan();
+      });
+      function failed(e) {
+        if (discarded) return;
+        note.textContent = said(e);
+        note.className = "mwarn";
+        review.disabled = cancel.disabled = false;
+        actions.replaceChildren(review, cancel);
+      }
+      review.addEventListener("click", function () {
+        review.disabled = true;
+        post("/memory-review/prepare", { edit: edit }).then(function (r) {
+          if (discarded || st.thread.indexOf(t) < 0) return;
+          if (!r.ticket || r.previous !== draft.previous) return failed(new Error("Source changed. Ask for a fresh draft."));
+          note.className = "mwarn";
+          note.textContent = "Publish this exact change to shared memory and its private GitHub backup? Review expires in 10 minutes.";
+          var confirm = button(doc, "btn prime", "Confirm " + edit.action);
+          actions.replaceChildren(confirm, cancel);
+          confirm.addEventListener("click", function () {
+            if (discarded || confirm.disabled || st.thread.indexOf(t) < 0) return;
+            confirm.disabled = cancel.disabled = true;
+            post("/memory-review/confirm", { edit: edit, ticket: r.ticket, confirm: true }).then(function (result) {
+              if (!result.queued) return failed(new Error("Queue status unknown. Check History before retrying."));
+              actions.replaceChildren();
+              note.className = "msub";
+              note.textContent = "Confirmed and queued for the next sync. Check History for publication. Review ID " + result.queued;
+              t.answer += "\nConfirmed and queued. Publication has not been verified.";
+            }, failed);
+          });
+          confirm.scrollIntoView({ block: "nearest" });
+        }, failed);
+      });
     }
 
     function findRecords(s) {
