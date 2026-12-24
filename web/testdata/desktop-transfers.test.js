@@ -1094,6 +1094,61 @@ test("Remove takes a file out of a folder after asking", async () => {
   assert.deepEqual(t.qa(".xfile").map((li) => li.getAttribute("data-name")), ["b.txt"]);
 });
 
+test("Unmount from Shared folders keeps files, stays in the list and ignores a stale refresh", async () => {
+  const t = setup();
+  await t.openOn(fixture().concat(agentOthers()));
+  const stop = t.btn("Unmount");
+  assert.equal(t.qa("[data-unmount]").length, 1);
+  assert.equal(stop.getAttribute("aria-label"), "Unmount Scratch");
+  stop.focus();
+  stop.click();
+  assertChange(t.reqs[0], "POST", "/desk-api/transfers/" + ID.folder + "/unmount");
+  assert.equal(t.btn("Unmounting…").disabled, true);
+  stop.click();
+  assert.equal(t.reqs.length, 1);
+  const stale = t.panel.refresh();
+  await t.answer(200, Object.assign(fixture()[1], { status: "unmounted", shared_path: undefined }));
+  await t.answer(200, { transfers: fixture() });
+  await stale;
+  assert.equal(t.panel.selected(), "");
+  assert.equal(t.btn("Unmount"), undefined);
+  assert.match(t.card(ID.folder).textContent, /Unmounted.*2 files/);
+  assert.match(t.q(".xstatus").textContent, /Files stay until expiry/);
+  assert.equal(t.summaries.at(-1).folders, 1, "only the legacy upload is still active");
+  is(t.doc.activeElement, t.card(ID.folder));
+  t.card(ID.folder).click();
+  assert.ok(t.btn("Mount again"));
+  assert.equal(t.btn("Copy link"), undefined);
+});
+
+test("failed list unmount is retryable and opening another transfer does not redirect the action", async () => {
+  const t = setup();
+  await t.openOn(fixture());
+  t.btn("Unmount").click();
+  await t.answer(409, { error: "busy" });
+  assert.match(t.q(".xstatus").textContent, /busy/);
+  t.btn("Unmount").click();
+  t.card(ID.inbox).click();
+  await t.answer(200, Object.assign(fixture()[1], { status: "unmounted" }));
+  assert.equal(t.panel.selected(), ID.inbox);
+  t.btn("← All transfers").click();
+  assert.match(t.card(ID.folder).textContent, /Unmounted/);
+  assert.doesNotMatch(t.card(ID.inbox).textContent, /Unmounted/);
+});
+
+test("list unmount leaves a folder with uploads in progress alone", async () => {
+  const t = setup();
+  await t.openOn(fixture(), ID.folder);
+  const input = t.q(".xdetail input.xpick");
+  input.files = [f("c.txt", 10)];
+  input.dispatchEvent(makeEvent("change"));
+  t.btn("← All transfers").click();
+  t.btn("Unmount").click();
+  assert.equal(t.reqs.length, 0);
+  assert.ok(t.panel.uploading());
+  assert.match(t.q(".xstatus").textContent, /Wait for the uploads/);
+});
+
 test("Unmount, then Mount again under a new id; old links stop working", async () => {
   const t = setup();
   await t.openOn(fixture(), ID.folder);

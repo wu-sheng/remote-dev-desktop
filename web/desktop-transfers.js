@@ -404,6 +404,7 @@
     var queue = []; // uploads, one at a time: {tid, file, name, size, status, loaded, error, xhr, row}
     var cleared = Object.create(null); // per transfer: uploads that succeeded and left the queue, for its summary
     var v = null, d = null, confirms = [];
+    var mounting = Object.create(null); // One outstanding mount change per folder across both views.
 
     function ask(url, init) { return new Promise(function (resolve) { resolve(o.fetch(url, init)); }); }
     function body(r) {
@@ -687,7 +688,9 @@
     }
 
     function renderList() {
-      var focusId = doc.activeElement && v.list.contains(doc.activeElement) ? doc.activeElement.getAttribute("data-transfer") : null;
+      var focused = doc.activeElement && v.list.contains(doc.activeElement) && doc.activeElement;
+      var focusId = focused && focused.getAttribute("data-transfer");
+      var focusAction = focused && focused.getAttribute("data-unmount");
       var nodes = [], s = summarize(data);
       if (s.pending.length) {
         var pend = el(doc, "section", "xsec xpend");
@@ -700,15 +703,23 @@
       var sec = el(doc, "section", "xsec xshared");
       sec.setAttribute("aria-label", g.title);
       add(sec, el(doc, "h3", null, g.title), v.quick);
-      g.items.forEach(function (t) { sec.appendChild(card(t, false)); });
+      g.items.forEach(function (t) {
+        var open = card(t, false);
+        if (t.kind !== "mount" || t.status !== "active") { sec.appendChild(open); return; }
+        var stop = unmountButton(t.id);
+        stop.setAttribute("data-unmount", t.id);
+        stop.setAttribute("aria-label", "Unmount " + titleOf(t));
+        sec.appendChild(add(el(doc, "div", "xfolder"), open, stop));
+      });
       if (!g.items.length) sec.appendChild(el(doc, "p", "xempty", "Files you upload go to a shared folder on this machine. No agent is told about it; copy a path to give it to one."));
       nodes.push(sec);
-      var quickFocus = doc.activeElement && v.quick.contains(doc.activeElement) ? doc.activeElement : null;
+      var quickFocus = focused && v.quick.contains(focused) ? focused : null;
       if (missing) nodes.unshift(el(doc, "p", "xerr xgone", missing));
       v.list.replaceChildren.apply(v.list, nodes);
       if (quickFocus && quickFocus !== doc.activeElement) quickFocus.focus();
-      if (focusId) {
-        var again = v.list.querySelector('[data-transfer="' + focusId + '"]');
+      if (focusId || focusAction) {
+        var again = focusAction && v.list.querySelector('[data-unmount="' + focusAction + '"]');
+        if (!again || again.disabled) again = v.list.querySelector('[data-transfer="' + (focusId || focusAction) + '"]');
         if (again) again.focus();
       }
     }
@@ -769,12 +780,10 @@
       d.complete = button(doc, "btn prime", "Complete");
       d.complete.addEventListener("click", function () { complete(); });
       d.why = el(doc, "span", "xwhy");
-      d.unmount = button(doc, "btn", "Unmount");
-      d.unmount.title = "Stop sharing this folder; it can be mounted again under a new link";
-      d.unmount.addEventListener("click", function () { mount(false); });
+      d.unmount = unmountButton(id);
       d.remount = button(doc, "btn", "Mount again");
       d.remount.title = "Share this folder again under a new link; old links stop working";
-      d.remount.addEventListener("click", function () { mount(true); });
+      d.remount.addEventListener("click", function () { mount(id, true); });
       d.del = button(doc, "btn danger", "Delete");
       d.delAsk = confirmer(d.del, "Delete this transfer and all its files? This cannot be undone.", "Delete", "Deleting…", removeTransfer, d.err);
       d.copyLink = button(doc, "btn", "Copy link");
@@ -954,6 +963,9 @@
       d.why.hidden = !why || d.complete.hidden;
       d.unmount.hidden = !(t.kind === "mount" && t.status === "active");
       d.remount.hidden = !(t.kind === "mount" && t.status === "unmounted");
+      d.unmount.disabled = d.remount.disabled = !!mounting[t.id];
+      setText(d.unmount, mounting[t.id] ? "Unmounting…" : "Unmount");
+      setText(d.remount, mounting[t.id] ? "Mounting…" : "Mount again");
       d.copyLink.hidden = t.status !== "active" || !transferURL(origin(), t.id);
       var path = folderPath(t);
       d.where.hidden = !path;
@@ -1284,30 +1296,47 @@
         if (d && !box.contains(doc.activeElement)) d.head.focus();
       });
     }
-    function mount(on) {
-      var t = find(selected), b = on ? d.remount : d.unmount;
-      if (!t || b.disabled) return;
-      b.disabled = true;
-      setText(b, on ? "Mounting…" : "Unmounting…");
-      change("POST", BASE + "/" + t.id + (on ? "/mount" : "/unmount")).then(function (res) {
-        b.disabled = false;
-        setText(b, on ? "Mount again" : "Unmount");
+    function unmountButton(id) {
+      var stop = button(doc, "btn", mounting[id] ? "Unmounting…" : "Unmount");
+      stop.title = "Stop sharing this folder and keep its files until expiry";
+      stop.disabled = !!mounting[id];
+      stop.addEventListener("click", function () { mount(id, false); });
+      return stop;
+    }
+
+    function mount(id, on) {
+      var t = find(id);
+      if (!t || t.kind !== "mount" || t.status !== (on ? "unmounted" : "active") || mounting[id]) return;
+      if (queue.some(function (q) { return q.tid === id && (q.status === "waiting" || q.status === "uploading"); })) {
+        notify("Wait for the uploads to finish before changing this folder.");
+        return;
+      }
+      if (d && d.id === id) d.err.hidden = true;
+      mounting[id] = true;
+      render();
+      change("POST", BASE + "/" + id + (on ? "/mount" : "/unmount")).then(function (res) {
+        delete mounting[id];
         var want = on ? "active" : "unmounted";
-        if (!res.ok || !valid(res.j) || res.j.status !== want) { showErr(res.ok ? "The server did not confirm it." : failText(on ? "mount it again" : "unmount it", res)); return; }
-        if (res.j.id !== t.id) {
-          // Mounted again under a new link: the old one never works again.
-          data = data.filter(function (x) { return x.id !== t.id; });
-          if (ui[t.id]) { ui[res.j.id] = ui[t.id]; delete ui[t.id]; }
-          put(res.j);
-          if (o.onMoved) o.onMoved(t.id, res.j.id);
-          select(res.j.id);
-          notify(titleOf(res.j) + " is mounted again under a new link; old links no longer work.");
-        } else {
-          put(res.j);
+        if (!res.ok || !valid(res.j) || res.j.kind !== "mount" || res.j.status !== want || (on ? res.j.id === id : res.j.id !== id)) {
           render();
-          notify(titleOf(res.j) + (on ? " is mounted." : " is unmounted."));
-          (on ? d.unmount : d.remount).focus();
+          var error = res.ok ? "The server did not confirm it." : failText(on ? "mount it again" : "unmount it", res);
+          if (selected === id && d) showErr(error); else notify(error);
+          return;
         }
+        // A list request started before this change may still show the old link.
+        if (reading) { gen++; state = "ok"; }
+        if (on) {
+          // Mounted again under a new link: the old one never works again.
+          data = (data || []).filter(function (x) { return x.id !== id; });
+          if (ui[id]) { ui[res.j.id] = ui[id]; delete ui[id]; }
+          if (o.onMoved) o.onMoved(id, res.j.id);
+        }
+        put(res.j);
+        if (on && selected === id) select(res.j.id);
+        else render();
+        notify(titleOf(res.j) + (on ? " is mounted again under a new link. Old links no longer work." :
+          " is unmounted. Files stay until expiry."));
+        if (!on && selected === id && d) d.remount.focus();
         summary();
       });
     }
