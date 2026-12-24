@@ -125,10 +125,25 @@
   // button, beside Stop; v1.28.0's Stop and one unmarked button beside it) or the button has a
   // name the bar does not know.
   function nativeAction(actions) {
+    // AoE 1.31 can put Dictate and the Send options dropdown alongside
+    // the native action. Ignore only their idle controls. An open dropdown,
+    // active dictation or any unfamiliar action still suppresses the bar.
+    var options = false, dictate = false;
     var buttons = actions.querySelectorAll("button"), stops = [], turn = [], other = [], i;
     for (i = 0; i < buttons.length; i++) {
       var b = buttons[i];
       if (b.getAttribute("data-testid") === PLUGIN_ACTION) continue;
+      if (b.getAttribute("type") === "button" && !b.hasAttribute("data-tour")) {
+        var label = b.getAttribute("aria-label");
+        if (label === "Send options" && b.getAttribute("aria-expanded") === "false" && !options) {
+          options = true;
+          continue;
+        }
+        if (label === "Dictate" && b.hasAttribute("data-main") && b.getAttribute("title") === "Dictate" && !dictate) {
+          dictate = true;
+          continue;
+        }
+      }
       if (b.getAttribute("data-tour") === QUEUE_TOUR) turn.push(b);
       else if ((b.getAttribute("aria-label") || "") === STOP_LABEL) stops.push(b);
       else other.push(b);
@@ -251,7 +266,7 @@
       if (fwin && typeof fwin.MutationObserver === "function") {
         mo = new fwin.MutationObserver(later);
         mo.observe(fdoc.documentElement, { subtree: true, childList: true, attributes: true,
-          attributeFilter: ["disabled", "aria-disabled", "aria-label", "title", "aria-hidden", "aria-modal", "inert", "hidden", "role", "type", "data-tour"] });
+          attributeFilter: ["disabled", "aria-disabled", "aria-label", "title", "aria-expanded", "data-main", "aria-hidden", "aria-modal", "inert", "hidden", "role", "type", "data-tour"] });
       }
       watched = { doc: fdoc, offs: offs, mo: mo };
     }

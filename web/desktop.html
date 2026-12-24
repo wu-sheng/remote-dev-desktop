@@ -28,10 +28,15 @@ header{position:relative;z-index:2;flex:none;display:flex;align-items:center;gap
 .brand b{flex:0 1 auto;min-width:0}
 .tag{font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--accent);border:1px solid rgba(227,164,71,.32);background:rgba(227,164,71,.07);padding:2px 8px;border-radius:999px;white-space:nowrap}
 .spacer{flex:1;min-width:8px}
-.usage{display:flex;align-items:center;gap:6px;min-width:0;overflow:hidden;border:0;background:none;color:inherit;font:inherit;cursor:pointer;padding:0}
+.usage{min-width:0;overflow:hidden}
+@media (min-width:701px){
+ #usage{padding:0;background:none;border:0;height:auto}
+ #usage .chev{display:none}
+ #usage.alert{border-radius:999px;padding:2px}
+}
 .pill{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 9px;border-radius:999px;border:1px solid var(--line);background:#121620;font-size:12px;white-space:nowrap;color:#c9cdd6}
 .usage:hover .pill{border-color:#2f3643}
-.usage.alert{box-shadow:0 0 0 1.5px var(--orange);border-radius:999px;padding:2px}
+.usage.alert{box-shadow:0 0 0 1.5px var(--orange)}
 .pill i,.dot{width:7px;height:7px;border-radius:50%;background:var(--muted);flex:none}
 .pill b{font-weight:600;font-variant-numeric:tabular-nums;color:var(--text)}
 .lv-ok{background:var(--ok)!important}.lv-warn{background:var(--warn)!important}.lv-bad{background:var(--bad)!important}
@@ -400,7 +405,10 @@ a.sname:hover{color:var(--accent)}
  #menuToggle{display:inline-flex}
  #features{display:none;position:absolute;top:100%;right:12px;padding:6px;background:var(--panel);border:1px solid var(--line);border-radius:8px;min-width:180px;align-items:stretch;box-shadow:0 8px 24px #0008}
  #features.open{display:flex;flex-direction:column;gap:4px}
- #features button{justify-content:flex-start;min-height:40px}
+ #features button{justify-content:flex-start;min-height:44px}
+ #features .chev{margin-left:auto}
+ #usage .pill{border:0;background:none;padding:0;height:auto}
+ #usage .lbl{font-size:12.5px;color:var(--text)}
  #features .btn .label-wide{display:inline}#features .btn .label-short{display:none}
  .vbar{height:46px}.vbar .btn{height:34px}
 }
@@ -452,7 +460,7 @@ html.desk-kb .sendbar{padding-bottom:6px}
   <div class="spacer"></div>
   <button id="menuToggle" class="btn" type="button" aria-controls="features" aria-expanded="false">Menu ▾</button>
   <nav id="features" aria-label="Desktop tools">
-    <button class="usage" id="usage" type="button" title="Agent usage and Unified Memory" aria-haspopup="dialog" aria-expanded="false" aria-controls="panel"><span class="pill all"><span class="lbl">Agents</span></span></button>
+    <button class="btn dropdown usage" id="usage" type="button" title="Agent usage and Unified Memory" aria-haspopup="dialog" aria-expanded="false" aria-controls="panel"><span class="pill all"><span class="lbl">Agents</span></span><svg class="chev" width="10" height="10" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
     <button class="btn dropdown" id="filesBtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="filesmenu" aria-label="Files" title="File Workspaces and File Transfers">Files<span class="fbadge" hidden aria-hidden="true"></span><svg class="chev" width="10" height="10" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
     <button class="btn dropdown" id="codeBtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="codepanel">File Workspaces<svg class="chev" width="10" height="10" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
     <button class="btn dropdown" id="xferBtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="xferpanel" aria-label="File Transfers" title="Upload and download files">File Transfers<span class="fbadge" hidden aria-hidden="true"></span><svg class="chev" width="10" height="10" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
@@ -860,7 +868,6 @@ html.desk-kb .sendbar{padding-bottom:6px}
   // headline limit (green), at 70–90% (yellow) and at 90% or more (red). Each account's own
   // numbers are in its tooltip and in the panel.
   function renderPills() {
-    usageBtn.textContent = "";
     if (!report) return;
     var counts = { "lv-ok": 0, "lv-warn": 0, "lv-bad": 0 }, pending = 0, lines = [];
     report.accounts.forEach(function (a) {
@@ -883,7 +890,7 @@ html.desk-kb .sendbar{padding-bottom:6px}
       all.appendChild(dot); all.appendChild(b);
     });
     if (pending) all.appendChild(el("span", "pend", "…"));
-    usageBtn.appendChild(all);
+    usageBtn.querySelector(".pill").replaceWith(all);
     // An orange ring while any session uses a model or effort meant only for specific demand.
     var hot = watchedSessions().length;
     usageBtn.classList.toggle("alert", hot > 0);

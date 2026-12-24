@@ -910,3 +910,30 @@ test("the script reads no draft, sends nothing itself and presses in one place",
   }
   assert.equal(src.match(/\.click\(\)/g).length, 1, "one native press");
 });
+
+test("AoE 1.31 Send options and idle Dictate leave the correct phone action available", async () => {
+  for (const [opt, label] of [[{}, "Send message"], [{busy:true,marked:false}, "Queue message"],
+    [{busy:true,marked:false,label:"Send message into the current turn"}, "Send message"]]) {
+    const d = open(opt);
+    const extra = name => mk(d.fdoc(), "div", {class:name}, d.c.actions);
+    const menu = mk(d.fdoc(), "button", {type:"button", "aria-label":"Send options", "aria-expanded":"false"}, extra("options"));
+    const mic = mk(d.fdoc(), "button", {type:"button", "aria-label":"Dictate", "data-main":"true", title:"Dictate"}, extra("voice"));
+    let wrong = 0;
+    for (const b of [menu, mic]) b.addEventListener("click", () => wrong++);
+    d.sb.sync();
+    assert.deepEqual([shown(d), enabled(d), d.label.textContent], [true,true,label]);
+    menu.setAttribute("aria-expanded", "true");
+    d.sb.sync();
+    assert.equal(shown(d), false);
+    menu.setAttribute("aria-expanded", "false");
+    mic.setAttribute("aria-label", "Stop dictating");
+    d.sb.sync();
+    assert.equal(shown(d), false);
+    mic.setAttribute("aria-label", "Dictate");
+    d.sb.sync();
+    tap(d);
+    await settle();
+    assert.equal(wrong, 0);
+    assert.deepEqual(d.c.clicks, {send:1,stop:0,plugin:0});
+  }
+});

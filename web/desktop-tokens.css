@@ -3,12 +3,13 @@
 .usage-head,#usageTabs{display:flex;align-items:center}
 .usage-head{position:sticky;top:0;z-index:4;background:#121620;border-bottom:1px solid #2c3340;padding:0 16px;gap:24px;margin-bottom:6px}
 .usage-head strong{font-size:15px}
-#usageTabs{gap:18px}
+#usageTabs{gap:6px;padding:6px 0}
 #tokensTab .label-short{display:none}
 .usage-head button{appearance:none;cursor:pointer;border:none;background:none;color:inherit;font:inherit}
-#usageTabs button{font-size:13px;color:#a7afbf;font-weight:550;min-height:46px;border-bottom:2px solid transparent;padding:0 3px}
-#usageTabs button[aria-selected=true]{color:var(--accent);border-bottom-color:currentColor}
-#usageTabs button:hover,#usageClose:hover{color:white}
+#usageTabs button{font-size:13px;color:#c5cddb;font-weight:550;min-height:38px;border:1px solid #3d4758;border-radius:8px;padding:0 16px;background:#191f2a}
+#usageTabs button[aria-selected=true]{color:#181108;background:var(--accent);border-color:var(--accent);font-weight:650}
+#usageTabs button[aria-selected=true]:focus-visible{outline-color:#241c0e;outline-offset:-4px}
+#usageTabs button[aria-selected=false]:hover,#usageClose:hover{color:white}
 #usageClose{margin-left:auto;color:#a7afbf;font-size:22px;line-height:1;width:32px;height:32px}
 #panel :focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 #usageTokens{padding:10px 18px;color:#adb7c7;font-size:12px;font-variant-numeric:tabular-nums}
@@ -54,7 +55,8 @@
 .tk-note{color:#96a0b2;font-size:11px;padding:0 2px}
 @media(max-width:760px){
  .usage-head{padding:0 8px;gap:10px}.usage-head strong{display:none}
- #usageTabs{gap:10px}
+ #usageTabs{flex:1;display:grid;grid-template-columns:1fr 1.55fr 1.45fr}
+ #usageTabs button{padding:0 4px;min-height:44px}
  #usageClose{flex:none}
  #usageTokens{padding:6px 9px}
  #tkCards{grid-template-columns:repeat(2,1fr);gap:6px}
@@ -70,7 +72,7 @@
 }
 @media(max-width:440px){
  .usage-head{gap:4px;padding:0 4px}
- #usageTabs{gap:6px}
+ #usageTabs{gap:4px;grid-template-columns:1fr .8fr 1.47fr}
  #usageTabs button{padding:0 2px}
  #tokensTab .label-wide{display:none}
  #tokensTab .label-short{display:inline}
