@@ -242,7 +242,7 @@ test("staging snapshots, malformed entries and an agent's transfers that wait fo
   assert.equal(s.total, 4, "the requests waiting and the Shared folders");
   assert.equal(s.active, 4, "an agent's active shared folder is not counted");
   assert.equal(s.folders, 2, "the active Shared folders");
-  assert.deepEqual(s.pending.map((t) => t.id), [ID.dl, ID.req], "an agent's open requests, oldest first");
+  assert.deepEqual(s.pending.map((t) => t.id), [ID.req, ID.dl], "an agent's open requests, newest first");
   assert.equal(T.isPending(xfer({})), false, "a personal upload asks for nothing");
   assert.equal(T.isPending(xfer({ session_id: "x", kind: "mount", access: "both" })), false, "a shared folder is not a request");
   assert.equal(T.isPending(xfer({ session_id: "x", status: "completed" })), false);
@@ -326,7 +326,7 @@ test("the Files menu opens File Workspaces, File Transfers and the requests wait
   assert.equal(box.querySelector(".fmpend"), null, "nothing waiting before the first read");
   assert.equal(box.querySelector(".fbadge"), null);
 
-  // Five requests waiting: the oldest four, then a count of the rest. Titles stay text.
+  // Five requests waiting: the newest four, then a count of the rest. Titles stay text.
   const pending = [1, 2, 3, 4, 5].map((n) => xfer({ id: String(n).repeat(32), title: "<img src=x onerror=alert(" + n + ")>",
     session_id: "s" + n, session_title: "sess " + n }));
   T.renderFilesMenu(doc, box, { total: 7, active: 6, folders: 2, pending }, h);
@@ -334,7 +334,8 @@ test("the Files menu opens File Workspaces, File Transfers and the requests wait
   const reqs = box.querySelectorAll(".fmreq");
   assert.deepEqual(reqs.map((b) => b.getAttribute("data-transfer")), ["1", "2", "3", "4"].map((n) => n.repeat(32)));
   assert.equal(reqs[0].querySelector("b").textContent, "<img src=x onerror=alert(1)>");
-  assert.match(reqs[0].querySelector("small").textContent, /Upload requested · sess 1/);
+  assert.match(reqs[0].querySelector("small").textContent, /Upload requested/);
+  assert.equal(reqs[0].querySelector(".xsession strong").textContent, "sess 1");
   assert.match(box.querySelector(".fmmore").textContent, /1 more/);
   const badge = box.querySelector("[data-open=\"transfers\"] .fbadge");
   assert.equal(badge.textContent, "5");
@@ -355,7 +356,7 @@ test("the Files menu opens File Workspaces, File Transfers and the requests wait
   T.renderFilesMenu(doc, box, T.summarize(fixture().concat(agentOthers())), h);
   assert.equal(box.querySelector("[data-open=\"transfers\"] .fbadge").textContent, "2");
   assert.match(box.querySelector("[data-open=\"transfers\"] small").textContent, /2 requests waiting · 2 shared folders/);
-  assert.deepEqual(box.querySelectorAll(".fmreq").map((b) => b.getAttribute("data-transfer")), [ID.dl, ID.req]);
+  assert.deepEqual(box.querySelectorAll(".fmreq").map((b) => b.getAttribute("data-transfer")), [ID.req, ID.dl]);
   assert.doesNotMatch(box.textContent, /Agent scratch|Old exports/);
 });
 
@@ -438,7 +439,7 @@ test("open reads the list: loading, then the requests waiting with their session
   assert.equal(t.state(), "list");
   const secs = t.q(".xlist").children.filter((c) => c.localName === "section");
   assert.deepEqual(secs.map((s) => s.querySelector("h3").textContent), ["Waiting for you", "Shared folders"]);
-  assert.deepEqual(secs[0].querySelectorAll(".xcard").map((c) => c.getAttribute("data-transfer")), [ID.dl, ID.req]);
+  assert.deepEqual(secs[0].querySelectorAll(".xcard").map((c) => c.getAttribute("data-transfer")), [ID.req, ID.dl]);
   assert.deepEqual(secs[1].querySelectorAll(".xcard").map((c) => c.getAttribute("data-transfer")), [ID.inbox, ID.folder],
     "the browser's folders and legacy uploads, newest first");
   assert.equal(t.card(ID.stage), null, "a staging snapshot is never shown");
@@ -446,8 +447,8 @@ test("open reads the list: loading, then the requests waiting with their session
   assert.equal(t.card(ID.adone), null, "nor its completed request");
   assert.doesNotMatch(t.q(".xlist").textContent, /AoE session|Agent scratch|Old exports|\bapi\b/);
   assert.ok(t.qa(".xcard").every((c) => c.localName === "button" && c.type === "button"));
-  assert.match(t.card(ID.req).textContent, /From billing/);
-  assert.match(t.card(ID.dl).textContent, /From billing/);
+  assert.match(t.card(ID.req).textContent, /Session billing/);
+  assert.match(t.card(ID.dl).textContent, /Session billing/);
   assert.match(t.card(ID.req).querySelector(".xcmsg").textContent, /The two CSV exports\./);
   for (const id of [ID.inbox, ID.folder]) assert.doesNotMatch(t.card(id).textContent, /From |billing/, "a shared folder has no session");
   // The page gets the counts after the read, without the agent's other transfers.
@@ -829,7 +830,7 @@ test("a link opens its transfer; one the list lacks is read alone; a gone one sa
 test("an agent's request: rules, Complete only once it is met, and the agent's session", async () => {
   const t = setup();
   await t.openOn(fixture(), ID.req);
-  assert.match(t.q(".xdmeta").textContent, /From billing/, "a request waiting names its session");
+  assert.match(t.q(".xdmeta").textContent, /Session billing/, "a request waiting names its session");
   assert.match(t.q(".xrules").textContent, /exactly 2 files/);
   assert.equal(t.q(".xwhere").hidden, true, "no folder path for an agent's transfer");
   const complete = t.btn("Complete");
@@ -1226,4 +1227,17 @@ test("the script builds text only, keeps nothing in storage and names no session
   assert.doesNotMatch(src, /(^|[^.\w])fetch\(|new XMLHttpRequest/, "requests go through the fetch and xhr the page gives");
   // The page inlines it in a <script>: nothing in it may close the element.
   assert.doesNotMatch(src.toLowerCase(), /<\/script|<!--/);
+});
+
+test("publication time takes precedence over staging time and labels the session", async () => {
+  const items = fixture();
+  const dl = items.find((t) => t.id === ID.dl);
+  dl.published_at = NOW;
+  assert.deepEqual(T.summarize(items).pending.map((x) => x.id), [ID.dl, ID.req]);
+  const t = setup();
+  await t.openOn(items);
+  assert.match(t.card(ID.dl).textContent, /Latest/);
+  assert.match(t.card(ID.dl).querySelector(".xtime").textContent, /^Published .+\d/);
+  assert.equal(t.card(ID.dl).querySelector(".xsession strong").textContent, "billing");
+  assert.match(t.card(ID.req).querySelector(".xtime").textContent, /^Requested /);
 });

@@ -505,3 +505,23 @@ func TestIndependentRangeCapacity(t *testing.T) {
 	}
 	x.must(200, "GET", path, "", nil)
 }
+
+func TestPublicationTime(t *testing.T) {
+	x := newTest(t)
+	m := x.must(201, "POST", Q, sessA, map[string]any{"title": "build", "kind": "download", "access": "download"})
+	id := m["id"].(string)
+	if _, ok := m["published_at"]; ok {
+		t.Fatal("staged download has a publication time")
+	}
+	x.must(200, "PUT", Q+"/"+id+"/files/test.txt", sessA, "data")
+	x.clock = x.clock.Add(time.Minute)
+	x.must(200, "POST", Q+"/"+id+"/complete", sessA, nil)
+	want := float64(x.clock.UnixMilli())
+	x.clock = x.clock.Add(time.Minute)
+	if got := x.must(200, "GET", P+"/"+id, "", nil)["published_at"]; got != want {
+		t.Fatal(got)
+	}
+	if got := x.must(200, "POST", P+"/"+id+"/complete", "", nil)["published_at"]; got != want {
+		t.Fatal(got)
+	}
+}

@@ -537,10 +537,13 @@ func (g *gateway) complete(w http.ResponseWriter, r *http.Request, sc scope) {
 
 // setStatus persists a status change and answers with the record. Callers hold g.mu.
 func (g *gateway) setStatus(w http.ResponseWriter, rec *record, next string, sc scope) {
-	prev := rec.Status
+	prev, published := rec.Status, rec.PublishedAt
+	if rec.Kind == kindDownload && prev == statusStaging && next == statusActive {
+		rec.PublishedAt = g.now().UnixMilli()
+	}
 	rec.Status = next
 	if g.writeMeta(rec) != nil {
-		rec.Status = prev
+		rec.Status, rec.PublishedAt = prev, published
 		writeErr(w, http.StatusInternalServerError, "storage unavailable")
 		return
 	}

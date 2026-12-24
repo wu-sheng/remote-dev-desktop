@@ -275,9 +275,9 @@
   // from their links.
   function listed(list) { return visible(list).filter(function (t) { return isPending(t) || isPersonal(t); }); }
   // The Files button's counts, over the listed transfers only: active ones, the user's active
-  // shared folders, and the requests waiting, oldest first.
+  // shared folders, and the requests waiting, newest first.
   function summarize(list) {
-    var v = listed(list), pending = v.filter(isPending).sort(function (a, b) { return (a.created_at || 0) - (b.created_at || 0); });
+    var v = listed(list), pending = v.filter(isPending).sort(function (a, b) { return transferTime(b) - transferTime(a); });
     var act = v.filter(function (t) { return t.status === "active"; });
     return { total: v.length, active: act.length, folders: act.filter(isPersonal).length, pending: pending };
   }
@@ -303,13 +303,22 @@
     if (h < 48) return "expires in " + h + " h";
     return "expires in " + Math.round(h / 24) + " days";
   }
-  function fmtAgo(at, now) {
-    if (typeof at !== "number") return "";
-    var m = Math.round((now - at) / 60000);
-    if (m < 1) return "just now";
-    if (m < 60) return m + " min ago";
-    var h = Math.round(m / 60);
-    return h < 48 ? h + " h ago" : Math.round(h / 24) + " days ago";
+  function transferTime(t) {
+    return (t.kind === "download" && t.published_at) || t.created_at || 0;
+  }
+  var localDate = new Intl.DateTimeFormat(undefined, {
+    year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit", timeZoneName: "short"
+  });
+  function timeLine(t) {
+    var at = transferTime(t);
+    if (!Number.isFinite(at) || at <= 0 || !Number.isFinite(new Date(at).getTime())) return "";
+    var label = t.kind === "download" && t.published_at ? "Published" : isRequest(t) && t.kind === "upload" ? "Requested" : "Created";
+    return label + " " + localDate.format(at);
+  }
+  function sessionLine(doc, t) {
+    if (!isPending(t)) return null;
+    var name = (t.session_title || "").trim() || String(t.session_id).slice(0, 8);
+    return add(el(doc, "span", "xsession"), el(doc, "span", null, "Session "), el(doc, "strong", null, name));
   }
   function ttlChoices(sensitive) {
     var cap = sensitive ? SENSITIVE_TTL : MAX_TTL;
@@ -366,10 +375,12 @@
     if (s && s.pending.length) {
       var sec = el(doc, "div", "fmpend");
       sec.appendChild(el(doc, "h3", null, "Waiting for you"));
-      s.pending.slice(0, 4).forEach(function (t) {
+      s.pending.slice(0, 4).forEach(function (t, i) {
         var c = button(doc, "fmreq", null);
         c.setAttribute("data-transfer", t.id);
-        add(c, el(doc, "b", null, titleOf(t)), el(doc, "small", null, kindLine(t) + (t.session_title ? " · " + t.session_title : "")));
+        add(c, el(doc, "b", null, titleOf(t)), sessionLine(doc, t),
+          el(doc, "small", null, kindLine(t) + (!i && s.pending.length > 1 && timeLine(t) ? " · Latest" : "")),
+          el(doc, "small", "xtime", timeLine(t)));
         c.addEventListener("click", function (e) { e.stopPropagation(); h.transfers(t.id, e); });
         sec.appendChild(c);
       });
@@ -682,7 +693,7 @@
         var pend = el(doc, "section", "xsec xpend");
         pend.setAttribute("aria-label", "Waiting for you");
         pend.appendChild(el(doc, "h3", null, "Waiting for you"));
-        s.pending.forEach(function (t) { pend.appendChild(card(t, true)); });
+        s.pending.forEach(function (t, i) { pend.appendChild(card(t, true, !i && s.pending.length > 1)); });
         nodes.push(pend);
       }
       var g = groups(data)[0];
@@ -702,18 +713,17 @@
       }
     }
 
-    function card(t, pending) {
+    function card(t, pending, latest) {
       var c = button(doc, "xcard" + (pending ? " pending" : "") + (t.status !== "active" ? " done" : ""), null);
       c.setAttribute("data-transfer", t.id);
       var n = files(t).length, t1 = el(doc, "span", "xctop");
-      add(t1, el(doc, "b", "xctitle", titleOf(t)), badge(kindLine(t), "k-" + t.kind), t.sensitive ? badge("Sensitive", "sens") : null,
+      add(t1, el(doc, "b", "xctitle", titleOf(t)), badge(kindLine(t), "k-" + t.kind), latest && timeLine(t) ? badge("Latest", "k-download") : null, t.sensitive ? badge("Sensitive", "sens") : null,
         t.status !== "active" ? badge(STATUS[t.status] || t.status, "st") : null);
       var meta = [plural(n, "file")];
-      if (pending && t.session_title) meta.unshift("From " + t.session_title);
       if (t.kind === "upload" && t.status === "active" && rulesText(t)) meta.push(rulesText(t));
       var left = fmtLeft(t.expires_at, now());
       if (left) meta.push(left);
-      add(c, t1, el(doc, "small", "xcmeta", meta.join(" · ")));
+      add(c, t1, sessionLine(doc, t), el(doc, "small", "xcmeta xtime", timeLine(t)), el(doc, "small", "xcmeta", meta.join(" · ")));
       if (pending && typeof t.message === "string" && t.message) c.appendChild(el(doc, "span", "xcmsg", t.message));
       c.addEventListener("click", function () { select(t.id); });
       return c;
@@ -921,11 +931,11 @@
         t.sensitive ? badge("Sensitive", "sens") : null, badge(STATUS[t.status] || String(t.status), "st st-" + t.status));
       var meta = [];
       // The session is named only while its request waits for the user.
-      if (isPending(t)) meta.push("From " + (t.session_title || "AoE session " + String(t.session_id).slice(0, 8)));
-      if (t.created_at) meta.push("created " + fmtAgo(t.created_at, now()));
+      if (timeLine(t)) meta.push(timeLine(t));
       var left = fmtLeft(t.expires_at, now());
       if (left) meta.push(t.kind === "mount" && t.status === "active" ? "mounted until it is unmounted, " + left : left);
-      setText(d.meta, meta.join(" · "));
+      d.meta.replaceChildren();
+      add(d.meta, sessionLine(doc, t), el(doc, "span", "xtime", meta.join(" · ")));
       setText(d.msg, typeof t.message === "string" ? t.message : "");
       d.msg.hidden = !d.msg.textContent;
       var rules = rulesText(t);

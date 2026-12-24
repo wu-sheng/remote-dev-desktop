@@ -30,6 +30,7 @@ type record struct {
 	Sensitive    bool     `json:"sensitive"`
 	Status       string   `json:"status"`
 	CreatedAt    int64    `json:"created_at"`
+	PublishedAt  int64    `json:"published_at,omitempty"`
 	ExpiresAt    int64    `json:"expires_at"`
 	SessionID    string   `json:"session_id,omitempty"`
 	SessionTitle string   `json:"session_title,omitempty"`

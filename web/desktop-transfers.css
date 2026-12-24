@@ -148,3 +148,7 @@
  .xfacts{grid-column:1/-1;justify-content:flex-end}
  .xdl{margin-left:0;width:100%}.xdl .btn{flex:1 1 auto;justify-content:center}
 }
+.xsession{display:flex;align-items:baseline;gap:7px;max-width:100%;margin:3px 0;font-size:13px;text-align:left;color:var(--muted)}
+.xsession>span{font-size:11px;text-transform:uppercase;letter-spacing:.06em}
+.xsession strong{color:var(--accent);font-weight:600;overflow-wrap:anywhere;unicode-bidi:isolate}
+.xtime{font-variant-numeric:tabular-nums}

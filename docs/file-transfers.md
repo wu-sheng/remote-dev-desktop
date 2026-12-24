@@ -33,11 +33,11 @@ browser or in notifications.
 
 ## On the desktop
 
-**File Transfers** lists two sections:
-
-1. **Waiting for you**: the agents' upload and download requests that are still active, oldest
-   first, each labeled with its AoE session's title.
-2. **Shared folders**: the transfers made in the browser, newest first.
+The Files menu shows the four newest waiting requests. File Transfers shows all waiting
+requests and shared folders, newest first within each section. The session name has a
+separate label. Times include seconds and the browser's local time zone. Downloads show
+when the agent published the finished snapshot. Older records show creation time if the
+publication time is unavailable. Upload requests show when the agent requested the files.
 
 An agent's other transfers (its shared folders, completed requests and the like) are not in
 the panel. They still open from their link and stay reachable through the agent's file tools.
