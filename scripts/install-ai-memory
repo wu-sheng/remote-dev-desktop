@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# Called by make install-ai-memory as the desktop user.
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/.."
+dir=deploy/ai-memory
+home=/var/lib/ai-memory
+cfg=/etc/ai-memory
+bin=/opt/ai-memory
+repo="$1"
+[[ "$repo" =~ ^[a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+$ && $(id -u) != 0 ]] || exit 2
+test "$(gh api "repos/$repo" --jq .private)" = true || { echo "Need a private backup repository" >&2; exit 1; }
+test "$(uname -m)" = x86_64
+python3 -c 'import sys; assert sys.version_info[:2] == (3,14)'
+root=(sudo -n)
+asuser=(sudo -n -u ai-memory)
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+fetch() {
+    curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 -o "$tmp/$1" "$2"
+    echo "$3  $tmp/$1" | sha256sum -c -
+}
+if ! id ai-memory >/dev/null 2>&1; then
+    "${root[@]}" useradd --system --user-group --home-dir "$home" --no-create-home --shell /usr/sbin/nologin ai-memory
+fi
+[[ $(getent passwd ai-memory | cut -d: -f6-7) == "$home:/usr/sbin/nologin" && $(id -gn ai-memory) == ai-memory ]]
+"${root[@]}" install -d -m755 "$bin"
+"${root[@]}" install -d -m750 -o root -g ai-memory "$cfg" "$home/models"
+"${root[@]}" install -d -m700 -o ai-memory -g ai-memory "$home" "$home/qdrant" "$home/state" "$home/state/pending" "$home/state/approved"
+if ! "${root[@]}" test -s "$cfg/qdrant.env"; then
+    printf 'QDRANT__SERVICE__API_KEY=%s\n' "$(openssl rand -hex 32)" > "$tmp/qdrant.env"
+    "${root[@]}" install -o root -g ai-memory -m640 "$tmp/qdrant.env" "$cfg/"
+fi
+if ! "${root[@]}" test -s "$cfg/deploy"; then
+    "${root[@]}" ssh-keygen -q -t ed25519 -N '' -f "$cfg/deploy" -C "ai-memory backup"
+    "${root[@]}" chown ai-memory:ai-memory "$cfg/deploy"
+fi
+pub=$("${root[@]}" cat "$cfg/deploy.pub")
+keys=$(gh api --paginate "repos/$repo/keys" --jq '.[] | select(.read_only==false) | .key')
+if ! grep -Fqx "$(cut -d' ' -f1,2 <<<"$pub")" <<<"$keys"; then
+    gh api -X POST "repos/$repo/keys" -f title="ai-memory on $(hostname -s)" -f key="$pub" -F read_only=false --silent
+fi
+gh api meta --jq '.ssh_keys[] | select(startswith("ssh-ed25519 ")) | "github.com "+.' > "$tmp/known_hosts"
+test -s "$tmp/known_hosts"
+"${root[@]}" install -m644 "$tmp/known_hosts" "$cfg/"
+ssh=$(sed -n 's/^Environment="GIT_SSH_COMMAND=\(.*\)"$/\1/p' "$dir/ai-memory.service")
+url="git@github.com:$repo.git"
+if ! "${root[@]}" test -d "$home/backup/.git"; then
+    "${asuser[@]}" env GIT_SSH_COMMAND="$ssh" git clone "$url" "$home/backup"
+fi
+test "$("${asuser[@]}" git -C "$home/backup" remote get-url origin)" = "$url"
+"${asuser[@]}" env GIT_SSH_COMMAND="$ssh" git -C "$home/backup" ls-remote --exit-code origin refs/heads/main >/dev/null
+
+fetch qdrant.tgz https://github.com/qdrant/qdrant/releases/download/v1.21.0/qdrant-x86_64-unknown-linux-gnu.tar.gz 77c84ab3fea38257456df2da6a3d5e0579d4d710310df3fbd2137ff671ec7438
+tar -C "$tmp" -xzf "$tmp/qdrant.tgz" qdrant
+model=https://huggingface.co/Xenova/all-MiniLM-L6-v2/resolve/751bff37182d3f1213fa05d7196b954e230abad9
+fetch model_quantized.onnx "$model/onnx/model_quantized.onnx" afdb6f1a0e45b715d0bb9b11772f032c399babd23bfc31fed1c170afc848bdb1
+fetch tokenizer.json "$model/tokenizer.json" da0e79933b9ed51798a3ae27893d3c5fa4a201126cef75586296df9b4d2c62a0
+python3 -m pip install --no-deps --only-binary :all: --require-hashes -r "$dir/requirements.txt" --target "$tmp/python"
+chmod -R u=rwX,go=rX "$tmp/python"
+"${root[@]}" install -m640 -g ai-memory "$tmp/tokenizer.json" "$tmp/model_quantized.onnx" "$home/models/"
+"${root[@]}" install -m644 "$dir/qdrant.yaml" "$cfg/"
+"${root[@]}" install -m644 "$dir/embed.py" "$bin/"
+# A previous interruption may have left a staging directory.
+"${root[@]}" rm -rf -- "$bin/python.new" "$bin/python.old"
+"${root[@]}" cp -R --preserve=mode "$tmp/python" "$bin/python.new"
+if "${root[@]}" test -d "$bin/python"; then
+    "${root[@]}" mv "$bin/python" "$bin/python.old"
+fi
+"${root[@]}" mv "$bin/python.new" "$bin/python"
+"${root[@]}" rm -rf -- "$bin/python.old"
+for exe in "$tmp/qdrant" bin/ai-memory; do
+    name=${exe##*/}
+    "${root[@]}" install -m755 "$exe" "$bin/$name.new"
+    "${root[@]}" mv "$bin/$name.new" "$bin/$name"
+done
+sed "s/@GROUP@/$(id -gn)/" "$dir/ai-memory.socket" > "$tmp/ai-memory.socket"
+"${root[@]}" install -m644 "$dir"/*.service "$tmp/ai-memory.socket" /etc/systemd/system/
+"${root[@]}" systemctl daemon-reload
+"${root[@]}" systemctl enable ai-memory-qdrant.service ai-memory.socket ai-memory.service
+"${root[@]}" systemctl restart ai-memory-qdrant.service
+"${root[@]}" systemctl start ai-memory.socket
+"${root[@]}" systemctl restart ai-memory.service

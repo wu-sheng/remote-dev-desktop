@@ -1,0 +1,12 @@
+[Unit]
+Description=Desktop engineering memory MCP socket
+
+[Socket]
+ListenStream=/run/ai-memory.sock
+SocketUser=ai-memory
+SocketGroup=@GROUP@
+SocketMode=0660
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

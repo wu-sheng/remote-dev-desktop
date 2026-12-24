@@ -17,6 +17,8 @@ bar. A platform server, desktop-server, feeds the top bar's features.
   uploads, which no agent is told about (copy a folder's or file's path to give it to an
   agent).
 
+An optional [engineering memory service](docs/ai-memory.md) shares approved guidance and searchable scheduler runbooks with AoE agents.
+
 It works in a desktop browser, on a phone and as an installed home-screen app.
 
 ## Documentation

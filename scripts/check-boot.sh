@@ -64,6 +64,17 @@ else
     echo 'file-gateway.service: not installed (file gateway is opt-in)'
 fi
 
+# Engineering memory runs independently under a system account.
+if [ -f /etc/systemd/system/ai-memory.service ]; then
+    check_unit ai-memory-qdrant.service
+    check_unit ai-memory.socket
+    check_unit ai-memory.service
+    if [ ! -S /run/ai-memory.sock ] || [ ! -w /run/ai-memory.sock ]; then
+        echo 'ai-memory.socket is missing or inaccessible' >&2
+        exit 1
+    fi
+fi
+
 # Resource protection is opt-in (make install-resources). Audit it only where one of its
 # persistent units is installed. The audit reads files and needs no sudo.
 user_slice=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/rddfront.slice

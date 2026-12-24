@@ -1,0 +1,56 @@
+# Engineering memory
+
+The optional memory service gives structured AoE sessions a shared index of approved Markdown, runbooks, prompts and the repository list. Schedule execution stays with the existing desktop user and timers. Search has no path to run a scheduled job.
+
+## Install or upgrade
+
+Use the workstation account on an x86-64 Ubuntu 26.04 host with Python 3.14, pip, Git, Go, curl, OpenSSL, OpenSSH, systemd, AoE and GitHub CLI. Select an existing private repository with a `main` branch. The signed-in GitHub account needs permission to manage its deploy keys.
+
+```sh
+make install-ai-memory MEMORY_REPO=OWNER/remotedev.ws-ai-memory
+make check-ai-memory
+scripts/check-boot.sh
+```
+
+The installer builds the Go daemon and its stdio adapter, verifies pinned Qdrant, ONNX model and Python wheel hashes, creates a non-login `ai-memory` account and installs units in the system manager. It creates a repository-specific SSH deploy key with write access for backups. It checks the GitHub host key against GitHub's metadata API. The account has its own clone under `/var/lib/ai-memory/backup`. It has no need for the desktop user's GitHub token or home directory. Keep this key private. Revoke the deploy key in the repository settings when retiring the host.
+
+Both services run in `rddwork.slice` with a 2 GiB memory ceiling each. The installer only restarts these two services. Qdrant listens on `127.0.0.1:6333` with an API key in `/etc/ai-memory/qdrant.env`. The Go service uses `/run/ai-memory.sock`, restricted to its account and the desktop user's primary group. Members of that group share read access to all indexed content and can submit proposals. Use a private primary group. Processes with unrestricted sudo can still administer both services.
+
+## Agent access
+
+AoE registers `/opt/ai-memory/ai-memory mcp` globally. Start a fresh structured session to pick up the tools. For standalone clients the same command works as a stdio MCP server on this host. Run `make check-ai-memory` to check the bridge and the effective configuration for Claude, Codex, Kiro Opus and Antigravity.
+
+- `memory_context` lists paths and the last successful sync. Supply `repo` as `owner/name` and optionally `job` as the schedule directory.
+- `memory_read` takes an exact `path` and returns the full document.
+- `memory_search` takes a `query` and optional `repo` and `job` filters. It returns up to six passages. Embeddings run locally in short-lived workers using [all-MiniLM-L6-v2](https://huggingface.co/Xenova/all-MiniLM-L6-v2). Always consult the full approved source before acting.
+- `memory_propose` takes a `path` and complete Markdown `text` up to 64 KiB. Use `knowledge/global/slug.md` or `knowledge/owner/repo/slug.md`. Submit durable guidance only. Never include secrets, scratch output, reports or transcripts.
+
+Scope filters guide retrieval. They do not provide access control. Clients decide whether to consult MCP instructions.
+
+## Review and backup
+
+A proposal stays on disk until a human reviews it. Compare it with the current document before approving a replacement. With the ID returned by `memory_propose`, inspect the pending file. Only after approval, move it into the approved directory.
+
+```sh
+id=REPLACE_WITH_ID
+dir=/var/lib/ai-memory/state
+sudo -u ai-memory cat "$dir/pending/$id.json"
+# After review and approval
+sudo -u ai-memory mv -n "$dir/pending/$id.json" "$dir/approved/"
+```
+
+Every five minutes the daemon fetches the private repository, fast-forwards its clone and saves approved records to Qdrant. It exports complete Markdown files to `knowledge/`, commits only the changed approved paths and pushes to `main`. Only the service should write this directory. Review changes to the backup repository as trusted input. Changing a backed-up file directly can cause the service to restore the Qdrant version over that edit.
+
+Schedule files follow the opposite direction. The desktop checkout owns job changes. After review, commit and push them from that checkout. The service indexes only `repositories.csv` and the four jobs' `RUNBOOK.md`, `JOB.md` and `WATCH.md` files from Git. The service never reads live job state or updates active timers. Never force-add generated files to the schedule checkout.
+
+## Recovery and verification
+
+On a fresh host, install against the same repository. The service imports missing approved records from Git and rebuilds its search collection. Pending proposals and edits that have not reached Git are local. Restore the live scheduler checkout separately following the private repository README. Installation does not start jobs.
+
+Check `journalctl -u ai-memory -u ai-memory-qdrant` for errors. Failed syncs retry after 30 seconds. A non-fast-forward update stops publication. Inspect the service clone and resolve any divergence before restarting `ai-memory.service`. Never force-push a recovery.
+
+To exercise the write and restore path in isolation, run the following after installation. The test starts its own temporary Qdrant instance and uses a local Git remote.
+
+```sh
+TEST_QDRANT=/opt/ai-memory/qdrant scripts/bounded /usr/local/go/bin/go test -race -count=1 ./cmd/ai-memory
+```

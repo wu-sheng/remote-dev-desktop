@@ -1,0 +1,30 @@
+[Unit]
+Description=Shared engineering memory and backup for desktop agents
+Wants=ai-memory-qdrant.service network-online.target
+Requires=ai-memory.socket
+After=ai-memory.socket ai-memory-qdrant.service network-online.target
+
+[Service]
+User=ai-memory
+Group=ai-memory
+Slice=rddwork.slice
+WorkingDirectory=/var/lib/ai-memory
+ExecStart=/opt/ai-memory/ai-memory serve
+Environment="GIT_SSH_COMMAND=ssh -F /dev/null -i /etc/ai-memory/deploy -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/etc/ai-memory/known_hosts"
+Environment=GIT_TERMINAL_PROMPT=0 OPENBLAS_NUM_THREADS=1 RAYON_NUM_THREADS=2
+Restart=on-failure
+RestartSec=5
+UMask=0077
+MemoryMax=2G
+CPUQuota=200%
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/ai-memory/backup /var/lib/ai-memory/state
+InaccessiblePaths=/var/lib/ai-memory/qdrant
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

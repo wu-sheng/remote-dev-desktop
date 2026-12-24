@@ -1,0 +1,30 @@
+[Unit]
+Description=Private Qdrant storage for desktop engineering memory
+After=local-fs.target
+
+[Service]
+User=ai-memory
+Group=ai-memory
+Slice=rddwork.slice
+WorkingDirectory=/var/lib/ai-memory/qdrant
+EnvironmentFile=/etc/ai-memory/qdrant.env
+ExecStart=/opt/ai-memory/qdrant --config-path /etc/ai-memory/qdrant.yaml
+Restart=on-failure
+RestartSec=5
+UMask=0077
+MemoryMax=2G
+CPUQuota=200%
+LimitNOFILE=65536
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/ai-memory/qdrant
+InaccessiblePaths=/etc/ai-memory/deploy /var/lib/ai-memory/backup
+RestrictAddressFamilies=AF_INET AF_UNIX
+IPAddressDeny=any
+IPAddressAllow=localhost
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

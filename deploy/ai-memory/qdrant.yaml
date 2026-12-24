@@ -1,0 +1,11 @@
+telemetry_disabled: true
+service:
+  host: 127.0.0.1
+  http_port: 6333
+  grpc_port: null
+  enable_static_content: false
+storage:
+  storage_path: ./storage
+  snapshots_path: ./snapshots
+  performance:
+    max_search_threads: 2

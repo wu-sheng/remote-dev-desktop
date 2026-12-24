@@ -124,4 +124,17 @@ check-owner:
 	@case "$$OWNER" in *[\"\\%\$$\|\&]*) echo 'OWNER may not contain " \ % $$ | or &' >&2; exit 1;; esac
 
 clean:
-	rm -f $(BIN) $(DEMOBIN) $(FILEBIN) $(LOGIN) haproxy/build/haproxy.cfg.candidate haproxy/build/haproxy.cfg.test
+	rm -f $(BIN) $(DEMOBIN) $(FILEBIN) bin/ai-memory $(LOGIN) haproxy/build/haproxy.cfg.candidate haproxy/build/haproxy.cfg.test
+
+# Isolated, optional engineering memory service. Install as the workstation user.
+MEMORY_REPO ?= $(shell gh api user --jq .login)/remotedev.ws-ai-memory
+.PHONY: build-ai-memory install-ai-memory check-ai-memory
+build-ai-memory:
+	$(RUN) $(GO) build -trimpath -o bin/ai-memory ./cmd/ai-memory
+
+install-ai-memory: build-ai-memory
+	scripts/install-ai-memory "$(MEMORY_REPO)"
+	$(RUN) python3 scripts/register-ai-memory.py
+
+check-ai-memory:
+	$(RUN) python3 scripts/register-ai-memory.py --check
