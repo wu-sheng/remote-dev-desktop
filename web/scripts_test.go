@@ -12,8 +12,9 @@ import (
 
 // TestPageScripts runs the page scripts' tests (testdata/*.test.js) with Node's test runner:
 // the last-hour filter, aoe's grouping, the File Workspaces menu, the code panel, the System
-// panel, the Files menu and File Transfers panel, and what the pages do across windows, on fixtures and a fake DOM; nothing is fetched. Without Node the
-// test is skipped, except in CI, where it has to run.
+// panel, the Files menu and File Transfers panel, the Memory view, and what the pages do across
+// windows, on fixtures and a fake DOM; nothing is fetched. Without Node the test is skipped,
+// except in CI, where it has to run.
 func TestPageScripts(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
@@ -55,8 +56,15 @@ func TestDesktopCarriesItsScript(t *testing.T) {
 	if bytes.Contains(Desktop, []byte(transfersCSSMark)) || !bytes.Contains(Desktop, TransfersCSS) {
 		t.Fatal("the desktop page does not carry its File Transfers style inline")
 	}
+	if bytes.Contains(Desktop, []byte(memoryMark)) || !bytes.Contains(Desktop, MemoryScript) {
+		t.Fatal("the desktop page does not carry its Memory script inline")
+	}
+	if bytes.Contains(Desktop, []byte(memoryCSSMark)) || !bytes.Contains(Desktop, MemoryCSS) {
+		t.Fatal("the desktop page does not carry its Memory style inline")
+	}
 	for name, script := range map[string][]byte{"desktop-workspaces.js": DesktopScript, "desktop-system.js": SystemScript,
-		"desktop-demos.js": DemosScript, "desktop-channels.js": ChannelsScript, "desktop-transfers.js": TransfersScript} {
+		"desktop-demos.js": DemosScript, "desktop-channels.js": ChannelsScript, "desktop-transfers.js": TransfersScript,
+		"desktop-memory.js": MemoryScript} {
 		low := strings.ToLower(string(script))
 		for _, bad := range []string{"</script", "<!--", ownerMark} {
 			if strings.Contains(low, bad) {

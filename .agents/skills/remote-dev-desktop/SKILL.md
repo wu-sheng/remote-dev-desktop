@@ -1,6 +1,6 @@
 ---
 name: remote-dev-desktop
-description: Install, deploy, and test the Remote Dev Desktop repository. Use for desktop-server, its web UI, the opt-in demo gateway behind Published Sites, the opt-in file gateway behind file transfers, HAProxy integration, the agents' MCP tools (code_view_link, the demo tools and the file transfer tools), and resource-bounded verification on the shared development VM.
+description: Install, deploy, and test the Remote Dev Desktop repository. Use for desktop-server, its web UI, the opt-in demo gateway behind Published Sites, the opt-in file gateway behind file transfers, HAProxy integration, the agents' MCP tools (code_view_link, the demo tools and the file transfer tools), the Memory view of the shared ai-memory service, and resource-bounded verification on the shared development VM.
 ---
 
 # Remote Dev Desktop
@@ -11,7 +11,7 @@ Run commands from the checkout being worked on. On the shared VM, agents and wor
 
 1. Install the Go version specified in `go.mod`, Node.js 18 or later, and Python 3 for the full suite. The Makefile also finds Go at `/usr/local/go/bin/go`. The VM uses systemd with a user manager and cgroup v2 memory controls.
 2. Run `make install-test-slice` once as the workstation user on a new desktop VM. The target installs the persistent slice and verifies a job can run under its limits. Use `systemctl --user show rddtests.slice -p MemoryMax` to check the shared ceiling. On a machine with neither the slice nor the desktop service installed, the runner executes commands normally.
-3. For an authorized release, verify the intended checkout, then use `make install` for the embedded UI and desktop-server. This restarts the user service on loopback port 8090 and never touches the demo gateway. Check `curl -fsS http://127.0.0.1:8090/desk-api/healthz`; its modules include `demos`. Set an optional display name with `OWNER` in the untracked `local.mk`.
+3. For an authorized release, verify the intended checkout, then use `make install` for the embedded UI and desktop-server. This restarts the user service on loopback port 8090 and never touches the demo gateway. Check `curl -fsS http://127.0.0.1:8090/desk-api/healthz`; its modules include `demos` and `memory`. Set an optional display name with `OWNER` in the untracked `local.mk`.
 4. On a host that serves Published Sites, run `make install-demo-gateway` once, and again only to ship a new gateway. It installs `demo-gateway` as its own enabled user service on 127.0.0.1:8091, with its control socket at `$XDG_RUNTIME_DIR/remote-dev-desktop/demo.sock`. Ask before reinstalling or restarting it on a host with published demos. A restart ends active streams and visitor sessions. Published sites persist in `~/.local/state/remote-dev-desktop/demo-gateway/publications.json`. When upgrading an older in-memory gateway, migrate its registrations before restarting. Check that the original links and statuses survive. The gateway keeps the reservations of static environments (`demo_publish` with `environment`) on disk, in `~/.local/state/remote-dev-desktop/demo-gateway/environments/`, one file per environment; never edit or remove them unless the user asks to release an environment. Check `curl -fsS http://127.0.0.1:8091/healthz`. Demo hosts also need HAProxy's opt-in demo routing, a wildcard DNS name and a certificate; follow [haproxy/demo-setup.md](../../../haproxy/demo-setup.md).
 5. On a host that serves file transfers, run `make install-file-gateway` once, and again only to ship a new gateway. It installs `file-gateway` as its own enabled user service (512 MiB memory limit, Unix sockets only) on the private socket `$XDG_RUNTIME_DIR/remote-dev-desktop/files.sock`, mode 0600; it has no network listener and touches neither HAProxy nor the demo gateway. It refuses a storage root or socket directory that already exists and is open to the group or others, and never changes the mode of an existing directory. Transfers are kept in `~/.local/share/remote-dev-desktop/transfers/` (`inbox/`, `sessions/`, `partial/`), so a restart keeps them but cuts off uploads and downloads in progress; restart it only as part of a deployment the user asked for. Check `curl -fsS --unix-socket "$XDG_RUNTIME_DIR/remote-dev-desktop/files.sock" http://file-gateway/healthz`.
    - Agents work with transfers through the MCP tools `file_mount`, `file_unmount`, `file_list`, `file_request_upload`, `file_request_download`, `file_request_status`, `file_request_cancel` and `file_link`. A user's request to send, receive or work on files is the approval; the tools need no further confirmation.
@@ -54,6 +54,8 @@ docker run --rm IMAGE                                                           
 | Published Sites: gateway client, desktop API and MCP tools, against a fake gateway socket | `scripts/bounded /usr/local/go/bin/go test -race -count=1 ./internal/demos/` |
 | Demo gateway, static environment reservations included (in temporary state directories) | `scripts/bounded /usr/local/go/bin/go test -race -count=1 ./internal/demogateway/` |
 | File gateway service and its `cleanup` command, against fake handlers on temporary sockets | `scripts/bounded /usr/local/go/bin/go test -race -count=1 ./cmd/file-gateway/` |
+| Memory view: its read-only client, API and agent run, against a fake service and a stand-in CLI | `scripts/bounded /usr/local/go/bin/go test -race -count=1 ./internal/memory/` |
+| The same with the installed Claude Code: one real question, which uses that login's quota, so only when the user asks for it | `TEST_CLAUDE=$(command -v claude) scripts/bounded /usr/local/go/bin/go test -count=1 -v -run TestRealClaude ./internal/memory/` |
 | HAProxy configuration builder | `scripts/bounded python3 -m unittest discover -s haproxy -p 'test_*.py'` |
 | Resource protection scripts, also in `make test` | `scripts/bounded python3 -m unittest discover -s scripts -p 'test_*.py'` |
 | Browser or custom verification | `scripts/bounded COMMAND [ARG...]` |
@@ -67,7 +69,7 @@ scratch=$(mktemp -d)
 scripts/bounded env HOME="$scratch" PATH=/usr/bin:/bin ./bin/desktop-server --listen 127.0.0.1:18090
 ```
 
-Open `/desktop` on that port. Browser scripts also run through the runner. Close the browser and stop the preview when finished.
+Add `--memory-socket "$scratch/none.sock"` unless the preview may read this host's shared memory. Open `/desktop` on that port. Browser scripts also run through the runner. Close the browser and stop the preview when finished.
 
 To try the demo tools end to end without touching the installed gateway or its published demos, run a throwaway gateway on its own port and socket, and a stand-in app, each in its own terminal:
 

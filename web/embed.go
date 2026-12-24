@@ -81,6 +81,24 @@ var TransfersCSS []byte
 // transfersCSSMark is where the desktop page's style sheet takes TransfersCSS.
 const transfersCSSMark = "/*desktop-transfers.css*/"
 
+// MemoryScript is the desktop page's Memory view: the approved shared memory with its sources,
+// read-only questions to an agent, and work started as an aoe session. The page carries it
+// inline too; testdata/desktop-memory.test.js has its tests.
+//
+//go:embed desktop-memory.js
+var MemoryScript []byte
+
+// memoryMark is where the desktop page takes MemoryScript.
+const memoryMark = "/*desktop-memory.js*/"
+
+// MemoryCSS is the style of the Memory view, inlined in the desktop page's style sheet.
+//
+//go:embed desktop-memory.css
+var MemoryCSS []byte
+
+// memoryCSSMark is where the desktop page's style sheet takes MemoryCSS.
+const memoryCSSMark = "/*desktop-memory.css*/"
+
 //go:embed desktop-tokens.js
 var tokensScript []byte
 
@@ -98,6 +116,8 @@ var Desktop = []byte(strings.NewReplacer(
 	channelsMark, string(ChannelsScript),
 	transfersMark, string(TransfersScript),
 	transfersCSSMark, string(TransfersCSS),
+	memoryMark, string(MemoryScript),
+	memoryCSSMark, string(MemoryCSS),
 ).Replace(string(desktopPage)))
 
 // Login is the sign-in page HAProxy serves.

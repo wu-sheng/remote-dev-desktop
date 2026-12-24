@@ -49,8 +49,9 @@ rddwork.slice and rddfront.slice are new units. The rest are drop-ins named
 is never touched. Docker's `daemon.json` carries no marker.
 
 **What runs where.** rddfront.slice holds the four front services and the processes they start
-for themselves, such as the AoE Channels worker that aoe-dashboard runs and the monitoring that
-desktop-server does in its own process. It is never a place for user workloads. The workloads
+for themselves, such as the AoE Channels worker that aoe-dashboard runs, the monitoring that
+desktop-server does in its own process, and its short agent CLI runs: plan limits, and at most
+three isolated Memory questions at a time. It is never a place for user workloads. The workloads
 run outside the front:
 
 - rddwork.slice: every Docker container (e2e cases, kind nodes) and jobs started with

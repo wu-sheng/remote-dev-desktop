@@ -2,7 +2,8 @@
 
 This page shows which processes make up Remote Development Desktop on its VM, how they reach
 each other, and where the network and account boundaries are. The [README](../README.md)
-documents each feature in detail.
+documents each feature in detail. The page describes what the code in this repository does.
+[What the Memory view leaves out](#what-the-memory-view-leaves-out) lists what is not built.
 
 ## The system at a glance
 
@@ -39,6 +40,16 @@ flowchart TB
       mcp["desktop-server mcp<br/>stdio, one per agent"]
       connector["Channels stdio connector"]:::opt
       apps["Demo apps<br/>127.0.0.1:port"]:::opt
+      ask["Selected CLI, one question<br/>restricted reader"]:::opt
+      memmcp["ai-memory mcp<br/>stdio, one per agent"]:::opt
+      scheduler["Scheduler, private repository<br/>user timers"]:::opt
+    end
+
+    subgraph memacct["ai-memory account, system services"]
+      memsvc["ai-memory.service<br/>/run/ai-memory.sock only"]:::opt
+      qdrant[("ai-memory-qdrant.service<br/>127.0.0.1:6333, API key")]:::opt
+      queue[("Proposals, conflicts, handoffs<br/>/var/lib/ai-memory/state")]:::opt
+      snapshots[("Approved schedule snapshots<br/>/var/cache/ai-memory-schedules")]:::opt
     end
   end
 
@@ -46,6 +57,7 @@ flowchart TB
     providers["Agents' model and quota services"]
     slack["Slack"]:::opt
     acme["Let's Encrypt and acme-dns"]
+    backup["Private GitHub repository<br/>backup of approved records"]:::opt
   end
 
   browser -->|"HTTPS, WebSocket"| haproxy
@@ -85,6 +97,17 @@ flowchart TB
   gateway -->|"HTTP on loopback"| apps
   apps -.->|"token exchange"| sso
   worker -.->|"outbound WebSocket, HTTPS"| slack
+  desk -.->|"ai-memory.sock, four read tools"| memsvc
+  desk -.->|"question and approved records"| ask
+  ask -.->|"model request, chosen login"| providers
+  agents -.->|"stdio"| memmcp
+  memmcp -.->|"ai-memory.sock, read, propose, hand off"| memsvc
+  memsvc -.->|"approved records, search"| qdrant
+  memsvc -.->|"proposals wait for a human"| queue
+  memsvc -.->|"every 5 minutes, deploy key"| backup
+  memsvc -.->|"approved definitions"| snapshots
+  scheduler -.->|"definitions, versions"| memmcp
+  scheduler -.->|"checks, or uses if under 15 minutes old"| snapshots
 ```
 
 ## Boundaries
@@ -95,7 +118,9 @@ flowchart TB
   worker drops privileges to the `haproxy` account. AoE, the agents, desktop-server, the demo
   gateway, the file gateway, demo apps and the AoE Channels worker all run as one workstation
   account, so they
-  share its files and rights. Run only trusted agents under it.
+  share its files and rights. Run only trusted agents under it. The optional memory service and
+  Qdrant run as the non-login account `ai-memory`. The workstation account reaches that service
+  only through its socket. It has no copy of the Qdrant key or the backup's deploy key.
 - **Resources.** With the opt-in [resource protection](resource-protection.md), workloads run in
   `rddwork.slice` (Docker, kind), `background.slice` (AoE sessions), `app.slice` (tmux, demo
   backends) and `rddtests.slice`, on CPUs 0-14 and 16-30, sharing the memory the front and the OS
@@ -106,7 +131,9 @@ flowchart TB
 - **Outbound.** Agents call their model services. The quota CLIs that desktop-server
   runs reach their providers. Demo apps may call an SSO
   provider. The AoE Channels worker connects out to Slack. Certbot talks to Let's Encrypt and
-  acme-dns.
+  acme-dns. The memory service pushes approved records to one private GitHub repository. A
+  question in the Memory view sends the prompt and the records it uses to the model provider of
+  the agent chosen for it, and to no other.
 
 | Listener | Process | Who connects |
 | --- | --- | --- |
@@ -118,14 +145,16 @@ flowchart TB
 | `$XDG_RUNTIME_DIR/remote-dev-desktop/files.sock`, mode 0600 | file gateway (optional), its only listener | desktop-server, `desktop-server mcp`, the AoE Channels worker, the cleanup command |
 | `127.0.0.1:<port>` | a demo app | the demo gateway |
 | a private socket under the temp directory | AoE Channels worker (optional) | the Channels stdio connector |
+| `/run/ai-memory.sock`, mode 0660 | `ai-memory.service` (optional), its only listener | desktop-server, `ai-memory mcp`, other processes of the workstation user's group |
+| `127.0.0.1:6333`, API key required | Qdrant (optional) | the memory service, which alone holds the key |
 | `127.0.0.1:18443` | HAProxy test instance, only while an operator runs it | the operator |
 
 ## Components
 
 ### Browser, on a computer or a phone
 
-A browser opens `/desktop`. The page has a top bar with Usage, File Workspaces, System,
-Published Sites and File Transfers above the AoE dashboard, which runs in a same-origin
+A browser opens `/desktop`. The page has a top bar with Usage, File Workspaces, File Transfers,
+Memory, System and Published Sites above the AoE dashboard, which runs in a same-origin
 iframe. Code opens in a
 panel over the dashboard. On a phone the top bar's controls move into **Menu**, and a large
 Send button under the dashboard presses the dashboard's own send button once. A browser that
@@ -169,10 +198,12 @@ loopback for Published Sites.
 
 desktop-server is one Go binary, run as `desktop-server.service` on `127.0.0.1:8090`. It has
 no login of its own, which is why it stays on loopback behind HAProxy. Its modules are
-`desktop`, `usage`, `codeview`, `system`, `demos` and `transfers`, and `/desk-api/healthz`
-lists them. It reads files on the machine and runs a few local programs (`git`, an embedded
-`python3` helper and the agents' quota CLIs). It reaches the demo gateway only through the
-gateway's control socket, and the file gateway only through `files.sock`.
+`desktop`, `usage`, `codeview`, `system`, `demos`, `transfers` and `memory`, and
+`/desk-api/healthz` lists them. It reads files on the machine and runs a few local programs
+(`git`, an embedded `python3` helper, the agents' quota CLIs, and the selected CLI for a question in
+the Memory view). It reaches the demo gateway only through the gateway's control socket, the
+file gateway only through `files.sock`, and the memory service only through
+`/run/ai-memory.sock`. It holds no AoE token, so it cannot start or change a session.
 
 ### The `desktop-server mcp` helper
 
@@ -256,6 +287,137 @@ The gateway does not clean up on its own. A daily schedule outside the repositor
 user crontab entry, runs `file-gateway cleanup`, which asks the running gateway over the socket
 to remove expired transfers and leftovers. See [File Transfers](file-transfers.md).
 
+### Shared memory: ai-memory and Qdrant (optional)
+
+`make install-ai-memory` installs two system services. `ai-memory.service` runs as the account
+`ai-memory` and listens only on `/run/ai-memory.sock`, which the workstation user's group can
+use. `ai-memory-qdrant.service` stores the approved records with their search index on
+`127.0.0.1:6333`. Its API key is in `/etc/ai-memory/qdrant.env`, readable only by root and the
+`ai-memory` account.
+
+Agents reach the service through `ai-memory mcp`, a stdio adapter that each session starts. It
+offers read tools (`memory_context`, `memory_read`, `memory_search`, `memory_history`), short handoffs between
+agents (`memory_handoff`, `memory_resume`) and `memory_propose`. A proposal is a file in
+`/var/lib/ai-memory/state/pending`. It changes nothing until a human moves it to `approved`.
+
+Every five minutes the service
+
+1. fetches the private GitHub repository with its own deploy key,
+2. takes in approved proposals whose base version is still current, and moves the others to
+   `state/conflicts`,
+3. writes the accepted records to Qdrant and pushes them to the repository's `main`,
+4. publishes the complete set of approved schedule definitions as a new generation in
+   `/var/cache/ai-memory-schedules`, where a manifest switches to it in one step.
+
+The scheduler is part of a private repository, not of this one. It reads the definitions through
+`ai-memory mcp` and compares them with the published generation. When the service does not
+answer, it can use a generation less than 15 minutes old. In every other case it runs nothing. A
+search result never becomes a job's instructions. [Engineering memory](ai-memory.md) covers
+installation, review, schedules and recovery.
+
+### Memory view
+
+The Memory view is the desktop's page for the shared memory. A host has it once this version of
+desktop-server is installed. Where the memory service is not running, it says so.
+
+| Part | What it does | What it cannot do |
+| --- | --- | --- |
+| Page (`web/desktop-memory.js`) | shows approved records, their sources and their versions, keeps the prompt and the conversation in the page's memory, and starts AoE sessions with the browser's sign-in | see the Qdrant key, or call the memory service itself |
+| `memory` module in desktop-server | reads approved records over the socket, picks the records for a question and runs the chosen agent once | call `memory_propose` or `memory_handoff`, or start an AoE session |
+| Selected reader, one process per question | turns the records it is given into an answer with citations | run an ordinary workspace session or call the memory service |
+| AoE session | does work that needs tools, such as checking code | publish a memory change, which needs a human |
+
+**Browsing.** The page calls `GET /desk-api/memory` with an optional project and task, and
+`GET /desk-api/memory/record` for a whole record. The project and task narrow what is relevant.
+They are not access control: everyone who can sign in to the desktop can read every approved
+record.
+
+**Asking.** There is one prompt and one agent picker, with no mode to set. The page reads what a
+prompt asks for from its own words, and says what sending it will do before it is sent. Anything
+that does not clearly ask for work is a read-only search, also right after an audit.
+
+```mermaid
+sequenceDiagram
+  participant P as Memory view
+  participant D as desktop-server
+  participant M as ai-memory
+  participant C as Selected restricted CLI
+  participant A as AoE
+
+  Note over P: Changing the agent sends nothing
+  rect rgba(127,127,127,0.12)
+    Note over P,C: A question
+    P->>D: POST /desk-api/memory/ask (agent, question, scope, records, shared answers)
+    D->>M: memory_context, memory_search, memory_read
+    M-->>D: complete approved records
+    D->>C: question and numbered records on stdin
+    C-->>D: stream of events and final text
+    Note over D: Reject unexpected tool activity
+    D-->>P: answer, sources with versions, uncited or unknown citations
+  end
+  rect rgba(127,127,127,0.12)
+    Note over P,A: An explicit request to check code, audit or draft
+    P->>A: POST /api/sessions (agent, project, prompt, yolo_mode false)
+    A-->>P: session, opened in the dashboard
+  end
+```
+
+**History.** The desktop reads `memory_history` on demand. The service selects the latest
+100 approved export commits on its local copy of the remote main branch. It returns commit IDs,
+timestamps and changed record paths. Direct edits to scripts, unpushed commits, drafts, searches,
+answers and sessions stay out of the feed. Each push event uses the backup clone's remote-tracking
+reflog. A routine fetch does not count as a push. On a restored clone or after reflog expiry
+the remote commit still proves the backup exists, but the panel marks the push time unavailable.
+The header reports freshness separately. No additional database or user activity log is needed.
+
+**Read-only questions.** The server gathers full approved records and checks their
+versions against the catalog. A comparison pins the visible catalog revision. Refresh after
+a version conflict. Each reader receives its question on stdin. The server rejects tool activity
+in the event stream and returns only text and citation metadata.
+
+- Claude Code runs in a fresh directory with tools, plugins, MCP servers, hooks and session
+  persistence disabled. Its startup event must report empty tool and MCP lists.
+- Codex, Kiro and Antigravity use Linux Bubblewrap with a temporary home, private process tree,
+  runtime libraries, the selected executable and one read-only login file. The sandbox has no
+  checkout, user configuration, host shell or desktop service socket. It shares host networking
+  so the CLI can reach its provider. This assumes trusted CLI binaries and network access.
+- Codex uses ephemeral read-only execution with its shell, apps, plugins, hooks, image tools and
+  web search disabled. Kiro uses an empty tool list without inherited MCP configuration.
+  Antigravity uses an embedded server, a reader profile and explicit permission denials.
+  The desktop refuses a run if it cannot apply the restrictions. Refresh an expired login in its
+  normal client. A reader cannot save refreshed credentials to the host.
+
+**Choosing and switching agents.** The picker lists the agents AoE has here.
+
+- Switching sends nothing. The prompt, the selected records and the conversation stay on screen.
+- The new agent gets the next prompt, the scope and the records. It gets an earlier answer only
+  when the user presses **Share with next prompt** or asks for it in the prompt.
+- Each AoE agent keeps its own login and config directory. Where AoE's config could send an
+  agent to another account, provider or command than the one desktop-server works out, the agent
+  answers no questions.
+- No other agent or provider takes over, on failure or otherwise. When the chosen agent cannot
+  be limited to reading, the page lists the matching records and asks no agent.
+- The picker marks unsupported configurations **sessions only**. A recognized Kiro ACP
+  preset supplies the model and effort. Its unattended tool permissions stay out of search.
+- A prompt can ask two or three named agents for independent answers. Each gets the same question
+  in a run of its own, without the others' answers.
+
+**Work.** An explicit request to check code, audit or draft starts an ordinary AoE session with
+the chosen agent, through AoE's own API and the browser's sign-in. The page asks for AoE's
+permission prompts and never approves a project's hooks. The session has the rights that the
+agent has in AoE, so an agent whose AoE command approves every tool still does so. The page says
+so before the session starts. Findings and drafts stay in that session. A memory change goes
+through `memory_propose` and waits for a human like any other proposal.
+
+#### What the Memory view leaves out
+
+None of this is built. Each point needs a decision or an interface that does not exist yet.
+
+- **Listing or approving proposals.** The memory service has no call that lists pending
+  proposals, and approval is a file move by a human on the host.
+- **Keeping the conversation.** It is gone when the page is closed or reloaded.
+- **General intent recognition.** The page recognizes explicit English requests and common Chinese directives. Unclear prompts fall back to search.
+
 ### AoE Channels (optional)
 
 AoE Channels is a separate AoE plugin that lets an agent session ask a question in a Slack
@@ -337,6 +499,8 @@ with it every enabled user service. Nobody needs to log in.
 | `demo-gateway.service` (optional) | user | boot | `Restart=always`. A restart keeps publications and reservations and ends visitor sessions. `make install` leaves it running. |
 | `file-gateway.service` (optional) | user | boot | `Restart=always`. A restart keeps stored transfers and cuts off transfers in progress. `make install` leaves it running. |
 | `file-gateway cleanup` (optional) | the operator's schedule, e.g. cron | once a day | Not installed by the repository. It exits non-zero while the gateway is down. |
+| `ai-memory.socket`, `ai-memory.service`, `ai-memory-qdrant.service` (optional) | system | boot | Installed by `make install-ai-memory`. `make install` leaves them running. Approved records are in Qdrant and in the private backup. Pending proposals are on this host only. |
+| Restricted reader for a Memory question (optional) | desktop-server | each question | At most three at a time, four minutes each. It ends with its question, or when the browser stops waiting. |
 | demo apps | none | the agent | Use a user service for persistent apps. Reconnect a restarted app to its existing link. |
 | AoE Channels worker (optional) | AoE | `aoe serve`, while the plugin is enabled | Restarts with AoE. Running Codex and Kiro sessions then need a restart to get their tools back. |
 | `rddtests.slice` | user | `make install-test-slice` | Caps test jobs from `scripts/bounded` at 2 GiB each and 12 GiB in all. It runs no service. |

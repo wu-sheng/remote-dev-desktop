@@ -29,6 +29,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/wu-sheng/remote-dev-desktop/internal/platform"
 )
 
 // Paths of the files service.
@@ -40,7 +42,7 @@ const (
 	// SessionHeader names the AoE session an agent's call is made for (only on ControlPrefix).
 	SessionHeader = "X-File-Session"
 	// CSRFHeader must be on every change the desktop makes, as for Published Sites.
-	CSRFHeader = "X-Desk-Request"
+	CSRFHeader = platform.CSRFHeader
 )
 
 // Limits of the tools and the client.

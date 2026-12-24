@@ -1,0 +1,66 @@
+package main
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestHistoryOnlyBackedUpRecords(t *testing.T) {
+	fixture(t)
+	events := func() []historyEntry {
+		t.Helper()
+		data, err := backupHistory()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data["events"].([]historyEntry)
+	}
+	const path = "knowledge/global/safety.md"
+	if _, err := propose(arguments{Path: path, Text: "pending"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(events()) != 0 {
+		t.Fatal("draft or seed appeared in history")
+	}
+	if _, err := git("remote", "set-url", "--push", "origin", "../no-backup.git"); err != nil {
+		t.Fatal(err)
+	}
+	docs := map[string]string{path: "approved", "cleanup/RUNBOOK.md": "new policy"}
+	if err := backup(docs, nil); err == nil {
+		t.Fatal("failed push expected")
+	}
+	if len(events()) != 0 {
+		t.Fatal("incorrectly reported failed push as synced")
+	}
+	if _, err := git("remote", "set-url", "--push", "origin", "../remote.git"); err != nil {
+		t.Fatal(err)
+	}
+	if err := backup(docs, docs); err != nil {
+		t.Fatal(err)
+	}
+	got := events()
+	if len(got) != 1 || got[0].Synced == nil || len(got[0].Changes) != 2 ||
+		got[0].Changes[0] != (recordChange{"cleanup/RUNBOOK.md", "Updated"}) ||
+		got[0].Changes[1] != (recordChange{path, "Added"}) {
+		t.Fatalf("unexpected changes %+v", got)
+	}
+	if err := backup(docs, docs); err != nil || len(events()) != 1 {
+		t.Fatal("no-op check added a sync", err)
+	}
+	if err := backup(map[string]string{path: "revised"}, docs); err != nil {
+		t.Fatal(err)
+	}
+	got = events()
+	if len(got) != 2 || got[0].Changes[0].Action != "Updated" || got[0].Commit == got[1].Commit {
+		t.Fatal(got)
+	}
+}
+
+func TestHistoryDoesNotInferPushFromFetch(t *testing.T) {
+	hash := strings.Repeat("a", 40)
+	raw := hash + "\x00100\x00\nA\x00knowledge/global/checks.md\x00A\x00cleanup/reports/private.md\x00A\x00state/pending/file.json\x00"
+	entries, err := parseHistory(raw, hash+" refs/remotes/origin/main@{101} fetch origin main")
+	if err != nil || len(entries) != 1 || entries[0].Synced != nil || len(entries[0].Changes) != 1 {
+		t.Fatal(entries, err)
+	}
+}

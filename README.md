@@ -17,7 +17,7 @@ bar. A platform server, desktop-server, feeds the top bar's features.
   uploads, which no agent is told about (copy a folder's or file's path to give it to an
   agent).
 
-An optional [engineering memory service](docs/ai-memory.md) shares approved guidance and searchable scheduler runbooks with AoE agents.
+An optional [engineering memory service](docs/ai-memory.md) shares approved guidance and searchable scheduler runbooks with AoE agents. **[Memory](docs/ai-memory.md#memory-on-the-desktop)** in the top bar browses it and answers questions about it.
 
 It works in a desktop browser, on a phone and as an installed home-screen app.
 
@@ -45,6 +45,7 @@ browser ──https──▶ HAProxy ─┬─ /login                    sign-in
                              └─ everything else           ─▶ aoe dashboard   127.0.0.1:8080
 
 desktop-server ── /desk-api/transfers ──▶ files.sock ──▶ file-gateway (optional)
+desktop-server ── /desk-api/memory ──▶ ai-memory.sock ──▶ ai-memory ──▶ Qdrant (optional)
 
 aoe ──starts──▶ agent sessions ──stdio──▶ desktop-server mcp ──▶ code view registry,
                                                                 demo gateway socket,
@@ -61,7 +62,7 @@ connections, SSO for demo apps, token sync, certificate renewal, AoE Channels an
 - **`/login`** is a static page HAProxy serves itself, so signing in works even when
   desktop-server is down.
 - **`/desktop`** is the desktop frame. desktop-server serves it. Its top bar (usage, File
-  Workspaces, System, Published Sites, File Transfers, Slack mode, connection, full screen, log
+  Workspaces, File Transfers, Memory, System, Published Sites, Slack mode, connection, full screen, log
   out) sits above the
   dashboard in a same-origin iframe. If desktop-server is down, HAProxy sends `/desktop` to the
   plain dashboard instead. A signed-in browser tab that opens the site's root (`/`) goes to
@@ -136,9 +137,13 @@ internal/demos/         module: Published Sites (/desk-api/demos), the client of
                         demo_unpublish MCP tools
 internal/transfers/     module: the /desk-api/transfers proxy to the file gateway's socket, its
                         client, and the file_* MCP tools
+internal/memory/        module: the Memory view's API (/desk-api/memory), its read-only client of
+                        the ai-memory service, and questions to a restricted reader
+cmd/ai-memory/          the shared memory service and its stdio adapter
 web/                    desktop.html (with desktop-workspaces.js, desktop-system.js,
                         desktop-demos.js and desktop-sendbar.js inline), desktop-transfers.{js,css}
-                        (the File Transfers panel), code-view.{html,js,css} and
+                        (the File Transfers panel), desktop-memory.{js,css} (the Memory view),
+                        code-view.{html,js,css} and
                         login.html, embedded in the binary; login.html is rendered for HAProxy at
                         install; testdata/ has the page scripts' tests (Node) and their fixtures
 haproxy/                build-configs.py: adds the desktop, code view and platform rules to the live
@@ -160,7 +165,7 @@ All calls need a signed-in session (HAProxy returns 401 otherwise).
 
 | Call | What it does |
 | --- | --- |
-| `GET /desk-api/healthz` | `{"ok":true,"modules":["codeview","demos","desktop","system","transfers","usage"]}` |
+| `GET /desk-api/healthz` | `{"ok":true,"modules":["codeview","demos","desktop","memory","system","transfers","usage"]}` |
 | `GET /desk-api/usage` | the latest usage report for every account (below) |
 | `POST /desk-api/usage/refresh` | asks for fresh plan limits now, except those fetched under a minute ago; `202 {"refreshing":["claude", …]}` |
 | `GET /desk-api/system?run=<run>&since=<seq>` | the machine's newest gauges and the samples after `since` of `run`, all of the last 15 minutes without them (see [System](#system)) |
@@ -180,6 +185,13 @@ All calls need a signed-in session (HAProxy returns 401 otherwise).
 | `GET /desk-api/demos` | the published sites, by name (see [Published Sites](#published-sites)): `{"demos": [{"id", "name", "url", "status", "session_title"}]}`, with `url` the demo's own origin (`https://<id>.demo.<domain>/`, or `https://<environment>.demo.<domain>/` for a static environment; `""` when the gateway's link is not of the expected shape) and `session_title` only while aoe has the session that published the site; `503 {"state": "offline"}` while the demo gateway is not running |
 | `DELETE /desk-api/demos/{id}` | unpublishes a demo, whichever session published it; the app keeps running. Needs `X-Desk-Request: 1` and the site's own `Origin`, otherwise `403`; `204` when done |
 | `/desk-api/transfers…` | File Transfers: list, create, upload, download, ZIP, complete, mount, unmount and delete, proxied to the file gateway (see [its API](docs/file-transfers.md#api)); `503` while the gateway is not running |
+
+| `GET /desk-api/memory?repo=<owner/name>&task=<task>` | the approved shared memory records of a scope, or all of them: `{"records": [{"path", "version"}], "revision", "last_sync"}`; `503` while the memory service is not running |
+| `GET /desk-api/memory/record?path=<path>` | one whole approved record: `{"path", "version", "text"}` |
+| `GET /desk-api/memory/history` | approved changes and backup events for the latest 100 export commits. Search and session activity is excluded |
+| `GET /desk-api/memory/agents` | which of aoe's agents can answer a read-only question: `{"agents": [{"name", "search", "reason", "unattended"}]}` |
+| `POST /desk-api/memory/search` | matching passages without an agent, for `{"query", "repo", "task"}`: `{"passages": [{"path", "text"}]}` |
+| `POST /desk-api/memory/ask` | one read-only question to one agent (see [Memory view](docs/architecture.md#memory-view)). It sends blank lines while the agent works, then `{"agent", "model", "answer", "sources", "unknown", "omitted", "shared", "revision"}` or `{"error"}`. Both POST calls need `X-Desk-Request: 1` and the site's own `Origin` |
 
 The code view calls are read-only (GET only). A root that is gone answers `410` with
 `"state": "gone"`, one whose directory was replaced `410` with `"state": "replaced"`.
@@ -813,7 +825,8 @@ Needs Go (see `go.mod`); no other dependencies. The AoE history tests need `pyth
 skipped without it, except in CI). With Node.js installed (18 or later), `make`
 also runs the page scripts' tests in `web/testdata/` (the last-hour filter, the grouping, the
 File Workspaces menu, the code panel, the code view's Changes in Tree and List, the System
-panel's charts, polling and states, the Published Sites menu, the lost-connection warning, where the
+panel's charts, polling and states, the Published Sites menu, the Memory view, the lost-connection
+warning, where the
 desktop page sends the installed app, and what the pages do across
 windows) on fixtures and a small fake DOM, with nothing fetched; without Node they are skipped,
 except in CI.
@@ -1053,6 +1066,14 @@ The formats omit client addresses, paths, query strings, headers and message bod
   download as attachments, never as previews. The agent API's session scoping prevents
   mistakes between sessions. It is not a boundary against a process of the same user (see
   [Trust boundary](docs/file-transfers.md#trust-boundary)).
+- Memory reads approved records only, through a client limited to the service's four read
+  tools. The Qdrant key and the backup's deploy key stay with the `ai-memory` account. A question
+  uses a restricted CLI. Claude Code must report no tools or MCP servers. Codex, Kiro and
+  Antigravity require Linux Bubblewrap and run with an isolated filesystem and shared networking. The prompt and the records go to that agent's own provider only. They are passed on
+  stdin, so they are not in the process list, and the desktop excludes them from History. Records and answers are shown as text, and
+  an answer gets no links. Sessions for explicit work are started by the browser through AoE's
+  API, and AoE's own permissions apply to them (see
+  [Memory view](docs/architecture.md#memory-view)).
 
 ## License
 

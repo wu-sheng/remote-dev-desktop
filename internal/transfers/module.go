@@ -242,7 +242,7 @@ func (m *Module) serve(w http.ResponseWriter, r *http.Request) {
 		platform.WriteJSON(w, rerr.status, map[string]string{"error": rerr.msg})
 		return
 	}
-	if err := checkOrigin(r); err != nil {
+	if err := platform.CheckOrigin(r); err != nil {
 		platform.WriteJSON(w, http.StatusForbidden, map[string]string{"error": err.Error()})
 		return
 	}
@@ -297,7 +297,7 @@ func (m *Module) rewrite(pr *httputil.ProxyRequest) {
 		}
 	}
 	if in.Method != http.MethodGet && in.Method != http.MethodHead {
-		// Checked by checkOrigin: the files service may check them again.
+		// Checked by platform.CheckOrigin: the files service may check them again.
 		out.Header.Set(CSRFHeader, "1")
 		out.Header.Set("Origin", in.Header.Get("Origin"))
 	}
@@ -389,53 +389,4 @@ func secureHeaders(h http.Header) {
 	h.Set("Referrer-Policy", "no-referrer")
 	h.Set("X-Frame-Options", "DENY")
 	h.Set("Cross-Origin-Resource-Policy", "same-origin")
-}
-
-// checkOrigin lets a call through only from the desktop page itself. Every change needs
-// CSRFHeader and an Origin that is exactly this site's (https and the Host HAProxy let through;
-// plain http only on a loopback address), as for Published Sites. A read must not come from
-// another site either, a demo's subdomain included: an Origin it sends must be this site's,
-// and Sec-Fetch-Site, where the browser sends it, same-origin (or none, typed in by the user).
-func checkOrigin(r *http.Request) error {
-	host := strings.ToLower(r.Host)
-	if host == "" || strings.ContainsAny(host, "/@ \t\\") {
-		return errors.New("refused: the request does not say where it is going")
-	}
-	origin := r.Header.Get("Origin")
-	sameSite := func() bool { return origin == "https://"+host || loopback(host) && origin == "http://"+host }
-	site := r.Header.Get("Sec-Fetch-Site")
-	if r.Method == http.MethodGet || r.Method == http.MethodHead {
-		if origin != "" && !sameSite() {
-			return errors.New("refused: the request comes from another site")
-		}
-		if site != "" && site != "same-origin" && site != "none" {
-			return errors.New("refused: the request comes from another site")
-		}
-		return nil
-	}
-	if r.Header.Get(CSRFHeader) != "1" {
-		return errors.New("refused: the request does not come from the desktop page")
-	}
-	if origin == "" {
-		return errors.New("refused: the request does not say where it comes from")
-	}
-	if !sameSite() {
-		return errors.New("refused: the request comes from another site")
-	}
-	if site != "" && site != "same-origin" {
-		return errors.New("refused: the request comes from another site")
-	}
-	return nil
-}
-
-func loopback(hostport string) bool {
-	h := hostport
-	if host, _, err := net.SplitHostPort(hostport); err == nil {
-		h = host
-	}
-	if h == "localhost" {
-		return true
-	}
-	ip := net.ParseIP(strings.Trim(h, "[]"))
-	return ip != nil && ip.IsLoopback()
 }

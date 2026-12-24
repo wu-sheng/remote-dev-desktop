@@ -22,10 +22,30 @@ AoE registers `/opt/ai-memory/ai-memory mcp` globally. Start a fresh structured 
 
 - `memory_context` lists paths and the last successful sync. Supply `repo` as `owner/name` and optionally `job` as the schedule directory.
 - `memory_read` takes an exact `path` and returns the full document.
+- `memory_history` lists approved record changes on the remote backup branch with known push times.
 - `memory_search` takes a `query` and optional `repo` and `job` filters. It returns up to six passages. Embeddings run locally in short-lived workers using [all-MiniLM-L6-v2](https://huggingface.co/Xenova/all-MiniLM-L6-v2). Always consult the full approved source before acting.
 - `memory_propose` takes `path`, complete UTF-8 `text` up to 64 KiB and a `base` version. Use the version from `memory_context` for that path. Use `new` for new knowledge under `knowledge/global/slug.md` or `knowledge/owner/repo/slug.md`. Schedule proposals require a matching base and an existing supported path. Keep secrets, reports, transcripts and execution state out of proposals.
 
 Scope filters guide retrieval. They do not provide access control. Clients decide whether to consult MCP instructions.
+
+## Memory on the desktop
+
+**Memory** in the desktop's top bar (**Menu → Memory** on phones) shows the approved records, by project and task. Open a record for its full text, its version, where it applies and its source links. Tick records to ask only about those.
+
+Type a question and choose an agent beside the prompt. A question is a read-only search. desktop-server reads the matching approved records in full and gives them to the chosen agent in a restricted run. The answer cites the records it used, and a citation opens the record. The view warns when an answer cites nothing, and when you open a cited record that has changed since.
+
+To have code checked, records audited, or a draft written or improved, say so in the prompt, for example "Check the retry rule against the current code". The line under the prompt then says that sending it starts an AoE session, with which agent and in which project. For two or three independent answers, name the agents, for example "Ask claude and claude-company what the retry rule is".
+
+- Changing the agent sends nothing and keeps the prompt, the selected records and the conversation on screen.
+- An agent sees an earlier answer only when you press **Share with next prompt** or refer to the previous answer in the prompt.
+- Agents marked **sessions only** cannot be limited to reading. With one of them selected, a question lists the matching records and asks no agent.
+- The view cannot stage, approve or publish a change, or list pending proposals. Agents stage changes with `memory_propose` in a session, and [a human reviews them](#review-and-backup).
+
+Open **History** to see approved changes and GitHub sync events across all projects. Filter by record path or commit, open a path for its current contents or follow the commit link for the historical diff. The list covers up to 100 export commits. Times use your local timezone. When a push timestamp has expired from Git's reflog, the commit time remains available. History excludes searches, answers and work sessions.
+
+For Codex, Kiro and Antigravity readers, install Bubblewrap at `/usr/bin/bwrap` and enable its normal Linux user namespaces. The reader needs a file-based login under the selected account. Unsupported profiles stay available for work sessions where AoE supports them. To test a specific login with a synthetic question that uses its quota, set `TEST_MEMORY_READERS` to the selected agent name and run `scripts/bounded /usr/local/go/bin/go test -count=1 -run TestInstalledReader ./internal/memory/`.
+
+The view uses `memory_context`, `memory_read`, `memory_search` and `memory_history` over the same socket as `ai-memory mcp`. Each question uses the quota of the login it runs with. [The architecture](architecture.md#memory-view) describes the limits and how they are enforced.
 
 ## Shared context and task handoffs
 

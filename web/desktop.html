@@ -437,6 +437,7 @@ a.sname:hover{color:var(--accent)}
 html.desk-kb body{position:fixed;left:0;right:0;top:var(--desk-kb-top,0px);height:var(--desk-kb-h,100dvh)}
 html.desk-kb .sendbar{padding-bottom:6px}
 /*desktop-transfers.css*/
+/*desktop-memory.css*/
 /*desktop-tokens.css*/
 </style>
 </head>
@@ -454,6 +455,7 @@ html.desk-kb .sendbar{padding-bottom:6px}
     <button class="btn dropdown" id="filesBtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="filesmenu" aria-label="Files" title="File Workspaces and File Transfers">Files<span class="fbadge" hidden aria-hidden="true"></span><svg class="chev" width="10" height="10" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
     <button class="btn dropdown" id="codeBtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="codepanel">File Workspaces<svg class="chev" width="10" height="10" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
     <button class="btn dropdown" id="xferBtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="xferpanel" aria-label="File Transfers" title="Upload and download files">File Transfers<span class="fbadge" hidden aria-hidden="true"></span><svg class="chev" width="10" height="10" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    <button class="btn dropdown" id="memBtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="mempanel" aria-label="Memory" title="Browse shared memory and ask about it"><svg class="memicon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4.5A2.5 2.5 0 017.5 2H19v16H7.5A2.5 2.5 0 005 20.5zM5 20.5A2.5 2.5 0 007.5 22H19v-4M9 7h6"/></svg><span class="memlabel">Memory</span><svg class="chev" width="10" height="10" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
     <button class="btn dropdown" id="sysBtn" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="syspanel" title="CPU usage and memory used / total. Open system details." aria-label="System details">
       <span class="metric"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#e3a447" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"/><path d="M9 9h6v6H9zM9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3M19 9h3m-3 6h3"/></svg><span id="sysCPU">—%</span></span>
       <span class="metric"><svg width="16" height="14" viewBox="0 0 24 24" fill="none" stroke="#55cabb" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="12" rx="2"/><path d="M6 9v4m4-4v4m4-4v4m4-4v4M5 17v3m4-3v3m6-3v3m4-3v3"/></svg><span id="sysMemory">—/—GB</span></span>
@@ -544,6 +546,7 @@ html.desk-kb .sendbar{padding-bottom:6px}
 <div id="demopanel" role="dialog" aria-labelledby="demoTitle" tabindex="-1"></div>
 <div id="filesmenu" role="dialog" aria-labelledby="filesTitle" tabindex="-1"></div>
 <div id="xferpanel" role="dialog" aria-labelledby="xferTitle" tabindex="-1"></div>
+<div id="mempanel" role="dialog" aria-labelledby="memTitle" tabindex="-1"></div>
 <div id="safeArea" aria-hidden="true"></div>
 <p class="vh" id="aoeLive" role="status"></p>
 <section id="connectionPrompt" aria-labelledby="connectionIssue" hidden>
@@ -583,6 +586,7 @@ html.desk-kb .sendbar{padding-bottom:6px}
 <script>/*desktop-sendbar.js*/</script>
 <script>/*desktop-channels.js*/</script>
 <script>/*desktop-transfers.js*/</script>
+<script>/*desktop-memory.js*/</script>
 <script>/*desktop-tokens.js*/</script>
 <script>
 // ---- DeskAoeLink: the dashboard's lost session WebSocket ---------------------------------
@@ -1258,7 +1262,7 @@ html.desk-kb .sendbar{padding-bottom:6px}
   usageBtn.addEventListener("click", function (e) {
     e.stopPropagation();
     var open = !panel.classList.contains("open");
-    closeMenu(); closeCode(); closeSystem(); closeDemos(); closeConn(); closeProfile(); closeFiles(); closeTransfers();
+    closeMenu(); closeCode(); closeSystem(); closeDemos(); closeConn(); closeProfile(); closeFiles(); closeTransfers(); closeMemory();
     panel.classList.toggle("open", open);
     usageBtn.setAttribute("aria-expanded", String(open));
     if (open) { renderPanel(); if (e.detail === 0) panel.querySelector('[aria-selected="true"]').focus(); if (Date.now() - loadedAt > 30000) load(); }
@@ -1270,7 +1274,7 @@ html.desk-kb .sendbar{padding-bottom:6px}
   }
   menuToggle.addEventListener("click", function (e) {
     e.stopPropagation();
-    closePanel(); closeCode(); closeSystem(); closeDemos(); closeConn(); closeProfile(); closeFiles(); closeTransfers();
+    closePanel(); closeCode(); closeSystem(); closeDemos(); closeConn(); closeProfile(); closeFiles(); closeTransfers(); closeMemory();
     menuToggle.setAttribute("aria-expanded", String(features.classList.toggle("open")));
   });
   function closePanel() { panel.classList.remove("open"); usageBtn.setAttribute("aria-expanded", "false"); }
@@ -1283,6 +1287,7 @@ html.desk-kb .sendbar{padding-bottom:6px}
     if (!filesMenu.contains(e.target)) closeFiles();
     // A control the panel just re-rendered has left the page; its click was inside the panel.
     if (!xferPanel.contains(e.target) && e.target.isConnected !== false) closeTransfers();
+    if (!memPanel.contains(e.target) && e.target.isConnected !== false) closeMemory();
     if (!connPanel.contains(e.target) && !connBtn.contains(e.target)) closeConn();
     if (!profilePanel.contains(e.target) && !profileBtn.contains(e.target)) closeProfile();
   });
@@ -1292,9 +1297,10 @@ html.desk-kb .sendbar{padding-bottom:6px}
     var any = panel.classList.contains("open") || codePanel.classList.contains("open") || features.classList.contains("open") ||
       sysPanel.classList.contains("open") || demoPanel.classList.contains("open") ||
       filesMenu.classList.contains("open") || xferPanel.classList.contains("open") ||
+      memPanel.classList.contains("open") ||
       connPanel.classList.contains("open") || profilePanel.classList.contains("open");
     closeConn(true); closeProfile(true);
-    closePanel(); closeCode(true); closeMenu(); closeSystem(true); closeDemos(true); closeFiles(true); closeTransfers(true);
+    closePanel(); closeCode(true); closeMenu(); closeSystem(true); closeDemos(true); closeFiles(true); closeTransfers(true); closeMemory(true);
     if (any) e.preventDefault();
   });
   // ---- connection light and profile dropdown -----------------------------------------
@@ -1421,7 +1427,7 @@ html.desk-kb .sendbar{padding-bottom:6px}
   }
   function togglePop(btn, pop, e, focusIn) {
     var open = !pop.classList.contains("open");
-    closeMenu(); closePanel(); closeCode(); closeSystem(); closeDemos(); closeFiles(); closeTransfers();
+    closeMenu(); closePanel(); closeCode(); closeSystem(); closeDemos(); closeFiles(); closeTransfers(); closeMemory();
     if (pop === connPanel) closeProfile(); else closeConn();
     if (!open) { closePop(btn, pop, false); return false; }
     placePop(btn, pop);
@@ -1506,6 +1512,8 @@ html.desk-kb .sendbar{padding-bottom:6px}
     setTimeout(function () { if (document.activeElement === frame) closeDemos(); }, 0);
     // File Transfers too: a file picker takes the focus from the window while it is open.
     setTimeout(function () { if (document.activeElement === frame) closeTransfers(); }, 0);
+    // And Memory, whose sources open in a new tab.
+    setTimeout(function () { if (document.activeElement === frame) closeMemory(); }, 0);
   });
 
   // ---- code view (desktop platform: GET /desk-api/code-view/sessions/{id}) -------------
@@ -1525,7 +1533,7 @@ html.desk-kb .sendbar{padding-bottom:6px}
     link: document.getElementById("viewerOpen"), closeBtn: document.getElementById("viewerClose")
   });
   function showCode(href, from) {
-    closePanel(); closeCode(); closeMenu(); closeSystem(); closeDemos(); closeFiles(); closeTransfers();
+    closePanel(); closeCode(); closeMenu(); closeSystem(); closeDemos(); closeFiles(); closeTransfers(); closeMemory();
     viewer.open(href, from);
     sendBar.sync();
   }
@@ -1634,7 +1642,7 @@ html.desk-kb .sendbar{padding-bottom:6px}
   // Opens or closes File Workspaces, from its button (in Menu on phones) or the Files menu.
   function toggleCode(e) {
     var open = !codePanel.classList.contains("open");
-    closeMenu(); closePanel(); closeSystem(); closeDemos(); closeConn(); closeProfile(); closeFiles(); closeTransfers();
+    closeMenu(); closePanel(); closeSystem(); closeDemos(); closeConn(); closeProfile(); closeFiles(); closeTransfers(); closeMemory();
     codePanel.classList.toggle("open", open);
     codeBtn.setAttribute("aria-expanded", String(open));
     if (open) {
@@ -1676,7 +1684,7 @@ html.desk-kb .sendbar{padding-bottom:6px}
   sysBtn.addEventListener("click", function (e) {
     e.stopPropagation();
     var open = !sysPanel.classList.contains("open");
-    closeMenu(); closePanel(); closeCode(); closeDemos(); closeConn(); closeProfile(); closeFiles(); closeTransfers();
+    closeMenu(); closePanel(); closeCode(); closeDemos(); closeConn(); closeProfile(); closeFiles(); closeTransfers(); closeMemory();
     if (!open) { closeSystem(); return; }
     sysPanel.classList.add("open");
     sysBtn.setAttribute("aria-expanded", "true");
@@ -1723,7 +1731,7 @@ html.desk-kb .sendbar{padding-bottom:6px}
   demoBtn.addEventListener("click", function (e) {
     e.stopPropagation();
     var open = !demoPanel.classList.contains("open");
-    closeMenu(); closePanel(); closeCode(); closeSystem(); closeConn(); closeProfile(); closeFiles(); closeTransfers();
+    closeMenu(); closePanel(); closeCode(); closeSystem(); closeConn(); closeProfile(); closeFiles(); closeTransfers(); closeMemory();
     if (!open) { closeDemos(); return; }
     demoPanel.classList.add("open");
     demoBtn.setAttribute("aria-expanded", "true");
@@ -1781,7 +1789,7 @@ html.desk-kb .sendbar{padding-bottom:6px}
   filesBtn.addEventListener("click", function (e) {
     e.stopPropagation();
     var open = !filesMenu.classList.contains("open");
-    closeMenu(); closePanel(); closeCode(); closeSystem(); closeDemos(); closeConn(); closeProfile(); closeTransfers();
+    closeMenu(); closePanel(); closeCode(); closeSystem(); closeDemos(); closeConn(); closeProfile(); closeTransfers(); closeMemory();
     if (!open) { closeFiles(); return; }
     renderFilesMenu();
     filesMenu.classList.add("open");
@@ -1804,7 +1812,7 @@ html.desk-kb .sendbar{padding-bottom:6px}
   // Opens File Transfers, at one transfer when id names it. The code panel closes first, with
   // its history entry, so the panel's entry follows the page's.
   function openTransfers(id) {
-    closeMenu(); closePanel(); closeCode(); closeSystem(); closeDemos(); closeConn(); closeProfile(); closeFiles();
+    closeMenu(); closePanel(); closeCode(); closeSystem(); closeDemos(); closeConn(); closeProfile(); closeFiles(); closeMemory();
     function show() {
       if (!xferPanel.classList.contains("open")) {
         xferPanel.classList.add("open");
@@ -1845,6 +1853,52 @@ html.desk-kb .sendbar{padding-bottom:6px}
     if (document.visibilityState === "hidden") return;
     if (xferPanel.classList.contains("open") || xferTicks % 4 === 0) transfers.refresh();
   }, 15000);
+
+  // ---- Memory (desktop-memory.js; /desk-api/memory and aoe's own API) -----------------
+  // The approved shared memory and one prompt about it. It opens centered under the top bar like
+  // File Transfers. Closed, it keeps its conversation, its scope and a running question until
+  // the page is left; it is read again on every open.
+  var memBtn = document.getElementById("memBtn"), memPanel = document.getElementById("mempanel");
+  var memory = window.DeskMemory.createMemoryPanel({
+    doc: document, container: memPanel, fetch: function (url, init) { return fetch(url, init); },
+    store: (function () { try { return localStorage; } catch (e) { return null; } })(),
+    now: function () { return Date.now(); }, touch: function () { return matchMedia("(pointer: coarse)").matches; },
+    key: function () { return window.crypto && crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2); },
+    signedOut: signedOut, onClose: function () { closeMemory(true); },
+    openSession: function (id) { closeMemory(); openSession(id); }
+  });
+  function memAnchor() { return shown(memBtn) ? memBtn : menuToggle; }
+  // While an on-screen keyboard is up the view takes the visual viewport, so the prompt at its
+  // foot stays above the keyboard.
+  function placeMemory() {
+    var vv = window.visualViewport, open = memPanel.classList.contains("open");
+    var kb = open && vv && vv.scale < 1.05 && innerHeight - vv.height > 120 && memPanel.contains(document.activeElement);
+    memPanel.classList.toggle("kb", !!kb);
+    memPanel.style.top = kb ? Math.round(vv.offsetTop + 4) + "px" : "";
+    memPanel.style.height = kb ? Math.round(vv.height - 8) + "px" : "";
+  }
+  if (window.visualViewport) ["resize", "scroll"].forEach(function (k) { visualViewport.addEventListener(k, placeMemory); });
+  memBtn.addEventListener("click", function (e) {
+    e.stopPropagation();
+    var open = !memPanel.classList.contains("open");
+    closeMenu(); closePanel(); closeCode(); closeSystem(); closeDemos(); closeConn(); closeProfile(); closeFiles(); closeTransfers();
+    if (!open) { closeMemory(); return; }
+    memPanel.classList.add("open");
+    memBtn.setAttribute("aria-expanded", "true");
+    memory.open();
+    // With a keyboard at hand the prompt takes the focus; on touch the view does, so the
+    // on-screen keyboard stays away until the prompt is tapped.
+    if (matchMedia("(pointer: coarse)").matches) memPanel.focus({ preventScroll: true }); else memory.focus();
+    sendBar.sync();
+  });
+  // Closes Memory; with back, the focus goes back to its control when it was inside.
+  function closeMemory(back) {
+    if (!memPanel.classList.contains("open")) return;
+    var inside = memPanel.contains(document.activeElement);
+    memPanel.classList.remove("open"); memBtn.setAttribute("aria-expanded", "false");
+    placeMemory();
+    if (back && inside) memAnchor().focus();
+  }
 
   // ---- the phone Send message bar (desktop-sendbar.js) -------------------------------
   // On phones, a large button under the dashboard presses its composer's own Send message (or,
