@@ -18,7 +18,7 @@ import (
 )
 
 // The canonical collection holds complete approved documents. The search
-// collection holds disposable vectors. Schedule files remain controlled by Git.
+// collection holds disposable vectors. Schedules use the same approved record store.
 const records = "memory_records_v1"
 const passages = "memory_search_minilm_v1"
 
@@ -98,11 +98,20 @@ func knowledgePath(path string) bool {
 	return name.MatchString(strings.TrimSuffix(id, ".md"))
 }
 
-func (db database) save(doc document) error {
-	if !knowledgePath(doc.Path) || strings.TrimSpace(doc.Text) == "" || len(doc.Text) > 65536 {
-		return errors.New("invalid knowledge document")
+func (db database) save(doc document) error { return db.saveAll([]document{doc}) }
+
+func (db database) saveAll(docs []document) error {
+	points := make([]object, 0, len(docs))
+	for _, d := range docs {
+		if err := validateDocument(d); err != nil {
+			return fmt.Errorf("%s: %w", d.Path, err)
+		}
+		points = append(points, object{"id": pointID(d.Path), "vector": object{}, "payload": d})
 	}
-	return db.call("PUT", records+"/points?wait=true", object{"points": []object{{"id": pointID(doc.Path), "vector": object{}, "payload": doc}}}, nil)
+	if len(points) == 0 {
+		return nil
+	}
+	return db.call("PUT", records+"/points?wait=true", object{"points": points}, nil)
 }
 
 func (db database) documents() (map[string]string, error) {
@@ -119,7 +128,7 @@ func (db database) documents() (map[string]string, error) {
 			return nil, err
 		}
 		for _, p := range page.Result.Points {
-			if !knowledgePath(p.Payload.Path) {
+			if !knowledgePath(p.Payload.Path) && !schedulePath(p.Payload.Path) {
 				return nil, errors.New("invalid record path")
 			}
 			docs[p.Payload.Path] = p.Payload.Text

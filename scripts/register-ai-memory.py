@@ -4,6 +4,7 @@ import argparse
 import json
 import subprocess
 import time
+from pathlib import Path
 
 BINARY = "/opt/ai-memory/ai-memory"
 AGENTS = ("claude", "codex", "kiro-opus", "antigravity")
@@ -29,6 +30,15 @@ def verify():
     guidance = info.get("maintenance")
     if not guidance or guidance not in init.get("instructions", ""):
         raise ValueError("Missing or inconsistent memory maintenance guidance")
+    if "repositories.csv" in info["documents"]:
+        current = Path("/var/cache/ai-memory-schedules/current.json")
+        if not current.exists():
+            return False
+        manifest = json.loads(current.read_text())
+        if not 0 <= time.time() - manifest["verified_at"] < 900:
+            raise ValueError("Schedule cache is stale. Check ai-memory.service")
+        if not (current.parent / manifest["revision"] / "repositories.csv").is_file():
+            raise ValueError("Missing schedule cache")
     print(f'{len(info["documents"])} documents, last backup sync {info["last_backup_sync"]}')
     return True
 

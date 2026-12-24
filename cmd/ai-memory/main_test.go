@@ -145,6 +145,13 @@ func TestDisposableQdrant(t *testing.T) {
 	if err = db.save(d); err != nil {
 		t.Fatal(err)
 	}
+	var seed []document
+	for path, text := range schedules() {
+		seed = append(seed, document{path, text})
+	}
+	if err = db.saveAll(seed); err != nil {
+		t.Fatal(err)
+	}
 	docs, err := db.documents()
 	if err != nil || docs[d.Path] != d.Text {
 		t.Fatal(docs, err)
@@ -158,7 +165,10 @@ func TestDisposableQdrant(t *testing.T) {
 	if _, err = db.ensure(records, object{}); err != nil {
 		t.Fatal(err)
 	}
-	_, stored, err := sources()
+	jobs, stored, err := sources()
+	for k, v := range jobs {
+		stored[k] = v
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

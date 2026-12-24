@@ -1,6 +1,6 @@
 # Engineering memory
 
-The optional memory service gives structured AoE sessions a shared index of approved Markdown, runbooks, prompts and the repository list. Schedule execution stays with the existing desktop user and timers. Search has no path to run a scheduled job.
+The optional memory service gives structured AoE sessions one shared Qdrant store for approved engineering knowledge, runbooks, prompts, cleanup policy and the repository list. Schedule execution stays with the existing desktop user and timers. Search has no path to run a scheduled job.
 
 ## Install or upgrade
 
@@ -23,7 +23,7 @@ AoE registers `/opt/ai-memory/ai-memory mcp` globally. Start a fresh structured 
 - `memory_context` lists paths and the last successful sync. Supply `repo` as `owner/name` and optionally `job` as the schedule directory.
 - `memory_read` takes an exact `path` and returns the full document.
 - `memory_search` takes a `query` and optional `repo` and `job` filters. It returns up to six passages. Embeddings run locally in short-lived workers using [all-MiniLM-L6-v2](https://huggingface.co/Xenova/all-MiniLM-L6-v2). Always consult the full approved source before acting.
-- `memory_propose` takes a `path` and complete Markdown `text` up to 64 KiB. Use `knowledge/global/slug.md` or `knowledge/owner/repo/slug.md`. Submit durable guidance only. Never include secrets, scratch output, reports or transcripts.
+- `memory_propose` takes `path`, complete UTF-8 `text` up to 64 KiB and a `base` version. Use the version from `memory_context` for that path. Use `new` for new knowledge under `knowledge/global/slug.md` or `knowledge/owner/repo/slug.md`. Schedule proposals require a matching base and an existing supported path. Keep secrets, reports, transcripts and execution state out of proposals.
 
 Scope filters guide retrieval. They do not provide access control. Clients decide whether to consult MCP instructions.
 
@@ -50,7 +50,7 @@ The receiving agent calls `memory_resume` with `{"repo":"org/api","task":"pr-123
 
 Keep handoffs under 8 KiB. Include scope, evidence, unresolved issues and the next step. Omit secrets, customer data and transcripts. The current summary is available to other local clients for seven days after the last update. The service stores it under `state/handoffs` outside Git and Qdrant, and removes expired entries during sync. No external messages are sent. Use `memory_propose` for durable decisions.
 
-On an installed host, `make upgrade-ai-memory-service` replaces only the Go executable and restarts the memory API. Refresh older agent sessions to rediscover the tool list.
+On an installed host, `make upgrade-ai-memory-service` updates the Go executable and service unit, provisions the schedule cache and restarts the memory API. Refresh older agent sessions to rediscover the tool list.
 
 ## Learning from previous reviews
 
@@ -86,9 +86,37 @@ sudo -u ai-memory cat "$dir/pending/$id.json"
 sudo -u ai-memory mv -n "$dir/pending/$id.json" "$dir/approved/"
 ```
 
-Every five minutes the daemon fetches the private repository, fast-forwards its clone and saves approved records to Qdrant. It exports complete Markdown files to `knowledge/`, commits only the changed approved paths and pushes to `main`. Only the service should write this directory. Review changes to the backup repository as trusted input. Changing a backed-up file directly can cause the service to restore the Qdrant version over that edit.
+Every five minutes the daemon fetches the private repository, fast-forwards its clone and checks the content IDs and base versions in the approved queue. Competing or stale edits move to `state/conflicts/` for a new review. Read the current record, reconcile differences and submit a fresh proposal. The daemon saves the accepted documents to Qdrant, exports only approved paths, and pushes to `main`. A failed push leaves the approval available for retry. Never edit an exported record directly. Qdrant will restore its own version.
 
-Schedule files follow the opposite direction. The desktop checkout owns job changes. After review, commit and push them from that checkout. The service indexes only `repositories.csv` and the four jobs' `RUNBOOK.md`, `JOB.md` and `WATCH.md` files from Git. The service never reads live job state or updates active timers. Never force-add generated files to the schedule checkout.
+## Schedule definitions
+
+Use the same proposal and human approval process for the following 11 records.
+
+| Scope | Records |
+|---|---|
+| All jobs | `repositories.csv` |
+| `sw-cve-fixer` and `sw-gha-watcher` | Each has `JOB.md`, `WATCH.md` and `RUNBOOK.md` |
+| `sw-graalvm-sync` | `JOB.md` and `RUNBOOK.md` |
+| `cleanup` | `RUNBOOK.md` and `policy.json` |
+
+Inspect repository scope, reviewer names, approval policy and deletion thresholds as permission-sensitive changes. The CSV validator checks the existing Apache and SkyAPM scope, unique order, branches, approval modes and reviewers. The cleanup validator accepts exactly the predefined positive integer settings. Scripts, timer calendars, unit templates, secrets, execution state and reports cannot be proposed as scheduling records. Maintain executable code and timers in Git. Keep state and reports local.
+
+On first installation a trusted backup containing schedules must include the complete set. Before upgrading an older installation, extract its existing cleanup thresholds into `cleanup/policy.json` and deploy the matching runtime scripts. The daemon imports a full set when no schedule records exist. A partial Qdrant set stops synchronization and requires recovery. A knowledge-only installation can omit all eleven paths.
+
+After successful backup and indexing the service publishes the complete generation under `/var/cache/ai-memory-schedules`. The installer grants the desktop group read access. A manifest switches to the new generation atomically. Each successful sync refreshes its verification time. Old generations stay available for runs that already started.
+
+At dispatch the scheduler fetches the full definitions with `memory_context` and `memory_read`, compares versions and file contents, and checks the generation digest. Agents receive the approved prompt with pinned runbook and repository paths. The Actions helper rejects an outdated pin. Cleanup reads only validated numeric policy values into fixed variables. When the bridge is unreachable or initializing, the scheduler can use a verified generation less than 15 minutes old. Missing data, a future date, corruption, an expired cache or a persistent disagreement stops dispatch. Semantic search never supplies job instructions.
+
+Check the installed scheduler without triggering a job.
+
+```sh
+cd ~/workspaces/schedules
+python3 -I schedule.py check
+python3 -I sw-gha-watcher/audit.py targets
+cleanup/run.sh --check-policy
+```
+
+Run `./use-runtime-checkout.sh` in a clean scheduler checkout to hide exported documents with Git sparse checkout. Scripts, systemd units and ignored runtime data remain in place. The service uses its own full clone. The user checkout can lag the latest backup commit. Fast-forward before changing scripts or timers.
 
 ## Recovery and verification
 

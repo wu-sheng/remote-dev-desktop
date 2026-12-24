@@ -27,6 +27,7 @@ fi
 "${root[@]}" install -d -m755 "$bin"
 "${root[@]}" install -d -m750 -o root -g ai-memory "$cfg" "$home/models"
 "${root[@]}" install -d -m700 -o ai-memory -g ai-memory "$home" "$home/qdrant" "$home/state" "$home/state/pending" "$home/state/approved"
+"${root[@]}" install -d -m2750 -o ai-memory -g "$(id -gn)" /var/cache/ai-memory-schedules
 if ! "${root[@]}" test -s "$cfg/qdrant.env"; then
     printf 'QDRANT__SERVICE__API_KEY=%s\n' "$(openssl rand -hex 32)" > "$tmp/qdrant.env"
     "${root[@]}" install -o root -g ai-memory -m640 "$tmp/qdrant.env" "$cfg/"

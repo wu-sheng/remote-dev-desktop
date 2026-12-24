@@ -23,6 +23,7 @@ type service struct {
 	revision  string
 	lastSync  time.Time
 	slots     chan struct{}
+	cache     string
 }
 
 func git(args ...string) (string, error) {
@@ -46,7 +47,7 @@ func sources() (map[string]string, map[string]string, error) {
 	}
 	jobs, knowledge := map[string]string{}, map[string]string{}
 	for _, p := range strings.Split(files, "\x00") {
-		if p != "repositories.csv" && !jobFile.MatchString(p) && !knowledgePath(p) {
+		if !schedulePath(p) && !knowledgePath(p) {
 			continue
 		}
 		text, err := git("show", "HEAD:"+p)
@@ -62,7 +63,7 @@ func sources() (map[string]string, map[string]string, error) {
 	return jobs, knowledge, nil
 }
 
-// Keep one complete Markdown file per approved record. Never add an entire
+// Keep one complete file per approved record. Never add an entire
 // directory, and never interpret a missing database row as a Git deletion.
 func backup(docs, previous map[string]string) error {
 	root, err := os.OpenRoot("backup")
@@ -72,7 +73,7 @@ func backup(docs, previous map[string]string) error {
 	defer root.Close()
 	var changed []string
 	for p, text := range docs {
-		if !knowledgePath(p) {
+		if !knowledgePath(p) && !schedulePath(p) {
 			return errors.New("unsafe document path")
 		}
 		if previous[p] == text {
@@ -110,7 +111,7 @@ func backup(docs, previous map[string]string) error {
 		if _, err = git(append([]string{"add", "-f", "--"}, changed...)...); err != nil {
 			return err
 		}
-		if _, err = git(append([]string{"-c", "user.name=AI Memory", "-c", "user.email=ai-memory@localhost", "commit", "--only", "-m", "Back up approved engineering knowledge", "--"}, changed...)...); err != nil {
+		if _, err = git(append([]string{"-c", "user.name=AI Memory", "-c", "user.email=ai-memory@localhost", "commit", "--only", "-m", "Back up approved memory records", "--"}, changed...)...); err != nil {
 			return err
 		}
 	}
@@ -144,51 +145,54 @@ func (s *service) sync() error {
 	if err != nil {
 		return err
 	}
-	// Restore missing records idempotently, including after an interrupted import.
+	// Bootstrap from the trusted backup only before the first schedule import.
+	// A missing individual policy must never fall back to a hand-edited Git file.
+	count := 0
+	for _, p := range schedulePaths {
+		if _, ok := docs[p]; ok {
+			count++
+		}
+	}
+	if count > 0 && count != len(schedulePaths) {
+		return errors.New("incomplete Qdrant schedules, repair before dispatch")
+	}
+	for p, text := range jobs {
+		previous[p] = text
+	}
+	var seed []document
+	if count == 0 && len(jobs) > 0 {
+		if _, err = scheduleRevision(jobs); err != nil {
+			return err
+		}
+		for p, text := range jobs {
+			seed = append(seed, document{p, text})
+			docs[p] = text
+		}
+	}
+	if err = s.db.saveAll(seed); err != nil {
+		return err
+	}
 	for p, text := range previous {
-		if _, ok := docs[p]; !ok {
+		if _, ok := docs[p]; !ok && knowledgePath(p) {
 			if err = s.db.save(document{p, text}); err != nil {
 				return err
 			}
 			docs[p] = text
 		}
 	}
-	var approved []string
 	if remoteErr == nil {
-		entries, err := os.ReadDir("state/approved")
+		approved, err := applyApproved(docs, s.db.saveAll)
 		if err != nil {
 			return err
 		}
-		for _, entry := range entries {
-			if !entry.Type().IsRegular() || !strings.HasSuffix(entry.Name(), ".json") {
-				continue
-			}
-			path := filepath.Join("state/approved", entry.Name())
-			data, err := os.ReadFile(path)
-			if err != nil {
-				return err
-			}
-			var d document
-			if err = json.Unmarshal(data, &d); err != nil {
-				return err
-			}
-			if err = s.db.save(d); err != nil {
-				return err
-			}
-			docs[d.Path] = d.Text
-			approved = append(approved, path)
+		if err = backup(docs, previous); err != nil {
+			return err
 		}
-		remoteErr = backup(docs, previous)
-		if remoteErr == nil {
-			for _, path := range approved {
-				if err = os.Remove(path); err != nil {
-					return err
-				}
+		for _, path := range approved {
+			if err = os.Remove(path); err != nil {
+				return err
 			}
 		}
-	}
-	for p, text := range jobs {
-		docs[p] = text
 	}
 	data, err := json.Marshal(docs)
 	if err != nil {
@@ -216,8 +220,14 @@ func (s *service) sync() error {
 		}
 	}
 	if remoteErr == nil {
+		at := time.Now()
+		if s.cache != "" && (count > 0 || len(jobs) > 0) {
+			if err = publishSchedules(s.cache, docs, at); err != nil {
+				return err
+			}
+		}
 		s.mu.Lock()
-		s.lastSync = time.Now().UTC()
+		s.lastSync = at.UTC()
 		s.mu.Unlock()
 	}
 	return remoteErr
@@ -233,4 +243,61 @@ func (s *service) refresh() {
 		}
 		time.Sleep(delay)
 	}
+}
+
+// Reject stale or competing edits independently of unrelated approved records.
+// A retry after a successful write but failed push is idempotent.
+func applyApproved(docs map[string]string, save func([]document) error) ([]string, error) {
+	entries, err := os.ReadDir("state/approved")
+	if err != nil {
+		return nil, err
+	}
+	var applied []string
+	var batch []document
+	counts := map[string]int{}
+	candidates := map[string]proposal{}
+	for _, entry := range entries {
+		if !entry.Type().IsRegular() || !strings.HasSuffix(entry.Name(), ".json") {
+			continue
+		}
+		path := filepath.Join("state/approved", entry.Name())
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil, err
+		}
+		var p proposal
+		if json.Unmarshal(data, &p) != nil || entry.Name() != pointID(string(data))+".json" || validateDocument(p.document) != nil {
+			return nil, fmt.Errorf("invalid approval %s", entry.Name())
+		}
+		candidates[path] = p
+		counts[p.Path]++
+	}
+	for path, p := range candidates {
+		prev, exists := docs[p.Path]
+		base := "new"
+		if exists {
+			base = pointID(prev)
+		}
+		if p.Text != prev && (p.Base != base || counts[p.Path] > 1 || schedulePath(p.Path) && !exists) {
+			if err := os.MkdirAll("state/conflicts", 0700); err != nil {
+				return nil, err
+			}
+			if err := os.Rename(path, filepath.Join("state/conflicts", filepath.Base(path))); err != nil {
+				return nil, err
+			}
+			log.Printf("approval needs review: %s", filepath.Base(path))
+			continue
+		}
+		if prev != p.Text {
+			batch = append(batch, p.document)
+		}
+		applied = append(applied, path)
+	}
+	if err = save(batch); err != nil {
+		return nil, err
+	}
+	for _, d := range batch {
+		docs[d.Path] = d.Text
+	}
+	return applied, nil
 }
