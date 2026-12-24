@@ -153,7 +153,9 @@ func (s *service) sync() error {
 			count++
 		}
 	}
-	if count > 0 && count != len(schedulePaths) {
+	_, auditLive := docs[auditRunbook]
+	_, auditBackedUp := jobs[auditRunbook]
+	if count == 0 && auditLive || count > 0 && (count != len(schedulePaths) || auditBackedUp && !auditLive) {
 		return errors.New("incomplete Qdrant schedules, repair before dispatch")
 	}
 	for p, text := range jobs {
@@ -278,7 +280,7 @@ func applyApproved(docs map[string]string, save func([]document) error) ([]strin
 		if exists {
 			base = pointID(prev)
 		}
-		if p.Text != prev && (p.Base != base || counts[p.Path] > 1 || schedulePath(p.Path) && !exists) {
+		if p.Text != prev && (p.Base != base || counts[p.Path] > 1 || schedulePath(p.Path) && !exists && !canAddSchedule(p.Path, docs)) {
 			if err := os.MkdirAll("state/conflicts", 0700); err != nil {
 				return nil, err
 			}

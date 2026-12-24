@@ -92,7 +92,7 @@ Every five minutes the daemon fetches the private repository, fast-forwards its 
 
 For scheduler setup, changes or recovery, start with `memory_context` using `{"task":"schedule"}`. Omit `job` so discovery also works before a new job exists. Read `knowledge/global/scheduler-setup.md` when listed. Then query an existing job by name to get its current definitions and versions. Adding a new job requires extending the service and launcher path lists before enabling a timer.
 
-Use the same proposal and human approval process for the following 11 records.
+Use the same proposal and human approval process for the 11 baseline records and the optional weekly audit.
 
 | Scope | Records |
 |---|---|
@@ -100,10 +100,13 @@ Use the same proposal and human approval process for the following 11 records.
 | `sw-cve-fixer` and `sw-gha-watcher` | Each has `JOB.md`, `WATCH.md` and `RUNBOOK.md` |
 | `sw-graalvm-sync` | `JOB.md` and `RUNBOOK.md` |
 | `cleanup` | `RUNBOOK.md` and `policy.json` |
+| `memory-audit` | Optional self-contained `RUNBOOK.md` for weekly review |
 
 Inspect repository scope, reviewer names, approval policy and deletion thresholds as permission-sensitive changes. The CSV validator checks the existing Apache and SkyAPM scope, unique order, branches, approval modes and reviewers. The cleanup validator accepts exactly the predefined positive integer settings. Scripts, timer calendars, unit templates, secrets, execution state and reports cannot be proposed as scheduling records. Maintain executable code and timers in Git. Keep state and reports local.
 
-On first installation a trusted backup containing schedules must include the complete set. Before upgrading an older installation, extract its existing cleanup thresholds into `cleanup/policy.json` and deploy the matching runtime scripts. The daemon imports a full set when no schedule records exist. A partial Qdrant set stops synchronization and requires recovery. A knowledge-only installation can omit all eleven paths.
+On first installation a trusted backup containing schedules must include the complete set. Before upgrading an older installation, extract its existing cleanup thresholds into `cleanup/policy.json` and deploy the matching runtime scripts. The daemon imports a full set when no schedule records exist. A partial Qdrant set stops synchronization and requires recovery. A knowledge-only installation can omit all schedule paths.
+
+For a weekly audit, first deploy the compatible scheduler reader and service. An existing installation retains its baseline generation until a human approves `memory-audit/RUNBOOK.md` with base `new`. Only this extra schedule path supports new proposals and it requires the complete baseline. A missing audit record after backup stops refresh. The approved runbook doubles as the trigger, so it has no separate editable prompt. Verify the expanded snapshot and preview the pinned trigger before enabling the timer. Keep reports and progress local. The job reports recommendations for human review and cannot confer approval.
 
 After successful backup and indexing the service publishes the complete generation under `/var/cache/ai-memory-schedules`. The installer grants the desktop group read access. A manifest switches to the new generation atomically. Each successful sync refreshes its verification time. Old generations stay available for runs that already started.
 

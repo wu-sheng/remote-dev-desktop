@@ -80,7 +80,7 @@ func pointID(key string) string {
 
 var name = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}$`)
 var repoName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,99}/[a-zA-Z0-9][a-zA-Z0-9_.-]{0,99}$`)
-var jobFile = regexp.MustCompile(`^(sw-cve-fixer|sw-gha-watcher|sw-graalvm-sync|cleanup)/(JOB|RUNBOOK|WATCH)\.md$`)
+var jobFile = regexp.MustCompile(`^(sw-cve-fixer|sw-gha-watcher|sw-graalvm-sync|memory-audit|cleanup)/(JOB|RUNBOOK|WATCH)\.md$`)
 
 func knowledgePath(path string) bool {
 	scope, id, ok := strings.Cut(strings.TrimPrefix(path, "knowledge/"), "/")

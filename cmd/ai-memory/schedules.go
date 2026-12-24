@@ -26,7 +26,34 @@ var schedulePaths = []string{
 	"sw-graalvm-sync/JOB.md", "sw-graalvm-sync/RUNBOOK.md",
 }
 
-func schedulePath(path string) bool { return slices.Contains(schedulePaths, path) }
+// The weekly audit has one self-contained trigger. Existing installations
+// keep their exact snapshot digest until its first approved publication.
+const auditRunbook = "memory-audit/RUNBOOK.md"
+
+func schedulePath(path string) bool {
+	return path == auditRunbook || slices.Contains(schedulePaths, path)
+}
+
+func activeSchedules(docs map[string]string) []string {
+	if _, ok := docs[auditRunbook]; !ok {
+		return schedulePaths
+	}
+	paths := append(slices.Clone(schedulePaths), auditRunbook)
+	slices.Sort(paths)
+	return paths
+}
+
+func canAddSchedule(path string, docs map[string]string) bool {
+	if path != auditRunbook {
+		return false
+	}
+	for _, p := range schedulePaths {
+		if _, ok := docs[p]; !ok {
+			return false
+		}
+	}
+	return true
+}
 
 func validateDocument(d document) error {
 	if !utf8.ValidString(d.Text) || strings.ContainsRune(d.Text, 0) || strings.TrimSpace(d.Text) == "" || len(d.Text) > 65536 {
@@ -117,7 +144,7 @@ const scheduleCache = "/var/cache/ai-memory-schedules"
 
 func scheduleRevision(docs map[string]string) (string, error) {
 	h := sha256.New()
-	for _, p := range schedulePaths {
+	for _, p := range activeSchedules(docs) {
 		if err := validateDocument(document{p, docs[p]}); err != nil {
 			return "", fmt.Errorf("%s: %w", p, err)
 		}
@@ -145,7 +172,7 @@ func publishSchedules(root string, docs map[string]string, at time.Time) error {
 			return err
 		}
 		defer os.RemoveAll(tmp)
-		for _, p := range schedulePaths {
+		for _, p := range activeSchedules(docs) {
 			path := filepath.Join(tmp, p)
 			if err = os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 				return err
@@ -154,7 +181,11 @@ func publishSchedules(root string, docs map[string]string, at time.Time) error {
 				return err
 			}
 		}
-		for _, dir := range []string{"cleanup", "sw-cve-fixer", "sw-gha-watcher", "sw-graalvm-sync", "."} {
+		dirs := map[string]bool{".": true}
+		for _, p := range activeSchedules(docs) {
+			dirs[filepath.Dir(p)] = true
+		}
+		for dir := range dirs {
 			if err = os.Chmod(filepath.Join(tmp, dir), 0750); err != nil {
 				return err
 			}
@@ -165,7 +196,7 @@ func publishSchedules(root string, docs map[string]string, at time.Time) error {
 	} else if err != nil {
 		return err
 	}
-	for _, p := range schedulePaths {
+	for _, p := range activeSchedules(docs) {
 		data, err := os.ReadFile(filepath.Join(dst, p))
 		if err != nil || string(data) != docs[p] {
 			return fmt.Errorf("cache mismatch: %s", p)

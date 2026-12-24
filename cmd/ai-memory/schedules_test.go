@@ -126,3 +126,65 @@ func TestScheduleApprovals(t *testing.T) {
 		t.Fatal(err, jobs)
 	}
 }
+
+func TestOptionalAuditSchedule(t *testing.T) {
+	fixture(t)
+	docs := schedules()
+	s := service{docs: docs, revision: "snapshot"}
+	old, err := scheduleRevision(docs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := publishSchedules(dir, docs, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"memory-audit/JOB.md", "memory-audit/WATCH.md", "memory-audit/state.json", "memory-audit/run.sh"} {
+		if _, err := s.call("memory_propose", arguments{Path: p, Text: "run", Base: "new"}); err == nil {
+			t.Fatal(p)
+		}
+	}
+	a := arguments{Path: auditRunbook, Text: "report only", Base: "new"}
+	empty := service{docs: map[string]string{}, revision: "empty"}
+	if _, err := empty.call("memory_propose", a); err == nil {
+		t.Fatal("missing baseline")
+	}
+	result, err := s.call("memory_propose", a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := strings.TrimPrefix(result.(string), "Pending human review: ") + ".json"
+	if err = os.Rename("state/pending/"+file, "state/approved/"+file); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = applyApproved(docs, func([]document) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.call("memory_propose", a); err == nil {
+		t.Fatal("reused new base")
+	}
+	if _, err = s.call("memory_context", arguments{Job: "memory-audit"}); err != nil {
+		t.Fatal(err)
+	}
+	if err = publishSchedules(dir, docs, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	version, err := scheduleRevision(docs)
+	if err != nil || version == old {
+		t.Fatal("missing audit generation", err)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, version, auditRunbook))
+	if err != nil || string(data) != a.Text {
+		t.Fatal(err)
+	}
+	if _, err = os.Stat(filepath.Join(dir, old, auditRunbook)); !os.IsNotExist(err) {
+		t.Fatal("old snapshot changed")
+	}
+	if err = backup(docs, nil); err != nil {
+		t.Fatal(err)
+	}
+	jobs, _, err := sources()
+	if err != nil || jobs[auditRunbook] != a.Text {
+		t.Fatal("restore", err)
+	}
+}
