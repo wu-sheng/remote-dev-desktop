@@ -945,6 +945,20 @@ test("a folder dropped is refused, not uploaded as an empty file", async () => {
   assert.equal(u.xhrs.length, 0);
 });
 
+test("large files have one native download link and no separate download button", async () => {
+  const t = setup();
+  const files = [{ name: "large file.bin", size: 8 * 1024 * 1024 }];
+  await t.openOn([xfer({ id: ID.dl, kind: "download", access: "download", session_id: "s", files })], ID.dl);
+  const row = fileRow(t, files[0].name);
+  const links = row.querySelectorAll("a");
+  assert.equal(links.length, 1);
+  assert.equal(hiddenUp(links[0]), false);
+  assert.equal(links[0].textContent, "Download");
+  assert.equal(links[0].getAttribute("href"), "/desk-api/transfers/" + ID.dl + "/files/large%20file.bin");
+  assert.equal(links[0].getAttribute("download"), files[0].name);
+  assert.ok(row.querySelectorAll("button").every((b) => !/download/i.test(b.textContent)));
+});
+
 test("downloads: one file, several one by one, or one ZIP; Done tells the agent", async () => {
   const t = setup();
   await t.openOn(fixture(), ID.dl);

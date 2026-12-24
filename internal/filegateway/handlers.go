@@ -2,6 +2,7 @@ package filegateway
 
 import (
 	"archive/zip"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 )
 
 // view is a Transfer as the API returns it; directory only on the agent routes, shared_path
@@ -190,20 +192,17 @@ func (g *gateway) canPut(sc scope, r *record, name string) (int, string) {
 	return 0, ""
 }
 
-func (g *gateway) acquire() bool {
-	select {
-	case g.sem <- struct{}{}:
-		return true
-	default:
-		return false
-	}
-}
-
-func (g *gateway) release() { <-g.sem }
-
 // begin takes a data-transfer slot and marks the record busy, after check passes.
 func (g *gateway) begin(w http.ResponseWriter, r *http.Request, sc scope, check func(*record) (int, string)) (*record, func()) {
-	if !g.acquire() {
+	// Partial reads should not occupy the slots for uploads and streamed ZIPs.
+	slots := g.sem
+	if r.Method == http.MethodGet && r.PathValue("name") != "" && r.Header.Get("Range") != "" {
+		slots = g.ranges
+	}
+	select {
+	case slots <- struct{}{}:
+	default:
+		w.Header().Set("Retry-After", "1")
 		writeErr(w, http.StatusTooManyRequests, "too many transfers in progress")
 		return nil, nil
 	}
@@ -214,7 +213,7 @@ func (g *gateway) begin(w http.ResponseWriter, r *http.Request, sc scope, check 
 		code, msg = check(rec)
 	}
 	if code != 0 {
-		g.release()
+		<-slots
 		writeErr(w, code, msg)
 		return nil, nil
 	}
@@ -223,7 +222,7 @@ func (g *gateway) begin(w http.ResponseWriter, r *http.Request, sc scope, check 
 		g.mu.Lock()
 		rec.busy--
 		g.mu.Unlock()
-		g.release()
+		<-slots
 	}
 }
 
@@ -372,6 +371,11 @@ func (g *gateway) getFile(w http.ResponseWriter, r *http.Request, sc scope) {
 	h := w.Header()
 	h.Set("Content-Type", "application/octet-stream")
 	h.Set("Content-Disposition", attachment(name))
+	// Pin range requests to one file version, including replacements within
+	// Last-Modified's one-second resolution. openRegular checked the stat type.
+	st := fi.Sys().(*syscall.Stat_t)
+	version := fmt.Sprintf("%d:%d:%d:%d:%v", st.Dev, st.Ino, fi.Size(), fi.ModTime().UnixNano(), st.Ctim)
+	h.Set("ETag", fmt.Sprintf(`"%x"`, sha256.Sum256([]byte(version))))
 	http.ServeContent(w, r, "", fi.ModTime(), f)
 }
 

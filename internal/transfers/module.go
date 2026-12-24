@@ -73,6 +73,7 @@ func (m *Module) Register(mux *http.ServeMux) {
 type route struct {
 	path, query string
 	download    bool
+	file        bool // individual file reads support byte ranges, streamed ZIPs do not
 	json        bool // the request has a JSON body
 	raw         bool // the request has a raw body (a file)
 }
@@ -174,8 +175,8 @@ func parse(r *http.Request) (route, *routeError) {
 		switch m {
 		case http.MethodPut:
 			rt.raw = true
-		case http.MethodGet:
-			rt.download = true
+		case http.MethodGet, http.MethodHead:
+			rt.download, rt.file = true, true
 		case http.MethodDelete:
 		default:
 			return route{}, errNoMethod
@@ -284,7 +285,18 @@ func (m *Module) rewrite(pr *httputil.ProxyRequest) {
 			out.Header.Set("Content-Type", ct)
 		}
 	}
-	if in.Method != http.MethodGet {
+	// One range per request keeps the response a single attachment. Ignore
+	// multipart or ambiguous requests and let the client see a full 200.
+	if rt.file && in.Method == http.MethodGet {
+		ranges, validators := in.Header.Values("Range"), in.Header.Values("If-Range")
+		if len(ranges) == 1 && len(validators) <= 1 && strings.HasPrefix(ranges[0], "bytes=") && !strings.Contains(ranges[0], ",") {
+			out.Header.Set("Range", ranges[0])
+			if len(validators) == 1 {
+				out.Header.Set("If-Range", validators[0])
+			}
+		}
+	}
+	if in.Method != http.MethodGet && in.Method != http.MethodHead {
 		// Checked by checkOrigin: the files service may check them again.
 		out.Header.Set(CSRFHeader, "1")
 		out.Header.Set("Origin", in.Header.Get("Origin"))
@@ -392,7 +404,7 @@ func checkOrigin(r *http.Request) error {
 	origin := r.Header.Get("Origin")
 	sameSite := func() bool { return origin == "https://"+host || loopback(host) && origin == "http://"+host }
 	site := r.Header.Get("Sec-Fetch-Site")
-	if r.Method == http.MethodGet {
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
 		if origin != "" && !sameSite() {
 			return errors.New("refused: the request comes from another site")
 		}

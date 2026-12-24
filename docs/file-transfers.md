@@ -71,7 +71,8 @@ under Shared folders too and keep working as before, Complete included.
 - **Downloading.** Pick files and download them one at a time, or as one ZIP that the gateway
   streams while it builds it. A snapshot of more than 50 files downloads as a ZIP only. **Done**
   marks it completed and tells the agent. The browser cannot add, remove or change files in
-  a download.
+  a download. **Download** opens a standard attachment link so the browser or its configured
+  download manager handles the transfer. Single files support resuming with byte ranges.
 - **Shared folders** stay active until **Unmount**, Delete or expiry. **Mount again** gives
   the folder a new id. Every link with the old id stops working for good.
 - **Delete** removes a transfer and its files at once, including one an agent made.
@@ -162,7 +163,8 @@ meta/<id>.json           each transfer's record, written atomically
 | --- | --- |
 | Size of one file | 5 GiB |
 | Free space kept on the filesystem | 5 GiB. An upload that would go below it is refused with `507` |
-| Transfers streaming at once | 4. More get `429`. A ZIP counts as one |
+| Ordinary transfers streaming at once | 4. A streamed ZIP counts as one. A full pool returns `429` with `Retry-After` |
+| Single-file range reads | 16 separate slots across clients. A full pool returns `429` with `Retry-After` |
 | Files in an upload request or shared folder | `max_files`, at most 50 files. A request may set `max_files` above 50 only if it accepts `.zip`. Then one archive completes it |
 | Files in a download snapshot | 200. Above 50, ZIP download only |
 | Expiry | 336 hours (14 days) by default and at most, counted from creation. A sensitive transfer gets at most 24 hours, 24 by default |
@@ -257,7 +259,8 @@ desktop-server's `transfers` module proxies `/desk-api/transfers` to the socket.
 uploads and downloads in both directions. It checks every path segment and rebuilds the path
 and the ZIP query. It passes on only the headers a call needs, never cookies, authorization or
 `X-File-Session`. Every change needs `X-Desk-Request: 1` and this site's exact `Origin`. A read
-from another site, a demo's subdomain included, is refused.
+from another site, a demo's subdomain included, is refused. Download managers still need a
+valid desktop sign-in. A link alone grants no access. Generated ZIPs cannot be resumed.
 
 `P` is `/desk-api/transfers`. Errors are `{"error": "…"}`.
 
@@ -267,7 +270,8 @@ from another site, a demo's subdomain included, is refused.
 | `POST P` with a Create | the new Transfer (`201`) |
 | `GET P/{id}` | a Transfer |
 | `PUT P/{id}/files/{name}` with the raw file and its `Content-Length` | the updated Transfer |
-| `GET P/{id}/files/{name}` | the file, as an attachment |
+| `HEAD P/{id}/files/{name}` | size, `Accept-Ranges: bytes` and a version `ETag` |
+| `GET P/{id}/files/{name}` | the file as an attachment. A single byte range returns `206` when satisfiable. Use `If-Range` with the ETag to resume. A stale validator returns the entire file with `200` |
 | `GET P/{id}/zip?name=a&name=b` | a streamed ZIP of those files. Without `name`, all files |
 | `DELETE P/{id}/files/{name}` | the updated Transfer. Uploads and folders only, while active |
 | `POST P/{id}/complete` | the Transfer: Complete for an upload, Done for a download |

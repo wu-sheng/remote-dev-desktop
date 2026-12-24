@@ -475,3 +475,33 @@ func TestStorageSymlinkRefused(t *testing.T) {
 		t.Fatal("relative root accepted")
 	}
 }
+
+func TestIndependentRangeCapacity(t *testing.T) {
+	x := newTest(t)
+	m := x.must(201, "POST", Q, sessA, map[string]any{"title": "Test", "kind": "mount", "access": "both"})
+	path := P + "/" + m["id"].(string) + "/files/test.txt"
+	x.must(200, "PUT", path, "", "hello")
+	read := func() *httptest.ResponseRecorder {
+		req := httptest.NewRequest("GET", path, nil)
+		req.Header.Set("Range", "bytes=1-2")
+		rec := httptest.NewRecorder()
+		x.handler.ServeHTTP(rec, req)
+		return rec
+	}
+	for range cap(x.sem) {
+		x.sem <- struct{}{}
+	}
+	if r := read(); r.Code != 206 || r.Body.String() != "el" || len(x.ranges) != 0 {
+		t.Fatal("range failed or slot not released")
+	}
+	for range cap(x.sem) {
+		<-x.sem
+	}
+	for range cap(x.ranges) {
+		x.ranges <- struct{}{}
+	}
+	if r := read(); r.Code != 429 || r.Header().Get("Retry-After") == "" {
+		t.Fatal("expected retry when range slots are full")
+	}
+	x.must(200, "GET", path, "", nil)
+}

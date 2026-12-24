@@ -36,7 +36,8 @@ const (
 type limits struct {
 	maxFileBytes      int64 // per file
 	reserveBytes      int64 // free space kept on the filesystem
-	maxConcurrent     int   // simultaneous data transfers (a zip counts once)
+	maxConcurrent     int   // simultaneous ordinary transfers (a zip counts once)
+	maxRanges         int   // separate slots for parallel file reads
 	maxUploadFiles    int   // files per upload request or mount (default max_files)
 	maxDownloadFiles  int   // files per download snapshot (above maxUploadFiles: zip only)
 	maxRequestFiles   int   // max_files of an upload request answered with one archive
@@ -49,7 +50,7 @@ type limits struct {
 
 func productionLimits() limits {
 	return limits{
-		maxFileBytes: 5 << 30, reserveBytes: 5 << 30, maxConcurrent: 4,
+		maxFileBytes: 5 << 30, reserveBytes: 5 << 30, maxConcurrent: 4, maxRanges: 16,
 		maxUploadFiles: 50, maxDownloadFiles: 200, maxRequestFiles: 10000,
 		defaultTTLHours: 336, maxTTLHours: 336, maxSensitiveHours: 24,
 		stagingMaxAge: time.Hour, maxListed: 10000,
@@ -62,6 +63,7 @@ type gateway struct {
 	now       func() time.Time
 	freeSpace func(path string) (int64, error)
 	sem       chan struct{}
+	ranges    chan struct{}
 	handler   http.Handler
 
 	mu       sync.Mutex

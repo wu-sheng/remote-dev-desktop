@@ -72,7 +72,8 @@ func newGateway(root string, lim limits) (*gateway, error) {
 	}
 	g := &gateway{
 		root: root, lim: lim, now: time.Now, freeSpace: statfsFree,
-		sem: make(chan struct{}, lim.maxConcurrent), recs: map[string]*record{}, partials: map[string]bool{},
+		sem: make(chan struct{}, lim.maxConcurrent), ranges: make(chan struct{}, lim.maxRanges),
+		recs: map[string]*record{}, partials: map[string]bool{},
 	}
 	g.load()
 	g.handler = g.routes()
