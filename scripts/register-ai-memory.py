@@ -18,7 +18,7 @@ def verify():
     request = "".join(json.dumps(dict(m, jsonrpc="2.0", id=i)) + "\n"
                       for i, m in enumerate(messages, 1))
     result = subprocess.check_output([BINARY, "mcp"], input=request, text=True, timeout=10)
-    _, tools, context = [json.loads(line)["result"] for line in result.splitlines()]
+    init, tools, context = [json.loads(line)["result"] for line in result.splitlines()]
     names = {t["name"] for t in tools["tools"]}
     if not {"memory_context", "memory_search", "memory_read", "memory_propose",
             "memory_handoff", "memory_resume"} <= names:
@@ -26,6 +26,9 @@ def verify():
     if context["isError"]:
         return False
     info = json.loads(context["content"][0]["text"])
+    guidance = info.get("maintenance")
+    if not guidance or guidance not in init.get("instructions", ""):
+        raise ValueError("Missing or inconsistent memory maintenance guidance")
     print(f'{len(info["documents"])} documents, last backup sync {info["last_backup_sync"]}')
     return True
 

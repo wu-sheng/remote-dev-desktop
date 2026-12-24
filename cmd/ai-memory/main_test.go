@@ -246,3 +246,23 @@ func TestHandoff(t *testing.T) {
 		t.Fatal("expiry", entries, err)
 	}
 }
+
+func TestMaintenanceGuidance(t *testing.T) {
+	s := &service{revision: "test", docs: map[string]string{"knowledge/org/repo/architecture.md": "overview"}}
+	init := s.handle(request{Method: "initialize"})["result"].(object)
+	for _, args := range []arguments{{}, {Repo: "org/repo", Task: "implement"}, {Job: "cleanup"}} {
+		result, err := s.call("memory_context", args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		guide, ok := result.(object)["maintenance"].(string)
+		if !ok || !strings.Contains(init["instructions"].(string), guide) {
+			t.Fatal("context guidance missing from initialization")
+		}
+		for _, key := range []string{"adding", "updates", "stabilized", "conflicts", "retiring", "human review", "Never self-approve", "Unattended"} {
+			if !strings.Contains(guide, key) {
+				t.Errorf("missing %q", key)
+			}
+		}
+	}
+}

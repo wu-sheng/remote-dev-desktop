@@ -52,6 +52,20 @@ Keep handoffs under 8 KiB. Include scope, evidence, unresolved issues and the ne
 
 On an installed host, `make upgrade-ai-memory-service` replaces only the Go executable and restarts the memory API. Refresh older agent sessions to rediscover the tool list.
 
+## When to ask about memory changes
+
+The MCP server sends maintenance guidance at initialization and repeats it in the `maintenance` field of every `memory_context` result. Read the repository’s `architecture.md` when present. It gives a starting point for any task. Verify its pinned snapshot against the branch and applicable root and nested instructions.
+
+Ask as soon as a conflict affects the current decision. Show both sources, the affected versions and what depends on the answer. Continue independent work while the decision is open. For other material changes, group suggestions into one question before handing off or finishing.
+
+- **Add** a lasting decision, interface, dependency or deployment constraint that another agent will need and existing records omit.
+- **Update** an existing record when behavior changes. When a component stabilizes, cite evidence such as an accepted contract, release or regression coverage. Ask whether to replace experimental caveats with the supported behavior, compatibility expectations and remaining exceptions.
+- **Retire** obsolete or duplicate advice after checking maintained branches and consumers. Propose the replacement or a short retirement note pointing to the current guidance. Preserve decisions that explain why the constraint existed. Physical deletion is outside the agent tools.
+
+Show the target path, repository, component, task scope, current wording, proposed change and supporting source. Reuse the existing path where possible. Keep shared rules in one place. For example, “The released API now supports retries and the integration tests cover reconnects. May I update the transport section in this project's architecture guide and keep the old warning only for clients before version 2?”
+
+Skip routine edits, transient incidents and guesses. Use handoffs for unfinished work. Scheduled agents should leave suggestions in their normal review output without blocking the job. After the user agrees, re-read the current version and stage the complete document via `memory_propose`. A changed base needs reconciliation. Agents must never approve their own proposals.
+
 ## Review and backup
 
 A proposal stays on disk until a human reviews it. Compare it with the current document before approving a replacement. With the ID returned by `memory_propose`, inspect the pending file. Only after approval, move it into the approved directory.
