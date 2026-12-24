@@ -90,6 +90,8 @@ Every five minutes the daemon fetches the private repository, fast-forwards its 
 
 ## Schedule definitions
 
+For scheduler setup, changes or recovery, start with `memory_context` using `{"task":"schedule"}`. Omit `job` so discovery also works before a new job exists. Read `knowledge/global/scheduler-setup.md` when listed. Then query an existing job by name to get its current definitions and versions. Adding a new job requires extending the service and launcher path lists before enabling a timer.
+
 Use the same proposal and human approval process for the following 11 records.
 
 | Scope | Records |

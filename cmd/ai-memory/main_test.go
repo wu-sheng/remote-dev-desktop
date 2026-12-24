@@ -280,3 +280,26 @@ func TestMaintenanceGuidance(t *testing.T) {
 		}
 	}
 }
+
+func TestSchedulerSetupDiscovery(t *testing.T) {
+	const path = "knowledge/global/scheduler-setup.md"
+	s := &service{revision: "test", docs: map[string]string{
+		path: `<!-- memory {"tasks":["schedule"]} -->`,
+	}}
+	for _, args := range []arguments{{Task: "schedule"}, {Repo: "org/new", Task: "schedule"}, {Job: "cleanup", Task: "schedule"}} {
+		result, err := s.call("memory_context", args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx := result.(object)
+		if !reflect.DeepEqual(ctx["documents"], []string{path}) || !strings.Contains(ctx["maintenance"].(string), path) {
+			t.Fatalf("missing setup guidance for %+v", args)
+		}
+	}
+	if _, err := s.call("memory_context", arguments{Job: "not-registered"}); err == nil || !strings.Contains(err.Error(), "task=schedule") {
+		t.Fatal("unregistered job needs a setup lookup hint")
+	}
+	if got := selected(s.docs, arguments{Task: "review"}); len(got) != 0 {
+		t.Fatal(got)
+	}
+}
