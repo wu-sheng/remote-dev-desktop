@@ -27,6 +27,31 @@ AoE registers `/opt/ai-memory/ai-memory mcp` globally. Start a fresh structured 
 
 Scope filters guide retrieval. They do not provide access control. Clients decide whether to consult MCP instructions.
 
+## Shared context and task handoffs
+
+Use `memory_context` with the canonical `repo` and an activity such as `review`, `merge`, `implement` or `design` in `task`. The response lists complete document paths and a content version for each. Read applicable guidance with `memory_read` before relying on search. Pass the same filters to `memory_search`. A `job` selects its current scheduler files, including its full runbook. Job names and activity names serve different purposes.
+
+An optional first line in Markdown narrows the audience for retrieval. A record shared by two repositories can use a single path under `knowledge/global/`.
+
+```markdown
+<!-- memory {"repos":["org/api","org/client"],"tasks":["review","design"]} -->
+# Network compatibility
+```
+
+Each listed activity matches independently. Omitting `tasks` includes all activities. Use `jobs` to target scheduler names. An explicit repository or job list takes precedence over the path. Without a list the existing global and per-repository paths apply. Calling context without filters returns the catalog. Filters are for relevance, and everyone with socket access can read the catalog.
+
+For a transfer between agents, use a specific work item ID as `task` on the two handoff tools. For example, a reviewer can call `memory_handoff` with this input.
+
+```json
+{"repo":"org/api","task":"pr-123","base":"new","text":"Reviewed the mixed-version request path. Client tests pass. Check the old-reader fixture next."}
+```
+
+The receiving agent calls `memory_resume` with `{"repo":"org/api","task":"pr-123"}`. It should verify the current branch and PR status before acting, and pass the returned `revision` as `base` on an update. A stale revision fails, so re-read the entry before merging changes. A handoff never grants permission to perform a new action.
+
+Keep handoffs under 8 KiB. Include scope, evidence, unresolved issues and the next step. Omit secrets, customer data and transcripts. The current summary is available to other local clients for seven days after the last update. The service stores it under `state/handoffs` outside Git and Qdrant, and removes expired entries during sync. No external messages are sent. Use `memory_propose` for durable decisions.
+
+On an installed host, `make upgrade-ai-memory-service` replaces only the Go executable and restarts the memory API. Refresh older agent sessions to rediscover the tool list.
+
 ## Review and backup
 
 A proposal stays on disk until a human reviews it. Compare it with the current document before approving a replacement. With the ID returned by `memory_propose`, inspect the pending file. Only after approval, move it into the approved directory.

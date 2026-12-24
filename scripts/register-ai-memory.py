@@ -20,7 +20,8 @@ def verify():
     result = subprocess.check_output([BINARY, "mcp"], input=request, text=True, timeout=10)
     _, tools, context = [json.loads(line)["result"] for line in result.splitlines()]
     names = {t["name"] for t in tools["tools"]}
-    if not {"memory_context", "memory_search", "memory_read", "memory_propose"} <= names:
+    if not {"memory_context", "memory_search", "memory_read", "memory_propose",
+            "memory_handoff", "memory_resume"} <= names:
         raise ValueError("Unexpected MCP tool list")
     if context["isError"]:
         return False

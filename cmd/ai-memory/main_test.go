@@ -26,7 +26,7 @@ func TestScope(t *testing.T) {
 		}
 	}
 	want := []string{"cleanup/RUNBOOK.md", "knowledge/global/review.md", "knowledge/org/repo/review.md", "repositories.csv"}
-	if got := applicable(docs, "org/repo", "cleanup"); !reflect.DeepEqual(got, want) {
+	if got := selected(docs, arguments{Repo: "org/repo", Job: "cleanup"}); !reflect.DeepEqual(got, want) {
 		t.Fatal(got)
 	}
 	s := &service{revision: "test", docs: docs}
@@ -179,4 +179,70 @@ func mustCWD(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return p
+}
+
+func TestTaskSharing(t *testing.T) {
+	docs := map[string]string{
+		"knowledge/global/always.md":    "No scope.",
+		"knowledge/global/shared.md":    `<!-- memory {"tasks":["review"],"repos":["org/a","org/b"]} -->`,
+		"knowledge/org/a/design.md":     `<!-- memory {"tasks":["design"]} -->`,
+		"knowledge/global/scheduled.md": `<!-- memory {"jobs":["sw-cve-fixer"]} -->`,
+		"sw-cve-fixer/JOB.md":           "prompt",
+		"cleanup/RUNBOOK.md":            "cleanup",
+		"knowledge/global/invalid.md":   `<!-- memory {"repo":"wrong"} -->`,
+	}
+	for _, tc := range []struct {
+		args arguments
+		want []string
+	}{
+		{arguments{Repo: "ORG/A", Task: "review"}, []string{"knowledge/global/always.md", "knowledge/global/shared.md"}},
+		{arguments{Repo: "org/b", Task: "review"}, []string{"knowledge/global/always.md", "knowledge/global/shared.md"}},
+		{arguments{Repo: "org/c", Task: "review"}, []string{"knowledge/global/always.md"}},
+		{arguments{Repo: "org/a", Task: "design"}, []string{"knowledge/global/always.md", "knowledge/org/a/design.md"}},
+		{arguments{Job: "sw-cve-fixer"}, []string{"knowledge/global/always.md", "knowledge/global/scheduled.md", "sw-cve-fixer/JOB.md"}},
+	} {
+		if got := selected(docs, tc.args); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("got %v want %v", got, tc.want)
+		}
+	}
+}
+func TestHandoff(t *testing.T) {
+	t.Chdir(t.TempDir())
+	s := new(service)
+	now := time.Now().UTC()
+	a := arguments{Repo: "org/repo", Task: "pr-42", Base: "new", Text: "verified build, inspect rolling upgrades"}
+	h, err := s.transfer(a, true, now)
+	if err != nil || h.Revision == "new" {
+		t.Fatal(h, err)
+	}
+	// A fresh daemon and a different client can read the same work item.
+	s = new(service)
+	got, err := s.transfer(arguments{Repo: "ORG/Repo", Task: "pr-42"}, false, now)
+	if err != nil || got != h {
+		t.Fatal(got, err)
+	}
+	if _, err = s.transfer(a, true, now); err == nil {
+		t.Fatal("accepted stale update")
+	}
+	a.Base = h.Revision
+	a.Text = "checked rolling upgrades"
+	if _, err = s.transfer(a, true, now); err != nil {
+		t.Fatal(err)
+	}
+	other, err := s.transfer(arguments{Repo: "org/other", Task: "pr-42"}, false, now)
+	if err != nil || other.Text != "" {
+		t.Fatal(other, err)
+	}
+	if _, err = s.transfer(arguments{Repo: "org/repo", Task: "../escape"}, false, now); err == nil {
+		t.Fatal("invalid ID")
+	}
+	expired, err := s.transfer(a, false, now.Add(retention))
+	if err != nil || expired.Revision != "new" || expired.Text != "" {
+		t.Fatal(expired, err)
+	}
+	s.expire(now.Add(retention + time.Minute))
+	entries, err := os.ReadDir(handoffDir)
+	if err != nil || len(entries) != 0 {
+		t.Fatal("expiry", entries, err)
+	}
 }

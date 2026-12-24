@@ -138,3 +138,13 @@ install-ai-memory: build-ai-memory
 
 check-ai-memory:
 	$(RUN) python3 scripts/register-ai-memory.py --check
+
+# For code-only updates on an installed host. Keep the database and the
+# desktop services online, and preserve the systemd-owned listening socket.
+.PHONY: upgrade-ai-memory-service
+upgrade-ai-memory-service: build-ai-memory
+	systemctl is-active --quiet ai-memory.socket
+	sudo -n install -m755 bin/ai-memory /opt/ai-memory/ai-memory.new
+	sudo -n mv /opt/ai-memory/ai-memory.new /opt/ai-memory/ai-memory
+	sudo -n systemctl restart ai-memory.service
+	$(RUN) python3 scripts/register-ai-memory.py

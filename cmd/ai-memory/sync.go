@@ -10,19 +10,19 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 	"time"
 )
 
 type service struct {
-	db       database
-	mu       sync.RWMutex
-	docs     map[string]string
-	revision string
-	lastSync time.Time
-	slots    chan struct{}
+	transfers sync.Mutex
+	db        database
+	mu        sync.RWMutex
+	docs      map[string]string
+	revision  string
+	lastSync  time.Time
+	slots     chan struct{}
 }
 
 func git(args ...string) (string, error) {
@@ -225,6 +225,7 @@ func (s *service) sync() error {
 
 func (s *service) refresh() {
 	for {
+		s.expire(time.Now())
 		delay := 5 * time.Minute
 		if err := s.sync(); err != nil {
 			log.Printf("sync failed: %v", err)
@@ -232,17 +233,4 @@ func (s *service) refresh() {
 		}
 		time.Sleep(delay)
 	}
-}
-
-func applicable(docs map[string]string, repo, job string) []string {
-	paths := []string{}
-	for path := range docs {
-		if repo == "" && job == "" || strings.HasPrefix(path, "knowledge/global/") ||
-			(repo != "" && strings.HasPrefix(path, "knowledge/"+repo+"/")) ||
-			(job != "" && strings.HasPrefix(path, job+"/")) || path == "repositories.csv" {
-			paths = append(paths, path)
-		}
-	}
-	sort.Strings(paths)
-	return paths
 }
