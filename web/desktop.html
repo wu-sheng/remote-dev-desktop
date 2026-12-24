@@ -29,21 +29,14 @@ header{position:relative;z-index:2;flex:none;display:flex;align-items:center;gap
 .tag{font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--accent);border:1px solid rgba(227,164,71,.32);background:rgba(227,164,71,.07);padding:2px 8px;border-radius:999px;white-space:nowrap}
 .spacer{flex:1;min-width:8px}
 .usage{min-width:0;overflow:hidden}
-@media (min-width:701px){
- #usage{padding:0;background:none;border:0;height:auto}
- #usage .chev{display:none}
- #usage.alert{border-radius:999px;padding:2px}
-}
-.pill{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 9px;border-radius:999px;border:1px solid var(--line);background:#121620;font-size:12px;white-space:nowrap;color:#c9cdd6}
-.usage:hover .pill{border-color:#2f3643}
 .usage.alert{box-shadow:0 0 0 1.5px var(--orange)}
+.pill{display:inline-flex;align-items:center;gap:5px}
 .pill i,.dot{width:7px;height:7px;border-radius:50%;background:var(--muted);flex:none}
-.pill b{font-weight:600;font-variant-numeric:tabular-nums;color:var(--text)}
+.pill b{font-size:12px;font-weight:600;font-variant-numeric:tabular-nums}
 .lv-ok{background:var(--ok)!important}.lv-warn{background:var(--warn)!important}.lv-bad{background:var(--bad)!important}
-.pill.all{gap:5px}
 .pill.all b{margin-right:4px}.pill.all b:last-child{margin-right:0}
 .pill.all .zero{opacity:.35}
-.pill.all .lbl{color:#c9cdd6;margin-right:3px}
+.pill.all .lbl{margin-right:3px}
 .pill.all .pend{color:var(--muted)}
 /* File Workspaces: fixed under the control that opened it; the script sets its place, width
    and height (see placeMenu), these are the values until it does. */
@@ -407,8 +400,6 @@ a.sname:hover{color:var(--accent)}
  #features.open{display:flex;flex-direction:column;gap:4px}
  #features button{justify-content:flex-start;min-height:44px}
  #features .chev{margin-left:auto}
- #usage .pill{border:0;background:none;padding:0;height:auto}
- #usage .lbl{font-size:12.5px;color:var(--text)}
  #features .btn .label-wide{display:inline}#features .btn .label-short{display:none}
  .vbar{height:46px}.vbar .btn{height:34px}
 }
