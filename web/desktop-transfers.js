@@ -671,7 +671,7 @@
       else if (!quiet) v.create.focus();
     }
 
-    function notify(text) { message = text; setText(v.status, text); }
+    function notify(text) { message = text; if (v) setText(v.status, text); }
 
     // ---- the list ----
     function render() {
@@ -1073,9 +1073,9 @@
       get.href = fileURL(tid, name);
       get.setAttribute("download", name);
       get.setAttribute("aria-label", "Download " + name);
-      get.addEventListener("click", function (e) {
-        if (!e.defaultPrevented) watchDownload(tid);
-      });
+      // A download manager can take over the click and prevent the browser's
+      // default action. The proxy still verifies every byte before Done.
+      get.addEventListener("click", function () { watchDownload(tid); });
       var rm = button(doc, "btn danger", "Remove");
       rm.setAttribute("aria-label", "Remove " + name);
       // A shared folder's file: its full path on this machine, and Copy path.
@@ -1303,16 +1303,17 @@
     function discardStaleRead() {
       if (reading) { gen++; state = "ok"; }
     }
-    // A native attachment has no completion callback. Only a download action
-    // here starts checks. A link preview or HEAD request never sends Done.
-    function watchDownload(id) {
+    // Native attachment downloads can outlive the page that started them.
+    // A click starts prompt checks. Each list refresh also checks once, so a
+    // new tab or a failed Done can recover without a second download.
+    function watchDownload(id, once) {
       var t = find(id);
-      if (!isPending(t) || t.kind !== "download" || completing[id]) return;
+      if (!isPending(t) || t.kind !== "download" || completing[id] || (once && checking[id])) return;
       var check = { delay: 500, until: now() + 60 * 60 * 1000 };
       checking[id] = check;
       function retry() {
         if (checking[id] !== check) return;
-        if (now() >= check.until) { delete checking[id]; return; }
+        if (once || now() >= check.until) { delete checking[id]; return; }
         (o.schedule || setTimeout)(poll, check.delay);
         check.delay = Math.min(check.delay * 2, 15000);
       }
@@ -1334,7 +1335,8 @@
           });
         }, retry);
       }
-      retry();
+      if (once) (o.schedule || setTimeout)(poll, 0);
+      else retry();
     }
 
     function complete(id) {
@@ -1350,6 +1352,8 @@
       }
       change("POST", BASE + "/" + t.id + "/complete").then(function (res) {
         delete completing[id];
+        // Another open desktop may have acknowledged the same receipt first.
+        if (t.kind === "download" && res.status === 409) { load(); return; }
         if (!res.ok || !valid(res.j) || res.j.id !== t.id || res.j.status !== "completed") {
           var error = res.ok ? "The server did not confirm it is complete." : failText(t.kind === "download" ? "mark it done" : "complete it", res);
           if (d && selected === t.id) showErr(error); else notify(error);
@@ -1462,6 +1466,9 @@
       }).then(function (list) {
         if (mine !== gen) return;
         data = visible(list);
+        data.forEach(function (t) {
+          if (t.kind === "download" && isPending(t)) watchDownload(t.id, true);
+        });
         state = "ok";
         if (v && !quiet) setText(v.status, message);
         render();

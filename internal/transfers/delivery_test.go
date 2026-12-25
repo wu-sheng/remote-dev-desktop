@@ -55,6 +55,8 @@ func TestDeliveryThroughGateway(t *testing.T) {
 	if p.do(t, "GET", base+"/delivery", "", "Origin", "https://other.example").Code != 403 {
 		t.Fatal("cross-site receipt")
 	}
+	p.do(t, "GET", file, "", "Sec-Purpose", "prefetch;prerender")
+	p.do(t, "GET", base+"/zip", "", "Purpose", "preview")
 	p.do(t, "HEAD", file, "")
 	p.do(t, "GET", base+"/files/missing", "")
 	p.do(t, "GET", base+"/zip?name=c.txt", "")

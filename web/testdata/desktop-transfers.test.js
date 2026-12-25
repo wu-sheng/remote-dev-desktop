@@ -1348,6 +1348,8 @@ test("native download clears only its own badge after all bytes were served", as
   const timers = [];
   const t = setup({ schedule: f => timers.push(f) });
   await t.openOn(fixture(), ID.dl);
+  timers.shift()();
+  await t.answer(200, { served: false });
   t.q("a.xget").click();
   assert.equal(t.reqs.length, 0);
   timers.shift()();
@@ -1369,6 +1371,8 @@ test("manual Done supersedes outstanding ZIP checks and repeated clicks", async 
   const timers = [];
   const t = setup({ schedule: f => timers.push(f) });
   await t.openOn(fixture(), ID.dl);
+  timers.shift()();
+  await t.answer(200, { served: false });
   t.q("a.xget").click();
   t.qa(".xdl button")[1].click();
   timers.shift()();
@@ -1386,7 +1390,69 @@ test("manual Done supersedes outstanding ZIP checks and repeated clicks", async 
 test("shared folder downloads do not schedule Done", async () => {
   const timers = [];
   const t = setup({ schedule: f => timers.push(f) });
-  await t.openOn(fixture(), ID.folder);
+  await t.openOn([fixture()[1]], ID.folder);
   t.q("a.xget").click();
   assert.equal(timers.length, 0);
+});
+
+test("a fresh page reconciles a served download and retries a lost Done on refresh", async () => {
+  const timers = [];
+  const t = setup({ schedule: f => timers.push(f) });
+  const list = fixture();
+  await t.openOn(list);
+  assert.equal(timers.length, 1, "only the active agent download is eligible");
+  timers.shift()();
+  assert.equal(t.reqs[0].url, "/desk-api/transfers/" + ID.dl + "/delivery");
+  await t.answer(200, { served: true });
+  assertChange(t.reqs[0], "POST", "/desk-api/transfers/" + ID.dl + "/complete");
+  await t.down();
+  assert.equal(t.summaries.at(-1).pending.length, 2, "the failed POST did not hide the request");
+  t.panel.refresh();
+  await t.answer(200, { transfers: list });
+  timers.shift()();
+  await t.answer(200, { served: true });
+  assertChange(t.reqs[0], "POST", "/desk-api/transfers/" + ID.dl + "/complete");
+  await t.answer(200, { ...list[3], status: "completed" });
+  assert.deepEqual(t.summaries.at(-1).pending.map(x => x.id), [ID.req]);
+  assert.equal(t.card(ID.dl), null);
+  assert.equal(timers.length, 0);
+});
+
+test("a partial delivery waits without starting a polling loop on page load", async () => {
+  const timers = [];
+  const t = setup({ schedule: f => timers.push(f) });
+  await t.openOn(fixture());
+  timers.shift()();
+  await t.answer(200, { served: false });
+  assert.equal(t.reqs.length, 0);
+  assert.equal(timers.length, 0);
+  assert.ok(t.card(ID.dl));
+});
+
+test("two desktops reconciling the same receipt converge after a conflict", async () => {
+  const timers = [];
+  const t = setup({ schedule: f => timers.push(f) });
+  await t.openOn(fixture(), ID.dl);
+  timers.shift()();
+  await t.answer(200, { served: true });
+  await t.answer(409, { error: "transfer cannot be completed" });
+  assert.equal(t.reqs[0].url, "/desk-api/transfers");
+  const list = fixture();
+  list[3].status = "completed";
+  await t.answer(200, { transfers: list });
+  assert.equal(t.btn("Done"), undefined);
+  assert.equal(t.summaries.at(-1).pending.length, 1);
+  assert.equal(timers.length, 0);
+});
+
+test("a toolbar refresh clears delivered requests before the panel has ever opened", async () => {
+  const timers = [];
+  const t = setup({ schedule: f => timers.push(f) });
+  t.panel.refresh();
+  await t.answer(200, { transfers: fixture() });
+  timers.shift()();
+  await t.answer(200, { served: true });
+  await t.answer(200, { ...fixture()[3], status: "completed" });
+  assert.equal(t.panel.isOpen(), false);
+  assert.deepEqual(t.summaries.at(-1).pending.map(x => x.id), [ID.req]);
 });

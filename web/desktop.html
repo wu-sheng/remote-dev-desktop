@@ -1861,6 +1861,9 @@ html.desk-kb .sendbar{padding-bottom:6px}
   // Leaving the page with uploads still going asks first; the browser says it.
   addEventListener("beforeunload", function (e) { if (transfers.uploading()) { e.preventDefault(); e.returnValue = ""; } });
   // Open, the panel reads again every 15 seconds; closed, the counts every minute.
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState === "visible") transfers.refresh();
+  });
   var xferTicks = 0;
   setInterval(function () {
     xferTicks++;

@@ -60,6 +60,14 @@ func (d *deliveries) observe(r *http.Request, w *streamWriter, rt route) {
 	if w.failed || r.Context().Err() != nil || (w.status != 200 && w.status != 206) {
 		return
 	}
+	// The desktop can catch up on a later visit, so speculative fetches
+	// must never count as a user receiving an attachment.
+	for _, key := range []string{"Sec-Purpose", "Purpose", "X-Purpose", "X-Moz"} {
+		purpose := strings.ToLower(r.Header.Get(key))
+		if strings.Contains(purpose, "prefetch") || strings.Contains(purpose, "preview") || strings.Contains(purpose, "prerender") {
+			return
+		}
+	}
 	id, tail, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, WebPrefix+"/"), "/")
 	var part span
 	var names []string
@@ -155,6 +163,18 @@ func (d *deliveries) served(t Transfer) bool {
 // Check the current snapshot on the gateway's public API. Never expose
 // receipts for a deleted or expired transfer, or accept a client file list.
 func (m *Module) delivery(w http.ResponseWriter, r *http.Request, path string) {
+	w.Header().Set("Cache-Control", "no-store")
+	// Most pending downloads have never been requested. Avoid querying the
+	// gateway again for each of those on every toolbar refresh.
+	id := strings.TrimPrefix(path, WebPrefix+"/")
+	m.deliveries.mu.Lock()
+	rec := m.deliveries.items[id]
+	recent := rec != nil && time.Since(rec.at) <= receiptTTL
+	m.deliveries.mu.Unlock()
+	if !recent {
+		platform.WriteJSON(w, http.StatusOK, map[string]bool{"served": false})
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://files"+path, nil)
@@ -172,6 +192,5 @@ func (m *Module) delivery(w http.ResponseWriter, r *http.Request, path string) {
 	served := resp.StatusCode == http.StatusOK &&
 		json.NewDecoder(io.LimitReader(resp.Body, maxBody)).Decode(&t) == nil &&
 		path == WebPrefix+"/"+t.ID && m.deliveries.served(t)
-	w.Header().Set("Cache-Control", "no-store")
-	platform.WriteJSON(w, 200, map[string]bool{"served": served})
+	platform.WriteJSON(w, http.StatusOK, map[string]bool{"served": served})
 }

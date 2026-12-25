@@ -73,8 +73,10 @@ under Shared folders too and keep working as before, Complete included.
   With the desktop page open, the request leaves **Waiting for you** and the agent sees it
   completed once the desktop has sent every file. Separate downloads, ZIPs and resumed byte
   ranges count together. This confirms streaming, without verifying a save on your device.
-  Use **Done** to confirm manually if you closed the page, the desktop restarted, or the
-  download took over an hour. Files stay available by link until deletion or expiry.
+  If the page closes or loses its connection, the next desktop load or Files refresh
+  checks for completed downloads and retries the acknowledgment. Use **Done** if the
+  desktop service restarted or the receipt expired. Files stay available by link until
+  deletion or expiry.
   **Download** opens a standard attachment link so the browser or its configured
   download manager handles the transfer. Single files support resuming with byte ranges.
 - **Shared folders** stay active until **Unmount**, Delete or expiry. Choose **Unmount**
