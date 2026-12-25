@@ -25,7 +25,7 @@ is not running and the agents' tools report that the service is not running.
 | --- | --- | --- | --- |
 | `mount` | the browser (Shared folders) or an agent (`file_mount`) | a new, empty managed folder. `access` is `upload`, `download` or `both` and says what the browser may do | on Unmount, Delete or expiry |
 | `upload` | an agent (`file_request_upload`), or the browser for legacy personal uploads | files sent from the browser. An agent's request is upload-only. A legacy personal upload is `both` or `upload` | when the user presses **Complete** |
-| `download` | an agent only (`file_request_download`) | a snapshot of files copied from the agent's checkout. The browser can only download from it | when the user presses **Done** |
+| `download` | an agent only (`file_request_download`) | a snapshot of files copied from the agent's checkout. The browser can only download from it | after the desktop sends all files or the user presses **Done** |
 
 A transfer has a status: `active`, `completed` or `unmounted`. An agent's download is
 `staging` while the agent copies its files in. A staging snapshot is never shown in the
@@ -69,9 +69,13 @@ under Shared folders too and keep working as before, Complete included.
   personal upload, no agent is notified. With access `both`, its files can be downloaded before
   and after Complete. With `upload`, they cannot be downloaded from the web at all.
 - **Downloading.** Pick files and download them one at a time, or as one ZIP that the gateway
-  streams while it builds it. A snapshot of more than 50 files downloads as a ZIP only. **Done**
-  marks it completed and tells the agent. The browser cannot add, remove or change files in
-  a download. **Download** opens a standard attachment link so the browser or its configured
+  streams while it builds it. A snapshot of more than 50 files downloads as a ZIP only.
+  With the desktop page open, the request leaves **Waiting for you** and the agent sees it
+  completed once the desktop has sent every file. Separate downloads, ZIPs and resumed byte
+  ranges count together. This confirms streaming, without verifying a save on your device.
+  Use **Done** to confirm manually if you closed the page, the desktop restarted, or the
+  download took over an hour. Files stay available by link until deletion or expiry.
+  **Download** opens a standard attachment link so the browser or its configured
   download manager handles the transfer. Single files support resuming with byte ranges.
 - **Shared folders** stay active until **Unmount**, Delete or expiry. Choose **Unmount**
   beside a folder in the list or inside its detail view to stop sharing and keep its files
@@ -277,6 +281,7 @@ valid desktop sign-in. A link alone grants no access. Generated ZIPs cannot be r
 | `GET P/{id}/files/{name}` | the file as an attachment. A single byte range returns `206` when satisfiable. Use `If-Range` with the ETag to resume. A stale validator returns the entire file with `200` |
 | `GET P/{id}/zip?name=a&name=b` | a streamed ZIP of those files. Without `name`, all files |
 | `DELETE P/{id}/files/{name}` | the updated Transfer. Uploads and folders only, while active |
+| `GET P/{id}/delivery` | Desktop only. Returns `{"served":true}` when the proxy has streamed all files in the agent snapshot. This read never completes a transfer. The desktop keeps up to 256 recent receipts in memory for up to 24 hours since their last download |
 | `POST P/{id}/complete` | the Transfer: Complete for an upload, Done for a download |
 | `POST P/{id}/unmount`, `POST P/{id}/mount` | the Transfer. Mount returns a new id |
 | `DELETE P/{id}` | `{"ok": true}` |

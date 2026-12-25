@@ -35,8 +35,9 @@ type Options struct {
 // download asks for, and only the headers a call needs are passed on: never cookies,
 // authorization, forwarding headers or the agents' X-File-Session.
 type Module struct {
-	log   *slog.Logger
-	proxy *httputil.ReverseProxy
+	log        *slog.Logger
+	proxy      *httputil.ReverseProxy
+	deliveries deliveries
 }
 
 // New returns the file transfers module.
@@ -72,6 +73,7 @@ func (m *Module) Register(mux *http.ServeMux) {
 // route is a checked call: the path and query sent on, and whether it returns a file.
 type route struct {
 	path, query string
+	delivery    bool
 	download    bool
 	file        bool // individual file reads support byte ranges, streamed ZIPs do not
 	json        bool // the request has a JSON body
@@ -146,6 +148,14 @@ func parse(r *http.Request) (route, *routeError) {
 			return route{}, e
 		}
 		return route{path: base}, nil
+	case len(segs) == 2 && segs[1] == "delivery":
+		if m != http.MethodGet {
+			return route{}, errNoMethod
+		}
+		if e := noQuery(); e != nil {
+			return route{}, e
+		}
+		return route{path: base, delivery: true}, nil
 	case len(segs) == 2 && segs[1] == "zip":
 		if m != http.MethodGet {
 			return route{}, errNoMethod
@@ -266,7 +276,17 @@ func (m *Module) serve(w http.ResponseWriter, r *http.Request) {
 		r.Body = http.NoBody
 		r.ContentLength = 0
 	}
+	if rt.delivery {
+		m.delivery(w, r, rt.path)
+		return
+	}
 	ctx := context.WithValue(r.Context(), routeKey{}, rt)
+	if rt.download && r.Method == http.MethodGet {
+		out := &streamWriter{ResponseWriter: w}
+		m.proxy.ServeHTTP(out, r.WithContext(ctx))
+		m.deliveries.observe(r, out, rt)
+		return
+	}
 	m.proxy.ServeHTTP(w, r.WithContext(ctx))
 }
 

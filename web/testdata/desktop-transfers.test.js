@@ -383,7 +383,7 @@ function setup(opt) {
   const t = { win, doc, box, reqs: [], xhrs: [], made: 0, signedOut: 0, closed: 0, downloads: [], summaries: [], moved: [], copied: [] };
   const clipboard = opt.clipboard === undefined ? { writeText: (s) => { t.copied.push(s); return Promise.resolve(); } } : opt.clipboard;
   t.panel = T.createTransferPanel({
-    doc, container: box, now: () => NOW, origin: ORIGIN, clipboard,
+    doc, container: box, now: () => NOW, origin: ORIGIN, clipboard, schedule: opt.schedule || (() => {}),
     fetch: (url, init) => new Promise((resolve, reject) => { t.reqs.push({ url, init: init || {}, resolve, reject }); }),
     xhr: () => { t.made++; return fakeXHR(t); },
     download: (url, name) => t.downloads.push([url, name]),
@@ -1342,4 +1342,51 @@ test("publication time takes precedence over staging time and labels the session
   assert.match(t.card(ID.dl).querySelector(".xtime").textContent, /^Published .+\d/);
   assert.equal(t.card(ID.dl).querySelector(".xsession strong").textContent, "billing");
   assert.match(t.card(ID.req).querySelector(".xtime").textContent, /^Requested /);
+});
+
+test("native download clears only its own badge after all bytes were served", async () => {
+  const timers = [];
+  const t = setup({ schedule: f => timers.push(f) });
+  await t.openOn(fixture(), ID.dl);
+  t.q("a.xget").click();
+  assert.equal(t.reqs.length, 0);
+  timers.shift()();
+  assert.equal(t.reqs[0].url, "/desk-api/transfers/" + ID.dl + "/delivery");
+  await t.answer(200, { served: false });
+  assert.equal(t.reqs.length, 0);
+  t.btn("← All transfers").click();
+  t.card(ID.req).click();
+  timers.shift()();
+  await t.answer(200, { served: true });
+  assertChange(t.reqs[0], "POST", "/desk-api/transfers/" + ID.dl + "/complete");
+  await t.answer(200, Object.assign(fixture()[3], { status: "completed" }));
+  assert.equal(t.panel.selected(), ID.req);
+  assert.equal(t.summaries.at(-1).pending.length, 1);
+  assert.equal(timers.length, 0);
+});
+
+test("manual Done supersedes outstanding ZIP checks and repeated clicks", async () => {
+  const timers = [];
+  const t = setup({ schedule: f => timers.push(f) });
+  await t.openOn(fixture(), ID.dl);
+  t.q("a.xget").click();
+  t.qa(".xdl button")[1].click();
+  timers.shift()();
+  timers.shift()();
+  assert.equal(t.reqs.length, 1);
+  t.btn("Done").click();
+  await t.answer(200, { served: true });
+  assert.equal(t.reqs.length, 1);
+  assertChange(t.reqs[0], "POST", "/desk-api/transfers/" + ID.dl + "/complete");
+  await t.answer(200, Object.assign(fixture()[3], { status: "completed" }));
+  t.q("a.xget").click();
+  assert.equal(timers.length, 0);
+});
+
+test("shared folder downloads do not schedule Done", async () => {
+  const timers = [];
+  const t = setup({ schedule: f => timers.push(f) });
+  await t.openOn(fixture(), ID.folder);
+  t.q("a.xget").click();
+  assert.equal(timers.length, 0);
 });

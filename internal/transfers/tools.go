@@ -126,8 +126,8 @@ func Tools(o ToolOptions) []codeview.MCPTool {
 					"description": "Optional: the file extensions accepted, e.g. [\".csv\", \".txt\"]."},
 			}, "title"), changes, (*tools).requestUpload, t),
 		tool("file_request_download", "Offer files to download",
-			"Offer files of this session's checkouts to the user: they are copied, as they are now, into a download "+
-				"the user opens from the returned link and downloads one by one or as a zip, then presses Done. root is "+
+			"Offer a snapshot of files from this session's checkouts. The user can download them "+
+				"from the returned link individually or as a ZIP. root is "+
 				"the worktree or project directory (absolute, or relative to the current directory); files are regular "+
 				"files in it (relative to root, or absolute), at most 200, with distinct names. Symlinks, special files "+
 				"and Git's own data are refused.",
@@ -137,7 +137,7 @@ func Tools(o ToolOptions) []codeview.MCPTool {
 				"files": map[string]any{"type": "array", "minItems": 1, "maxItems": maxUploadFile, "items": str},
 			}, "title", "root", "files"), changes, (*tools).requestDownload, t),
 		tool("file_request_status", "File transfer status",
-			"The status of one of this session's transfers: whether the user completed it, and the directory and paths "+
+			"The status of one of this session's transfers: whether it is complete, and the directory and paths "+
 				"of its files on this machine (read them from there). Contents are never returned.",
 			schema(map[string]any{"id": idIn}, "id"), readOnly, (*tools).status, t),
 		tool("file_request_cancel", "Cancel a file transfer",
@@ -489,7 +489,7 @@ func (t *tools) requestDownload(ctx context.Context, c caller, raw json.RawMessa
 	if err := mine(done, sess); err != nil {
 		return abort(err)
 	}
-	return report(done, c.PublicURL(), "Download offered. Post the link for the user; file_request_status tells when they press Done.")
+	return report(done, c.PublicURL(), "Download offered. Post the link for the user; file_request_status shows completion after all files are served through the desktop UI or the user presses Done.")
 }
 
 func hasFile(tr Transfer, name string, size int64) bool {

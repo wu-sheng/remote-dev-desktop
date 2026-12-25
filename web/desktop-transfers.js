@@ -406,6 +406,7 @@
     var queue = []; // uploads, one at a time: {tid, file, name, size, status, loaded, error, xhr, row}
     var cleared = Object.create(null); // per transfer: uploads that succeeded and left the queue, for its summary
     var v = null, d = null, confirms = [];
+    var checking = Object.create(null), completing = Object.create(null);
     var showUnmounted = false;
     var mounting = Object.create(null); // One outstanding mount change per folder across both views.
 
@@ -797,7 +798,7 @@
       // Actions: Complete or Done, Unmount or Mount again, Delete.
       d.acts = el(doc, "div", "xacts");
       d.complete = button(doc, "btn prime", "Complete");
-      d.complete.addEventListener("click", function () { complete(); });
+      d.complete.addEventListener("click", function () { complete(id); });
       d.why = el(doc, "span", "xwhy");
       d.unmount = unmountButton(id);
       d.remount = button(doc, "btn", "Mount again");
@@ -977,7 +978,8 @@
       var why = canComplete(t) ? completeProblem(t) : "";
       var busy = queue.some(function (q) { return q.tid === t.id && (q.status === "waiting" || q.status === "uploading"); });
       if (!why && busy) why = "Wait for the uploads to finish.";
-      d.complete.disabled = !!why || d.completing === true;
+      d.complete.disabled = !!why || !!completing[t.id];
+      if (!why && t.kind === "download" && isPending(t)) why = "Downloads clear automatically after all files are sent. Done confirms receipt manually.";
       setText(d.why, why);
       d.why.hidden = !why || d.complete.hidden;
       d.unmount.hidden = !(t.kind === "mount" && t.status === "active");
@@ -1071,6 +1073,9 @@
       get.href = fileURL(tid, name);
       get.setAttribute("download", name);
       get.setAttribute("aria-label", "Download " + name);
+      get.addEventListener("click", function (e) {
+        if (!e.defaultPrevented) watchDownload(tid);
+      });
       var rm = button(doc, "btn danger", "Remove");
       rm.setAttribute("aria-label", "Remove " + name);
       // A shared folder's file: its full path on this machine, and Copy path.
@@ -1126,6 +1131,7 @@
       if (plan === "none" || plan === "zip-only") return;
       // One at a time, a moment apart, so the browser takes each.
       names.forEach(function (n, i) { setTimeout(function () { start(fileURL(t.id, n), n); }, i * 400); });
+      watchDownload(t.id);
       notify("Downloading " + plural(names.length, "file") + "…");
     }
     function downloadZip() {
@@ -1133,6 +1139,7 @@
       if (!t || !canDownload(t)) return;
       var names = pickedNames(t), all = !names.length || names.length === files(t).length;
       start(zipURL(t.id, all ? [] : names), "");
+      watchDownload(t.id);
       notify("Downloading " + (all ? "all files" : plural(names.length, "file")) + " as one ZIP…");
     }
 
@@ -1296,16 +1303,53 @@
     function discardStaleRead() {
       if (reading) { gen++; state = "ok"; }
     }
-    function complete() {
-      var t = find(selected);
-      if (!t || d.complete.disabled) return;
+    // A native attachment has no completion callback. Only a download action
+    // here starts checks. A link preview or HEAD request never sends Done.
+    function watchDownload(id) {
+      var t = find(id);
+      if (!isPending(t) || t.kind !== "download" || completing[id]) return;
+      var check = { delay: 500, until: now() + 60 * 60 * 1000 };
+      checking[id] = check;
+      function retry() {
+        if (checking[id] !== check) return;
+        if (now() >= check.until) { delete checking[id]; return; }
+        (o.schedule || setTimeout)(poll, check.delay);
+        check.delay = Math.min(check.delay * 2, 15000);
+      }
+      function poll() {
+        if (checking[id] !== check) return;
+        if (!isPending(find(id))) { delete checking[id]; return; }
+        ask(BASE + "/" + id + "/delivery", { cache: "no-store", credentials: "same-origin" }).then(function (r) {
+          if (!r.ok) {
+            if (r.status === 401 && o.signedOut) o.signedOut();
+            if (r.status >= 500) retry();
+            else if (checking[id] === check) delete checking[id];
+            return;
+          }
+          return body(r).then(function (j) {
+            if (checking[id] !== check) return;
+            if (j.served !== true) { retry(); return; }
+            delete checking[id];
+            if (isPending(find(id))) complete(id);
+          });
+        }, retry);
+      }
+      retry();
+    }
+
+    function complete(id) {
+      var t = find(id);
+      if (!canComplete(t) || completing[id] || (d && selected === id && d.complete.disabled)) return;
       var why = completeProblem(t);
-      if (why) { showErr(why); return; }
-      d.completing = true;
-      d.complete.disabled = true;
-      setText(d.complete, t.kind === "download" ? "Finishing…" : "Completing…");
+      if (why) { if (d && selected === id) showErr(why); return; }
+      delete checking[id];
+      completing[id] = true;
+      if (d && selected === id) {
+        d.complete.disabled = true;
+        setText(d.complete, t.kind === "download" ? "Finishing…" : "Completing…");
+      }
       change("POST", BASE + "/" + t.id + "/complete").then(function (res) {
-        if (d && selected === t.id) d.completing = false;
+        delete completing[id];
         if (!res.ok || !valid(res.j) || res.j.id !== t.id || res.j.status !== "completed") {
           var error = res.ok ? "The server did not confirm it is complete." : failText(t.kind === "download" ? "mark it done" : "complete it", res);
           if (d && selected === t.id) showErr(error); else notify(error);
@@ -1318,7 +1362,7 @@
           " is complete; the agent has the files."));
         render();
         summary(); // it leaves Waiting for you at once
-        if (d && !box.contains(doc.activeElement)) d.head.focus();
+        if (d && selected === id && !box.contains(doc.activeElement)) d.head.focus();
       });
     }
     function unmountButton(id) {
