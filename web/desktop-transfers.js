@@ -273,7 +273,7 @@
   // What the list shows: the agents' requests waiting for the user, and the user's own shared
   // folders. A session's other transfers (its mounts, requests already answered) open only
   // from their links.
-  function listed(list) { return visible(list).filter(function (t) { return isPending(t) || isPersonal(t); }); }
+  function listed(list) { return visible(list).filter(function (t) { return isPending(t) || (isPersonal(t) && t.status !== "unmounted"); }); }
   // The Files button's counts, over the listed transfers only: active ones, the user's active
   // shared folders, and the requests waiting, newest first.
   function summarize(list) {
@@ -284,7 +284,9 @@
   // One group: the user's shared folders, newest first. Kept as a list of groups for callers.
   function groups(list) {
     var items = visible(list).filter(isPersonal).sort(function (a, b) { return (b.created_at || 0) - (a.created_at || 0); });
-    return [{ key: "shared", title: "Shared folders", session: false, items: items }];
+    return [{ key: "shared", title: "Shared folders", session: false,
+      items: items.filter(function (t) { return t.status !== "unmounted"; }),
+      unmounted: items.filter(function (t) { return t.status === "unmounted"; }) }];
   }
 
   function fmtSize(n) {
@@ -404,6 +406,7 @@
     var queue = []; // uploads, one at a time: {tid, file, name, size, status, loaded, error, xhr, row}
     var cleared = Object.create(null); // per transfer: uploads that succeeded and left the queue, for its summary
     var v = null, d = null, confirms = [];
+    var showUnmounted = false;
     var mounting = Object.create(null); // One outstanding mount change per folder across both views.
 
     function ask(url, init) { return new Promise(function (resolve) { resolve(o.fetch(url, init)); }); }
@@ -465,6 +468,11 @@
       add(v.state, v.msg, v.sub, v.retry);
       v.list = el(doc, "div", "xlist");
       v.quick = buildQuick();
+      v.recover = button(doc, "btn xrecover", "Show unmounted folders");
+      v.recover.addEventListener("click", function () {
+        showUnmounted = !showUnmounted;
+        renderList();
+      });
       v.detail = el(doc, "div", "xdetail");
       v.detail.hidden = true;
       box.replaceChildren(head, v.form, v.state, v.list, v.detail);
@@ -713,7 +721,17 @@
       });
       if (!g.items.length) sec.appendChild(el(doc, "p", "xempty", "Files you upload go to a shared folder on this machine. No agent is told about it; copy a path to give it to one."));
       nodes.push(sec);
-      var quickFocus = focused && v.quick.contains(focused) ? focused : null;
+      if (!g.unmounted.length) showUnmounted = false;
+      if (g.unmounted.length) {
+        setText(v.recover, showUnmounted ? "Hide unmounted folders" : "Show unmounted folders");
+        v.recover.setAttribute("aria-expanded", String(showUnmounted));
+        var recovery = el(doc, "section", "xsec xrecovery");
+        recovery.setAttribute("aria-label", "Unmounted folders");
+        recovery.appendChild(v.recover);
+        if (showUnmounted) g.unmounted.forEach(function (t) { recovery.appendChild(card(t, false)); });
+        nodes.push(recovery);
+      }
+      var quickFocus = focused && (focused === v.recover || v.quick.contains(focused)) ? focused : null;
       if (missing) nodes.unshift(el(doc, "p", "xerr xgone", missing));
       v.list.replaceChildren.apply(v.list, nodes);
       if (quickFocus && quickFocus !== doc.activeElement) quickFocus.focus();
@@ -721,6 +739,7 @@
         var again = focusAction && v.list.querySelector('[data-unmount="' + focusAction + '"]');
         if (!again || again.disabled) again = v.list.querySelector('[data-transfer="' + (focusId || focusAction) + '"]');
         if (again) again.focus();
+        else if (v.recover.isConnected) v.recover.focus();
       }
     }
 
@@ -1273,6 +1292,10 @@
     }
 
     // ---- changes to a transfer ----
+    // A list request started before a successful change can still contain the old status.
+    function discardStaleRead() {
+      if (reading) { gen++; state = "ok"; }
+    }
     function complete() {
       var t = find(selected);
       if (!t || d.complete.disabled) return;
@@ -1282,12 +1305,14 @@
       d.complete.disabled = true;
       setText(d.complete, t.kind === "download" ? "Finishing…" : "Completing…");
       change("POST", BASE + "/" + t.id + "/complete").then(function (res) {
-        if (d) d.completing = false;
-        if (!res.ok || !valid(res.j) || res.j.status !== "completed") {
-          showErr(res.ok ? "The server did not confirm it is complete." : failText(t.kind === "download" ? "mark it done" : "complete it", res));
+        if (d && selected === t.id) d.completing = false;
+        if (!res.ok || !valid(res.j) || res.j.id !== t.id || res.j.status !== "completed") {
+          var error = res.ok ? "The server did not confirm it is complete." : failText(t.kind === "download" ? "mark it done" : "complete it", res);
+          if (d && selected === t.id) showErr(error); else notify(error);
           render();
           return;
         }
+        discardStaleRead();
         put(res.j);
         notify(titleOf(res.j) + (res.j.kind === "download" ? " is done." : isPersonal(res.j) ? " is complete; its files are read-only." :
           " is complete; the agent has the files."));
@@ -1323,8 +1348,7 @@
           if (selected === id && d) showErr(error); else notify(error);
           return;
         }
-        // A list request started before this change may still show the old link.
-        if (reading) { gen++; state = "ok"; }
+        discardStaleRead();
         if (on) {
           // Mounted again under a new link: the old one never works again.
           data = (data || []).filter(function (x) { return x.id !== id; });
@@ -1332,10 +1356,12 @@
           if (o.onMoved) o.onMoved(id, res.j.id);
         }
         put(res.j);
+        if (!on && isPersonal(t)) showUnmounted = false;
         if (on && selected === id) select(res.j.id);
+        else if (!on && selected === id && isPersonal(t)) back();
         else render();
-        notify(titleOf(res.j) + (on ? " is mounted again under a new link. Old links no longer work." :
-          " is unmounted. Files stay until expiry."));
+        notify(on ? titleOf(res.j) + " is mounted again under a new link. Old links no longer work." :
+          "Folder unmounted. Files stay until expiry.");
         if (!on && selected === id && d) d.remount.focus();
         summary();
       });
@@ -1418,6 +1444,7 @@
     // Opens the panel, at one transfer when id names it.
     function open(id) {
       isOpen = true;
+      showUnmounted = false;
       if (!v) build();
       message = "";
       var want = isId(id) ? id : "";

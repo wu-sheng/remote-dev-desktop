@@ -1094,7 +1094,47 @@ test("Remove takes a file out of a folder after asking", async () => {
   assert.deepEqual(t.qa(".xfile").map((li) => li.getAttribute("data-name")), ["b.txt"]);
 });
 
-test("Unmount from Shared folders keeps files, stays in the list and ignores a stale refresh", async () => {
+test("unmounted folders are hidden on every open and recovery excludes agent folders", async () => {
+  const t = setup();
+  const hidden = Object.assign(fixture()[1], { status: "unmounted" });
+  const list = [hidden, Object.assign(agentOthers()[0], { status: "unmounted" })];
+  await t.openOn(list);
+  assert.equal(t.card(ID.folder), null);
+  assert.equal(t.summaries.at(-1).total, 0);
+  assert.deepEqual(T.groups(list)[0].items, []);
+  assert.ok(t.q(".xempty"));
+  t.btn("Show unmounted folders").click();
+  assert.ok(t.card(ID.folder));
+  assert.equal(t.card(ID.amount), null);
+  assert.equal(t.btn("Hide unmounted folders").getAttribute("aria-expanded"), "true");
+  const poll = t.panel.refresh();
+  await t.answer(200, { transfers: list });
+  await poll;
+  assert.ok(t.card(ID.folder));
+  t.btn("Hide unmounted folders").click();
+  assert.equal(t.card(ID.folder), null);
+  t.btn("Show unmounted folders").click();
+  t.panel.close();
+  await t.openOn(list);
+  assert.equal(t.card(ID.folder), null);
+  assert.ok(t.btn("Show unmounted folders"));
+});
+
+test("Done clears the pending badge even when an older list arrives afterwards", async () => {
+  const t = setup();
+  const download = fixture()[3];
+  await t.openOn([download], ID.dl);
+  t.btn("Done").click();
+  const poll = t.panel.refresh();
+  await t.answer(200, { ...download, status: "completed" });
+  await t.answer(200, { transfers: [download] });
+  await poll;
+  assert.equal(t.summaries.at(-1).pending.length, 0);
+  t.btn("← All transfers").click();
+  assert.equal(t.card(ID.dl), null);
+});
+
+test("Unmount hides the folder, keeps files for recovery and ignores a stale refresh", async () => {
   const t = setup();
   await t.openOn(fixture().concat(agentOthers()));
   const stop = t.btn("Unmount");
@@ -1112,10 +1152,13 @@ test("Unmount from Shared folders keeps files, stays in the list and ignores a s
   await stale;
   assert.equal(t.panel.selected(), "");
   assert.equal(t.btn("Unmount"), undefined);
-  assert.match(t.card(ID.folder).textContent, /Unmounted.*2 files/);
+  assert.equal(t.card(ID.folder), null);
+  assert.doesNotMatch(t.q(".xlist").textContent, /Scratch/);
   assert.match(t.q(".xstatus").textContent, /Files stay until expiry/);
   assert.equal(t.summaries.at(-1).folders, 1, "only the legacy upload is still active");
-  is(t.doc.activeElement, t.card(ID.folder));
+  is(t.doc.activeElement, t.btn("Show unmounted folders"));
+  t.btn("Show unmounted folders").click();
+  assert.match(t.card(ID.folder).textContent, /Unmounted.*2 files/);
   t.card(ID.folder).click();
   assert.ok(t.btn("Mount again"));
   assert.equal(t.btn("Copy link"), undefined);
@@ -1132,7 +1175,7 @@ test("failed list unmount is retryable and opening another transfer does not red
   await t.answer(200, Object.assign(fixture()[1], { status: "unmounted" }));
   assert.equal(t.panel.selected(), ID.inbox);
   t.btn("← All transfers").click();
-  assert.match(t.card(ID.folder).textContent, /Unmounted/);
+  assert.equal(t.card(ID.folder), null);
   assert.doesNotMatch(t.card(ID.inbox).textContent, /Unmounted/);
 });
 
@@ -1155,6 +1198,10 @@ test("Unmount, then Mount again under a new id; old links stop working", async (
   t.btn("Unmount").click();
   assertChange(t.reqs[0], "POST", "/desk-api/transfers/" + ID.folder + "/unmount");
   await t.answer(200, Object.assign(fixture()[1], { status: "unmounted", shared_path: undefined }));
+  assert.equal(t.panel.selected(), "");
+  assert.equal(t.card(ID.folder), null);
+  t.btn("Show unmounted folders").click();
+  t.card(ID.folder).click();
   assert.equal(t.btn("Unmount"), undefined);
   assert.equal(t.q(".xdrop").hidden, true);
   assert.equal(t.btn("Copy link"), undefined, "no link to an unmounted folder");

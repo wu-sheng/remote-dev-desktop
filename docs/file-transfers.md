@@ -75,8 +75,9 @@ under Shared folders too and keep working as before, Complete included.
   download manager handles the transfer. Single files support resuming with byte ranges.
 - **Shared folders** stay active until **Unmount**, Delete or expiry. Choose **Unmount**
   beside a folder in the list or inside its detail view to stop sharing and keep its files
-  until expiry. Open the folder and choose **Mount again** for a new link. The old link
-  stays disabled.
+  until expiry. Unmounted folders disappear from the list. To restore one, choose
+  **Show unmounted folders**, open the folder and choose **Mount again** for a new link.
+  The old link stays disabled.
 - **Delete** removes a transfer and its files at once, including one an agent made.
 
 Files are always served as attachments (`Content-Disposition: attachment`, a sandboxing CSP,
